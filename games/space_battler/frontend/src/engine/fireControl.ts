@@ -268,6 +268,16 @@ function missileWeight(target: ShipState, heavy: boolean): number {
 const defendedContexts = new WeakMap<ShipState[], Map<ShipState, ShipState[]>>();
 const missileContexts = new WeakMap<ShipState[], MissileContext>();
 
+interface MissileGrid {
+  originX: number;
+  originY: number;
+  invCell: number;
+  width: number;
+  height: number;
+  heads: Int32Array;
+  next: Int32Array;
+}
+
 interface MissileContext {
   projectiles: ProjectileState[];
   stablePayloads: boolean;
@@ -275,6 +285,7 @@ interface MissileContext {
   incomingPayloadByTarget: Map<string, MissilePayload>;
   reservations: WeakMap<MissileLock[], { count: number; byTarget: Map<string, MissilePayload> }>;
   enemyMissilesByTeam: Map<number, ProjectileState[]>;
+  enemyMissileGrids: Map<number, MissileGrid | null>;
 }
 
 interface MissilePayload {
@@ -338,7 +349,49 @@ function indexMissiles(
     incomingPayloadByTarget,
     reservations: new WeakMap(),
     enemyMissilesByTeam,
+    enemyMissileGrids: new Map(),
   };
+}
+
+function getEnemyMissileGrid(
+  index: MissileContext,
+  team: number,
+  missiles: ProjectileState[],
+): MissileGrid | null {
+  if (index.enemyMissileGrids.has(team)) return index.enemyMissileGrids.get(team) ?? null;
+  if (missiles.length < 16) {
+    index.enemyMissileGrids.set(team, null);
+    return null;
+  }
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < missiles.length; i++) {
+    const [x, y] = missiles[i].pos;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const maxDim = 32;
+  const cellSize = Math.max(256, (maxX - minX) / (maxDim - 1), (maxY - minY) / (maxDim - 1));
+  const invCell = 1 / cellSize;
+  const width = Math.min(maxDim, Math.max(1, Math.floor((maxX - minX) * invCell) + 1));
+  const height = Math.min(maxDim, Math.max(1, Math.floor((maxY - minY) * invCell) + 1));
+  const heads = new Int32Array(width * height).fill(-1);
+  const next = new Int32Array(missiles.length);
+  for (let i = 0; i < missiles.length; i++) {
+    const [x, y] = missiles[i].pos;
+    const cx = Math.min(width - 1, Math.max(0, Math.floor((x - minX) * invCell)));
+    const cy = Math.min(height - 1, Math.max(0, Math.floor((y - minY) * invCell)));
+    const cell = cy * width + cx;
+    next[i] = heads[cell];
+    heads[cell] = i;
+  }
+  const grid: MissileGrid = { originX: minX, originY: minY, invCell, width, height, heads, next };
+  index.enemyMissileGrids.set(team, grid);
+  return grid;
 }
 
 export function prepareFireControlContext(
@@ -529,7 +582,8 @@ function scoreMissileThreat(
     if (t < 0 || t > missile.lifetime) continue;
     const closestX = rx + vx * t;
     const closestY = ry + vy * t;
-    if (Math.sqrt(closestX * closestX + closestY * closestY) < defended.size + 80) {
+    const hitRadius = defended.size + 80;
+    if (closestX * closestX + closestY * closestY < hitRadius * hitRadius) {
       arrival = Math.min(arrival, t);
       if (
         isHeavyTorpedo(missile) &&
@@ -537,7 +591,7 @@ function scoreMissileThreat(
           defended.hullClass === "battleship" ||
           defended.hullClass === "dreadnought" ||
           defended.hullClass === "cruiser") &&
-        Math.sqrt(rx * rx + ry * ry) < 300
+        rx * rx + ry * ry < 90000
       )
         urgentTorpedo = true;
     }
@@ -758,20 +812,48 @@ export function acquireMountTarget(
   const defensiveBeam =
     ship.hullClass === "battleship" && weapon.weaponType === "beam_laser" && !hasShip;
   if (weapon.weaponType === "point_defense" || defensiveBeam) {
-    for (const missile of indexedMissiles().enemyMissilesByTeam.get(ship.team) ?? []) {
-      if (
-        missile.ownerTeam === ship.team ||
-        missile.weaponType !== "missile" ||
-        missile.hp <= 0 ||
-        missile.lifetime <= 0
-      )
-        continue;
-      // Range and current-bearing arc are prerequisites for evaluate(); reject
-      // impossible shots before testing trajectories against the defended fleet.
-      if (!inRange(missile) || !inArc(missile.pos[0], missile.pos[1])) continue;
-      const scored = scoreMissileThreat(missile, defendedFleet(), defense);
-      if (!scored) continue;
-      evaluate(missile, "missile", scored.role, scored.priority);
+    const index = indexedMissiles();
+    const enemyMissiles = index.enemyMissilesByTeam.get(ship.team);
+    if (enemyMissiles && enemyMissiles.length > 0) {
+      const checkMissile = (missile: ProjectileState) => {
+        if (
+          missile.ownerTeam === ship.team ||
+          missile.weaponType !== "missile" ||
+          missile.hp <= 0 ||
+          missile.lifetime <= 0
+        )
+          return;
+        // Range and current-bearing arc are prerequisites for evaluate(); reject
+        // impossible shots before testing trajectories against the defended fleet.
+        if (!inRange(missile) || !inArc(missile.pos[0], missile.pos[1])) return;
+        const scored = scoreMissileThreat(missile, defendedFleet(), defense);
+        if (!scored) return;
+        evaluate(missile, "missile", scored.role, scored.priority);
+      };
+      const grid = getEnemyMissileGrid(index, ship.team, enemyMissiles);
+      if (grid) {
+        const padding = Math.max(1, weapon.range) * 1e-9;
+        const reach = weapon.range + padding;
+        const minCx = Math.max(0, Math.floor((muzzleX - reach - grid.originX) * grid.invCell));
+        const maxCx = Math.min(
+          grid.width - 1,
+          Math.floor((muzzleX + reach - grid.originX) * grid.invCell),
+        );
+        const minCy = Math.max(0, Math.floor((muzzleY - reach - grid.originY) * grid.invCell));
+        const maxCy = Math.min(
+          grid.height - 1,
+          Math.floor((muzzleY + reach - grid.originY) * grid.invCell),
+        );
+        for (let cy = minCy; cy <= maxCy; cy++) {
+          const row = cy * grid.width;
+          for (let cx = minCx; cx <= maxCx; cx++) {
+            for (let i = grid.heads[row + cx]; i !== -1; i = grid.next[i])
+              checkMissile(enemyMissiles[i]);
+          }
+        }
+      } else {
+        for (const missile of enemyMissiles) checkMissile(missile);
+      }
     }
   }
   if (!hasPrimary) {
