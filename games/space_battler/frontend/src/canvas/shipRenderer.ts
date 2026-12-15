@@ -26,24 +26,111 @@ import { renderTurret } from "./turretRenderer";
 // Rasterize at 3 pixels/world unit, above the battlefield's maximum 2.5x zoom.
 const hullSprites = new Map<string, ShipSpriteCache>();
 
-function drawCachedHull(ctx: CanvasRenderingContext2D, ship: ShipState): boolean {
-  if (typeof OffscreenCanvas === "undefined") return false;
+interface HullKeyCache {
+  hullClass: ShipState["hullClass"];
+  team: ShipState["team"];
+  size: number;
+  resolution: number;
+  carrierScale: number;
+  turretsRef: readonly TurretMountState[];
+  turretNums: number[];
+  turretTypes: string[];
+  key: string;
+}
+
+const shipHullKeyCache = new WeakMap<ShipState, HullKeyCache>();
+
+function getSingularCameraScale(ctx: CanvasRenderingContext2D): number {
   const transform = ctx.getTransform();
   // The largest singular value is independent of ship heading under pitch.
   const sum = transform.a ** 2 + transform.b ** 2 + transform.c ** 2 + transform.d ** 2;
   const determinant = transform.a * transform.d - transform.b * transform.c;
-  const cameraScale = Number(
+  return Number(
     Math.sqrt((sum + Math.sqrt(Math.max(0, sum ** 2 - 4 * determinant ** 2))) / 2).toPrecision(6),
   );
-  const resolution = Math.max(3, 2 ** Math.ceil(Math.log2(cameraScale)));
-  const key = JSON.stringify([
-    ship.hullClass,
-    ship.team,
-    ship.size,
+}
+
+function getContextZoom(ctx: CanvasRenderingContext2D): number {
+  const transform = ctx.getTransform();
+  return Math.hypot(transform.a, transform.b);
+}
+
+function turretsMatchCache(
+  turrets: readonly TurretMountState[],
+  nums: number[],
+  types: string[],
+): boolean {
+  if (turrets.length !== types.length) return false;
+  for (let i = 0; i < turrets.length; i++) {
+    const turret = turrets[i];
+    const j = i * 3;
+    if (
+      turret.offset[0] !== nums[j] ||
+      turret.offset[1] !== nums[j + 1] ||
+      turret.baseRadius !== nums[j + 2] ||
+      turret.weapon.weaponType !== types[i]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getHullCacheKey(ship: ShipState, resolution: number, cameraScale: number): string {
+  const carrierScale = ship.hullClass === "carrier" ? cameraScale : 0;
+  const cached = shipHullKeyCache.get(ship);
+  if (
+    cached &&
+    cached.hullClass === ship.hullClass &&
+    cached.team === ship.team &&
+    cached.size === ship.size &&
+    cached.resolution === resolution &&
+    cached.carrierScale === carrierScale &&
+    cached.turretsRef === ship.turrets &&
+    turretsMatchCache(ship.turrets, cached.turretNums, cached.turretTypes)
+  ) {
+    return cached.key;
+  }
+
+  const turretCount = ship.turrets.length;
+  const turretNums = new Array<number>(turretCount * 3);
+  const turretTypes = new Array<string>(turretCount);
+  let turretSig = "";
+  for (let i = 0; i < turretCount; i++) {
+    const turret = ship.turrets[i];
+    const j = i * 3;
+    turretNums[j] = turret.offset[0];
+    turretNums[j + 1] = turret.offset[1];
+    turretNums[j + 2] = turret.baseRadius;
+    turretTypes[i] = turret.weapon.weaponType;
+    turretSig += `${turret.offset[0]},${turret.offset[1]},${turret.baseRadius},${turret.weapon.weaponType};`;
+  }
+
+  const key = `${ship.hullClass}|${ship.team}|${ship.size}|${resolution}|${carrierScale}|${turretSig}`;
+  shipHullKeyCache.set(ship, {
+    hullClass: ship.hullClass,
+    team: ship.team,
+    size: ship.size,
     resolution,
-    ship.hullClass === "carrier" ? cameraScale : null,
-    ship.turrets.map((turret) => [turret.offset, turret.baseRadius, turret.weapon.weaponType]),
-  ]);
+    carrierScale,
+    turretsRef: ship.turrets,
+    turretNums,
+    turretTypes,
+    key,
+  });
+  return key;
+}
+
+function drawCachedHull(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  cameraScaleOverride?: number,
+  lowDetail = false,
+): boolean {
+  if (typeof OffscreenCanvas === "undefined") return false;
+  const cameraScale = cameraScaleOverride ?? getSingularCameraScale(ctx);
+  const resolution = Math.max(3, 2 ** Math.ceil(Math.log2(cameraScale)));
+  const key = getHullCacheKey(ship, resolution, cameraScale);
   let deck = hullSprites.get(key);
   const extent = ship.size * 1.6 + 4;
   if (!deck) {
@@ -65,6 +152,10 @@ function drawCachedHull(ctx: CanvasRenderingContext2D, ship: ShipState): boolean
   const sprite = deck.get(ship.hullClass, ship.team);
   if (!sprite) return false;
   const width = sprite.width / resolution;
+  if (lowDetail) {
+    ctx.drawImage(sprite, -width / 2, -width / 2, width, width);
+    return true;
+  }
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
@@ -183,12 +274,23 @@ export function renderShipPreview(
   time = 0,
   elevation = Math.PI / 6,
   battlefield = false,
+  cameraScale?: number,
+  lowDetail = false,
 ): void {
+  if (lowDetail && battlefield) {
+    ctx.save();
+    ctx.rotate(ship.heading);
+    if (drawCachedHull(ctx, ship, cameraScale, true)) {
+      ctx.restore();
+      return;
+    }
+    ctx.restore();
+  }
   const isBlue = ship.team === 0;
   const depth = previewDepthFactor(elevation);
-  const transform = battlefield ? ctx.getTransform() : null;
-  const projectedKeel = transform
-    ? previewKeelHeight(ship) * Math.cos(elevation) * Math.hypot(transform.a, transform.b)
+  const contextScale = battlefield ? (cameraScale ?? getContextZoom(ctx)) : 0;
+  const projectedKeel = battlefield
+    ? previewKeelHeight(ship) * Math.cos(elevation) * contextScale
     : 0;
   ctx.save();
   ctx.rotate(ship.heading);
@@ -199,7 +301,7 @@ export function renderShipPreview(
     depth,
     battlefield ? Math.max(4, Math.min(24, Math.ceil(projectedKeel * 2))) : 24,
   );
-  if (battlefield && drawCachedHull(ctx, ship)) {
+  if (battlefield && drawCachedHull(ctx, ship, cameraScale)) {
     if (ship.hullClass === "tender") drawTenderLight(ctx, ship, time);
     if (ship.hullClass === "carrier") drawCarrierRecessLights(ctx, ship, time);
   } else {
@@ -266,6 +368,8 @@ export function renderShip(
   decals: Vector2[] = [],
   time = performance.now() / 1000,
   elevation = Math.PI / 2,
+  cameraScale?: number,
+  cameraZoom?: number,
 ): void {
   if (!ship.isAlive) return;
   if (ship.isDebris) {
@@ -299,6 +403,7 @@ export function renderShip(
   const [x, y] = ship.pos;
   const isBlue = ship.team === 0; // Blue = Terran (Battlestar style), Red = Alien/Cylon (sleek curves)
   const primaryColor = isBlue ? "#38bdf8" : "#f87171"; // Sky-400 vs Red-400
+  const lowDetail = !selected && cameraZoom !== undefined && ship.size * cameraZoom < 12;
 
   ctx.save();
   ctx.translate(x, y);
@@ -321,28 +426,45 @@ export function renderShip(
   }
 
   // Use the same detailed deck and turret painter at every camera elevation.
-  renderShipPreview(ctx, ship, time, elevation, true);
-  ctx.save();
-  ctx.rotate(ship.heading);
-  if (hasFighterHazard(ship)) {
-    drawCoolantTrail(ctx, ship, time);
-    drawHazardBeacon(ctx, ship, time);
+  renderShipPreview(ctx, ship, time, elevation, true, cameraScale, lowDetail);
+  if (!lowDetail) {
+    ctx.save();
+    ctx.rotate(ship.heading);
+    if (hasFighterHazard(ship)) {
+      drawCoolantTrail(ctx, ship, time);
+      drawHazardBeacon(ctx, ship, time);
+    }
+    drawHullDamage(ctx, ship, decals);
+    ctx.restore();
   }
-  drawHullDamage(ctx, ship, decals);
-  ctx.restore();
 
   // 4. Render the authoritative shield envelope, including capital haven umbrellas.
   if (ship.shieldCurrent > 0) {
-    drawShieldSphere(
-      ctx,
-      shieldEnvelopeRadius(ship),
-      ship.shieldCurrent / ship.shieldMax,
-      elevation,
-    );
+    if (lowDetail) {
+      const radius = shieldEnvelopeRadius(ship);
+      const strength = ship.shieldCurrent / ship.shieldMax;
+      const verticalScale = Math.sin(elevation);
+      ctx.strokeStyle = `rgba(125, 211, 252, ${0.22 + strength * 0.35})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      if (verticalScale >= 0.999) {
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      } else {
+        ctx.ellipse(0, 0, radius, radius / verticalScale, 0, 0, Math.PI * 2);
+      }
+      ctx.stroke();
+    } else {
+      drawShieldSphere(
+        ctx,
+        shieldEnvelopeRadius(ship),
+        ship.shieldCurrent / ship.shieldMax,
+        elevation,
+      );
+    }
   }
 
   // 5. Compact Status HUD Bar
-  renderHealthHUD(ctx, ship, elevation);
+  renderHealthHUD(ctx, ship, elevation, cameraScale, lowDetail);
 
   ctx.restore();
 }
@@ -355,19 +477,21 @@ function drawShieldSphere(
 ): void {
   const verticalScale = Math.sin(elevation);
   const projectedRadius = radius / verticalScale;
+  const sprite = shieldGlowSprite(strength);
 
   ctx.save();
   // Undo the camera's Y compression so the sphere remains circular on screen.
-  ctx.beginPath();
-  ctx.ellipse(0, 0, radius, projectedRadius, 0, 0, Math.PI * 2);
-
-  ctx.save();
-  ctx.clip();
-  ctx.scale(1, 1 / verticalScale);
-  const sprite = shieldGlowSprite(strength);
   if (sprite) {
-    ctx.drawImage(sprite, -radius, -radius, radius * 2, radius * 2);
+    ctx.drawImage(sprite, -radius, -projectedRadius, radius * 2, projectedRadius * 2);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, radius, projectedRadius, 0, 0, Math.PI * 2);
   } else {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, radius, projectedRadius, 0, 0, Math.PI * 2);
+
+    ctx.save();
+    ctx.clip();
+    ctx.scale(1, 1 / verticalScale);
     const glow = ctx.createRadialGradient(0, -radius * 0.12, 0, 0, 0, radius);
     glow.addColorStop(0, `rgba(125, 211, 252, ${0.025 + strength * 0.025})`);
     glow.addColorStop(0.68, `rgba(56, 189, 248, ${0.025 + strength * 0.035})`);
@@ -375,8 +499,8 @@ function drawShieldSphere(
     glow.addColorStop(1, `rgba(186, 245, 255, ${0.15 + strength * 0.2})`);
     ctx.fillStyle = glow;
     ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
+    ctx.restore();
   }
-  ctx.restore();
 
   ctx.strokeStyle = `rgba(125, 211, 252, ${0.14 + strength * 0.3})`;
   ctx.lineWidth = 1.5;
@@ -1096,10 +1220,28 @@ function drawTurretArcCone(
   ctx.restore();
 }
 
-function renderHealthHUD(ctx: CanvasRenderingContext2D, ship: ShipState, elevation: number): void {
+function renderHealthHUD(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  elevation: number,
+  cameraScale?: number,
+  lowDetail = false,
+): void {
+  const zoom = cameraScale ?? getContextZoom(ctx);
+  if (lowDetail) {
+    if (ship.hullCurrent >= ship.hullMax) return;
+    const barWidth = Math.max(ship.size * 1.8, 16);
+    const barHeight = Math.max(2, 1.5 / zoom);
+    const startX = -barWidth / 2;
+    const startY = ship.size * 1.55 + 4;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.7)";
+    ctx.fillRect(startX, startY, barWidth, barHeight);
+    const hullPct = Math.max(0, ship.hullCurrent / ship.hullMax);
+    ctx.fillStyle = "#10b981";
+    ctx.fillRect(startX, startY, barWidth * hullPct, barHeight);
+    return;
+  }
   const barWidth = Math.max(ship.size * 1.8, 28);
-  const transform = ctx.getTransform();
-  const zoom = Math.hypot(transform.a, transform.b);
   const barHeight = Math.max(2.5, 1.5 / zoom);
   const gap = Math.max(1, 1 / zoom);
   const startX = -barWidth / 2;

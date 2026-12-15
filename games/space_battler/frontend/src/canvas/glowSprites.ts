@@ -30,6 +30,9 @@ export function shieldGlowSprite(strength: number): HTMLCanvasElement | null {
   if (cached) return cached;
   const charge = level / 64;
   const canvas = createSpriteCanvas(128, 128, (ctx) => {
+    ctx.beginPath();
+    ctx.arc(64, 64, 64, 0, Math.PI * 2);
+    ctx.clip();
     const glow = ctx.createRadialGradient(64, 64 - 64 * 0.12, 0, 64, 64, 64);
     glow.addColorStop(0, `rgba(125, 211, 252, ${0.025 + charge * 0.025})`);
     glow.addColorStop(0.68, `rgba(56, 189, 248, ${0.025 + charge * 0.035})`);

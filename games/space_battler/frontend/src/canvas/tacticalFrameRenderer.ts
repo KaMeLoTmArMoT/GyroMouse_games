@@ -162,8 +162,11 @@ export function renderTacticalFrame(
     const ship = visibleShipsScratch[i];
     depthItemsScratch.push({ kind: "ship", y: ship.pos[1], ship });
   }
-  depthItemsScratch.sort((a, b) => a.y - b.y);
+  if (camera.pitchDeg < 89.5) {
+    depthItemsScratch.sort((a, b) => a.y - b.y);
+  }
 
+  const cameraScale = Number(((backingWidth / width) * camera.zoom).toPrecision(6));
   const pitchRad = (camera.pitchDeg * Math.PI) / 180;
   for (let i = 0; i < depthItemsScratch.length; i++) {
     const item = depthItemsScratch[i];
@@ -197,6 +200,8 @@ export function renderTacticalFrame(
       effects.impactDecals.get(ship),
       sim.timeElapsed,
       pitchRad,
+      cameraScale,
+      camera.zoom,
     );
     if (ship.isAlive && Math.hypot(...ship.pos) > ARENA_RADIUS) {
       drawRadiationWarning(ctx, ship, sim.timeElapsed, verticalScale);
