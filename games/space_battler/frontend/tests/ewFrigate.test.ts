@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { FighterMissionSystem } from "../src/engine/fighterMissionSystem";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
+import { supportVelocity } from "../src/engine/flightControl";
 import {
   EW_JAM_RADIUS,
   isJammedByEnemyEw,
@@ -9,7 +11,13 @@ import { ProjectileEngine } from "../src/engine/projectileEngine";
 import { updateShipNavigation } from "../src/engine/shipNavigationSystem";
 import { HULL_PROFILES } from "../src/engine/shipProfiles";
 import { INTEL_GHOST, SENSOR_PROFILES, TeamIntel } from "../src/engine/teamIntel";
-import type { HullClass, ProjectileState, ShipState, Vector2 } from "../src/types/combat";
+import type {
+  GroupOrder,
+  HullClass,
+  ProjectileState,
+  ShipState,
+  Vector2,
+} from "../src/types/combat";
 
 const STEP = 1 / 60;
 
@@ -193,5 +201,69 @@ describe("EW Frigate (ew_frigate)", () => {
     expect(jammed1Turn).toBeCloseTo(HULL_PROFILES.strike_craft.turnRate * 0.8 * STEP, 5);
     expect(jammed2Turn).toBeCloseTo(jammed1Turn, 5);
     expect(EW_JAM_RADIUS).toBe(600);
+  });
+
+  it("steers unanchored ew_frigate toward the largest friendly combat cluster", () => {
+    const ew = makeShip("blue_ew", "ew_frigate", 0, [-600, 0], 0, 0);
+    const largeCluster = Array.from({ length: 10 }, (_, i) =>
+      makeShip(`f_big_${i}`, "strike_craft", 0, [300 + (i % 3) * 30, 300 + Math.floor(i / 3) * 30], 0, i + 1),
+    );
+    const smallCluster = Array.from({ length: 3 }, (_, i) =>
+      makeShip(`f_small_${i}`, "strike_craft", 0, [300 + i * 30, -600], 0, i + 20),
+    );
+    const enemy = makeShip("red_corv", "corvette", 1, [1000, 300], Math.PI, 30);
+    const ships = [ew, ...largeCluster, ...smallCluster, enemy];
+
+    prepareNavigationContext(ships);
+    const vel = supportVelocity(ew, ships, undefined);
+
+    // Moves forward (+X) and toward the larger cluster (+Y), not retreating (-X).
+    expect(vel[0]).toBeGreaterThan(0);
+    expect(vel[1]).toBeGreaterThan(0);
+  });
+
+  it("biases strike_craft staging/egress toward ew_frigate against light enemies and ignores it near enemy capitals or missile frigates", () => {
+    const runMission = (extraEnemy?: ShipState) => {
+      const ew = makeShip("blue_ew", "ew_frigate", 0, [-500, 0], 0, 0);
+      const fighter = makeShip("blue_f1", "strike_craft", 0, [0, 0], 0, 1);
+      const lightEnemy = makeShip("red_corv", "corvette", 1, [800, 0], Math.PI, 2);
+      const ships = extraEnemy ? [ew, fighter, lightEnemy, extraEnemy] : [ew, fighter, lightEnemy];
+      const nav = prepareNavigationContext(ships);
+      const system = new FighterMissionSystem(
+        {
+          timeElapsed: 0,
+          orders: new Map<number, GroupOrder>(),
+          projectiles: [],
+        },
+        () => {},
+      );
+      system.ensureWings(ships);
+      system.updateWings(ships, nav);
+      const wing = (system as unknown as { wings: Array<{ rally: Vector2 }> }).wings[0];
+
+      fighter.fighterPhase = "egress";
+      const egressDecision = system.updateCycle(fighter, lightEnemy, STEP, ships, nav);
+      return { ew, rally: wing.rally, egressDecision };
+    };
+
+    // Light enemies only: staging rally stays within 300u of ew_frigate, and egress turns back toward ew_frigate.
+    const lightOnly = runMission();
+    expect(Math.hypot(lightOnly.rally[0] - lightOnly.ew.pos[0], lightOnly.rally[1] - lightOnly.ew.pos[1])).toBeLessThanOrEqual(300);
+    expect(Math.cos(lightOnly.egressDecision.heading)).toBeLessThan(0);
+
+    // Enemy capital within 1100u: anti-camp safeguard ignores EW rally bias.
+    const withCapital = runMission(makeShip("red_cruiser", "cruiser", 1, [900, 0], Math.PI, 3));
+    expect(Math.hypot(withCapital.rally[0] - withCapital.ew.pos[0], withCapital.rally[1] - withCapital.ew.pos[1])).toBeGreaterThan(500);
+
+    // Enemy missile_frigate within 1100u of ew_frigate: anti-camp safeguard ignores EW rally bias.
+    const withMissileFrigate = runMission(
+      makeShip("red_mf", "missile_frigate", 1, [-500, 900], Math.PI, 4),
+    );
+    expect(
+      Math.hypot(
+        withMissileFrigate.rally[0] - withMissileFrigate.ew.pos[0],
+        withMissileFrigate.rally[1] - withMissileFrigate.ew.pos[1],
+      ),
+    ).toBeGreaterThan(500);
   });
 });

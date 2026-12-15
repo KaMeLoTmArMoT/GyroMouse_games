@@ -42,6 +42,73 @@ export const WING_WAVE_DELAY = 1.7;
 const WING_RELAUNCH_DELAY = 0.25;
 const WING_RALLY_TOLERANCE = 65;
 const SAFE_RALLY_STAGGER = 4;
+const EW_RALLY_RADIUS = 260;
+const EW_ANTICAMP_THREAT_RADIUS_SQ = 1100 * 1100;
+
+function nearestEwAnchor(
+  pos: Vector2,
+  team: number,
+  aliveShips: ShipState[],
+  navigation: NavigationContext,
+): ShipState | undefined {
+  const ewList = team === 0 || team === 1 ? navigation.ewByTeam[team] : aliveShips;
+  let best: ShipState | undefined;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < ewList.length; i++) {
+    const candidate = ewList[i];
+    if (
+      !isCombatAlive(candidate) ||
+      candidate.team !== team ||
+      candidate.hullClass !== "ew_frigate"
+    )
+      continue;
+    const dx = candidate.pos[0] - pos[0];
+    const dy = candidate.pos[1] - pos[1];
+    const distSq = dx * dx + dy * dy;
+    if (distSq < bestDistSq || (distSq === bestDistSq && best && candidate.id < best.id)) {
+      best = candidate;
+      bestDistSq = distSq;
+    }
+  }
+  return best;
+}
+
+/**
+ * Anti-camp safeguard: only allow EW rally/breakoff baiting when no enemy
+ * capitals or missile frigates are within 1100u of the wing or its EW anchor.
+ */
+function isEwBaitAllowed(
+  wingPos: Vector2,
+  ewAnchor: ShipState,
+  team: number,
+  navigation: NavigationContext,
+): boolean {
+  const enemyCapitals = navigation.teamEnemyCapitals.get(team) ?? navigation.aliveCapitals;
+  for (let i = 0; i < enemyCapitals.length; i++) {
+    const enemy = enemyCapitals[i];
+    if (!isCombatAlive(enemy) || enemy.team === team) continue;
+    const wdx = enemy.pos[0] - wingPos[0];
+    const wdy = enemy.pos[1] - wingPos[1];
+    if (wdx * wdx + wdy * wdy <= EW_ANTICAMP_THREAT_RADIUS_SQ) return false;
+    const edx = enemy.pos[0] - ewAnchor.pos[0];
+    const edy = enemy.pos[1] - ewAnchor.pos[1];
+    if (edx * edx + edy * edy <= EW_ANTICAMP_THREAT_RADIUS_SQ) return false;
+  }
+  const missileFrigates = navigation.hulls.get("missile_frigate");
+  if (missileFrigates) {
+    for (let i = 0; i < missileFrigates.length; i++) {
+      const enemy = missileFrigates[i];
+      if (!isCombatAlive(enemy) || enemy.team === team) continue;
+      const wdx = enemy.pos[0] - wingPos[0];
+      const wdy = enemy.pos[1] - wingPos[1];
+      if (wdx * wdx + wdy * wdy <= EW_ANTICAMP_THREAT_RADIUS_SQ) return false;
+      const edx = enemy.pos[0] - ewAnchor.pos[0];
+      const edy = enemy.pos[1] - ewAnchor.pos[1];
+      if (edx * edx + edy * edy <= EW_ANTICAMP_THREAT_RADIUS_SQ) return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Computes the wing-local `(lx, ly)` formation offset for a slot in the given mission phase.
@@ -563,6 +630,21 @@ export class FighterMissionSystem {
           });
         }
       }
+      if (wing.phase === "staging" || wing.phase === "rejoin") {
+        const ewAnchor = nearestEwAnchor(leader.pos, wing.team, aliveShips, navigation);
+        if (ewAnchor && isEwBaitAllowed(leader.pos, ewAnchor, wing.team, navigation)) {
+          const dx = wing.rally[0] - ewAnchor.pos[0];
+          const dy = wing.rally[1] - ewAnchor.pos[1];
+          const dist = Math.hypot(dx, dy);
+          if (dist > EW_RALLY_RADIUS) {
+            const inv = 1 / dist;
+            wing.rally = [
+              ewAnchor.pos[0] + dx * inv * EW_RALLY_RADIUS,
+              ewAnchor.pos[1] + dy * inv * EW_RALLY_RADIUS,
+            ];
+          }
+        }
+      }
       healthy.length = 0;
       for (let i = 0; i < members.length; i++) {
         const ship = members[i];
@@ -855,7 +937,21 @@ export class FighterMissionSystem {
       case "egress":
       case "recover": {
         const peelSign = wing.index % 2 === 0 ? 1 : -1;
-        if (safeHaven) {
+        const ewAnchor =
+          phase === "egress"
+            ? nearestEwAnchor(ship.pos, ship.team, aliveShips, navigation)
+            : undefined;
+        if (
+          phase === "egress" &&
+          ewAnchor &&
+          (!safeHaven || !isCapitalShip(safeHaven)) &&
+          isEwBaitAllowed(ship.pos, ewAnchor, ship.team, navigation)
+        ) {
+          const lx = -ewAnchor.size - 120;
+          const ly = peelSign * 120 + slot * 28;
+          intentTargetX = ewAnchor.pos[0] + (lx * wingCos - ly * wingSin);
+          intentTargetY = ewAnchor.pos[1] + (lx * wingSin + ly * wingCos);
+        } else if (safeHaven) {
           if (phase === "egress" && isCapitalShip(safeHaven)) {
             const wp = fighterShieldWaypoint(ship, safeHaven, peelSign);
             intentTargetX = wp[0];

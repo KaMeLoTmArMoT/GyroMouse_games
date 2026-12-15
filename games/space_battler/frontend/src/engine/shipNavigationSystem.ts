@@ -43,6 +43,8 @@ import {
   vecSub,
 } from "./math2d";
 import {
+  EW_JAM_RADIUS,
+  EW_JAM_RADIUS_SQ,
   isJammedByEnemyEw,
   type NavigationContext,
   navigationContext,
@@ -527,12 +529,32 @@ function selectNavigationTarget(
     const finishPriority = capitalFinishPriority(ship, enemy, aliveShips);
     const focusPriority =
       isolationWeight > 0 && assignments < 4 ? assignments * 0.6 : squadFocusPriority(assignments);
+    let ewUmbrellaBonus = 0;
+    if (fighter && context && context.ewCount > 0 && (ship.team === 0 || ship.team === 1)) {
+      const alliedEw = context.ewByTeam[ship.team];
+      for (let ei = 0; ei < alliedEw.length; ei++) {
+        const ew = alliedEw[ei];
+        const edx = enemy.pos[0] - ew.pos[0];
+        const edy = enemy.pos[1] - ew.pos[1];
+        const eDistSq = edx * edx + edy * edy;
+        if (eDistSq <= EW_JAM_RADIUS_SQ) {
+          ewUmbrellaBonus = 0.75;
+          break;
+        }
+        if (eDistSq < 850 * 850) {
+          const bonus =
+            0.75 * (1 - (Math.sqrt(eDistSq) - EW_JAM_RADIUS) / (850 - EW_JAM_RADIUS));
+          if (bonus > ewUmbrellaBonus) ewUmbrellaBonus = bonus;
+        }
+      }
+    }
     const score =
       (-distance / range) * 2 +
       nearby * damagedTargetPriority(enemy) +
       finishPriority +
       isolationWeight +
       forceWeight +
+      ewUmbrellaBonus +
       // Saturated focus squads must not send a capital through the hostile front line.
       (finishPriority > 0
         ? 0

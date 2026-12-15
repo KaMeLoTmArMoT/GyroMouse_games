@@ -189,6 +189,144 @@ export function rescueRouteRisk(ship: ShipState, target: ShipState, ships: ShipS
 const flagshipCountsScratch = new Map<string, number>();
 const escortScratch: ShipState[] = [];
 
+interface EwClusterCell {
+  count: number;
+  sumX: number;
+  sumY: number;
+  sumVx: number;
+  sumVy: number;
+}
+const EW_CLUSTER_CELL_SIZE = 500;
+const EW_CLUSTER_STANDOFF = 220;
+const ewClusterCellsScratch = new Map<number, EwClusterCell>();
+const ewClusterCellPool: EwClusterCell[] = [];
+
+function ewClusterKey(cx: number, cy: number): number {
+  return ((cy & 0xffff) << 16) | (cx & 0xffff);
+}
+
+/**
+ * Steers an unanchored `ew_frigate` toward the centroid of its largest friendly
+ * combat cluster, ~220u behind the enemy engagement edge so its 600u EW aura
+ * covers the fight.
+ */
+function ewClusterVelocity(
+  ship: ShipState,
+  allies: readonly ShipState[],
+  enemies: readonly ShipState[],
+): Vector2 | null {
+  for (const cell of ewClusterCellsScratch.values()) ewClusterCellPool.push(cell);
+  ewClusterCellsScratch.clear();
+
+  let combatCount = 0;
+  for (let i = 0; i < allies.length; i++) {
+    const peer = allies[i];
+    if (
+      !isCombatAlive(peer) ||
+      peer.team !== ship.team ||
+      peer.id === ship.id ||
+      peer.hullClass === "tender" ||
+      peer.hullClass === "ew_frigate"
+    )
+      continue;
+    combatCount++;
+    const cx = Math.floor(peer.pos[0] / EW_CLUSTER_CELL_SIZE);
+    const cy = Math.floor(peer.pos[1] / EW_CLUSTER_CELL_SIZE);
+    const key = ewClusterKey(cx, cy);
+    let cell = ewClusterCellsScratch.get(key);
+    if (!cell) {
+      cell = ewClusterCellPool.pop() ?? { count: 0, sumX: 0, sumY: 0, sumVx: 0, sumVy: 0 };
+      cell.count = 0;
+      cell.sumX = 0;
+      cell.sumY = 0;
+      cell.sumVx = 0;
+      cell.sumVy = 0;
+      ewClusterCellsScratch.set(key, cell);
+    }
+    cell.count++;
+    cell.sumX += peer.pos[0];
+    cell.sumY += peer.pos[1];
+    cell.sumVx += peer.velocity[0];
+    cell.sumVy += peer.velocity[1];
+  }
+  if (combatCount === 0) return null;
+
+  let bestCount = 0;
+  let bestDistSq = Infinity;
+  let bestKey = Infinity;
+  let bestX = 0;
+  let bestY = 0;
+  let bestVx = 0;
+  let bestVy = 0;
+
+  for (const key of ewClusterCellsScratch.keys()) {
+    const cx = (key << 16) >> 16;
+    const cy = key >> 16;
+    let count = 0;
+    let sumX = 0;
+    let sumY = 0;
+    let sumVx = 0;
+    let sumVy = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const neighbor = ewClusterCellsScratch.get(ewClusterKey(cx + dx, cy + dy));
+        if (!neighbor) continue;
+        count += neighbor.count;
+        sumX += neighbor.sumX;
+        sumY += neighbor.sumY;
+        sumVx += neighbor.sumVx;
+        sumVy += neighbor.sumVy;
+      }
+    }
+    const centerX = sumX / count;
+    const centerY = sumY / count;
+    const distSq = (centerX - ship.pos[0]) ** 2 + (centerY - ship.pos[1]) ** 2;
+    if (
+      count > bestCount ||
+      (count === bestCount &&
+        (distSq < bestDistSq || (distSq === bestDistSq && key < bestKey)))
+    ) {
+      bestCount = count;
+      bestDistSq = distSq;
+      bestKey = key;
+      bestX = centerX;
+      bestY = centerY;
+      bestVx = sumVx / count;
+      bestVy = sumVy / count;
+    }
+  }
+
+  let nearestEnemy: ShipState | undefined;
+  let nearestEnemyDistSq = Infinity;
+  for (let i = 0; i < enemies.length; i++) {
+    const enemy = enemies[i];
+    if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
+    const distSq = (enemy.pos[0] - bestX) ** 2 + (enemy.pos[1] - bestY) ** 2;
+    if (
+      distSq < nearestEnemyDistSq ||
+      (distSq === nearestEnemyDistSq && nearestEnemy && compareById(enemy, nearestEnemy) < 0)
+    ) {
+      nearestEnemy = enemy;
+      nearestEnemyDistSq = distSq;
+    }
+  }
+
+  let stationX = bestX;
+  let stationY = bestY;
+  if (nearestEnemy && nearestEnemyDistSq > 1e-6) {
+    const inv = 1 / Math.sqrt(nearestEnemyDistSq);
+    const fx = (nearestEnemy.pos[0] - bestX) * inv;
+    const fy = (nearestEnemy.pos[1] - bestY) * inv;
+    stationX = bestX - fx * EW_CLUSTER_STANDOFF;
+    stationY = bestY - fy * EW_CLUSTER_STANDOFF;
+  }
+
+  return [
+    bestVx + (stationX - ship.pos[0]) * 0.6,
+    bestVy + (stationY - ship.pos[1]) * 0.6,
+  ];
+}
+
 export function supportVelocity(
   ship: ShipState,
   ships: ShipState[],
@@ -311,6 +449,16 @@ export function supportVelocity(
   }
   const isolated = !anchor;
   const damaged = ship.hullCurrent / ship.hullMax < (doctrine.retreat.hullRatio ?? 0);
+  if (
+    ship.hullClass === "ew_frigate" &&
+    (!anchor || !isCapitalShip(anchor)) &&
+    !damaged
+  ) {
+    const teamAllies = context?.teams.get(ship.team) ?? ships;
+    const teamEnemies = context?.teamEnemies.get(ship.team) ?? ships;
+    const clusterVel = ewClusterVelocity(ship, teamAllies, teamEnemies);
+    if (clusterVel) return clusterVel;
+  }
   if (
     anchor &&
     isCapitalShip(anchor) &&
