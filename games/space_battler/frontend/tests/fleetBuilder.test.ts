@@ -301,8 +301,7 @@ describe("FleetBuilder presentation", () => {
     const positions = names.map((name) => markup.indexOf(name.replaceAll('"', "&quot;")));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(markup).toContain("×4");
-    expect(markup).toContain("×3");
+    expect(markup).toContain("~DPS");
     expect(markup).toContain("Opposing Fleet Presets");
     expect(markup).toContain("Tactical Scenarios");
     expect(markup).toContain('aria-label="blue carrier"');
@@ -873,5 +872,31 @@ describe("configurable fleet budget", () => {
     expect(overBudget).toContain("(Over)");
     expect(overBudget).toContain("Fleet Over Budget");
     expect(overBudget).toContain("disabled=\"\"");
+  });
+
+  it("renders compact hull cards with ~DPS and omits inline weapon rows", () => {
+    hooks.value = "";
+    hooks.refs = [];
+    hooks.refIndex = 0;
+    const html = renderToStaticMarkup(
+      React.createElement(FleetBuilder, {
+        blueSlots: [],
+        redSlots: [],
+        onUpdateBlueSlots: vi.fn(),
+        onUpdateRedSlots: vi.fn(),
+        crewVeterancy: { blue: "pilot", red: "pilot" },
+        onUpdateCrewVeterancy: vi.fn(),
+        budgetLimit: 30000,
+        enemyPresetId: "custom",
+        onSelectEnemyPreset: vi.fn(),
+        selectedMap: "empty_void",
+        onSelectMap: vi.fn(),
+        onStartBattle: vi.fn(),
+      }),
+    );
+    expect(html).toContain("~DPS");
+    expect(html).toContain("SHIELD");
+    expect(html).toContain("363"); // Oceanic Carrier: 10/0.3 + 3*110
+    expect(html).not.toContain("dmg /");
   });
 });

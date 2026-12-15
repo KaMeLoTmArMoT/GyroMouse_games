@@ -21,6 +21,7 @@ export interface HullSpecData {
   hull: number;
   speed: number;
   turnRate: string;
+  maxDps: number;
   weapons: HullWeaponSpec[];
 }
 
@@ -118,6 +119,16 @@ export const HULL_SIZE_ORDER: Record<HullClass, number> = {
   strike_craft: 9,
 };
 
+export function computeHullMaxDps(hull: HullClass): number {
+  const turrets = HULL_PROFILES[hull].turrets;
+  if (turrets.length === 0) return 0;
+  const total = turrets.reduce((sum, { weapon }) => {
+    if (weapon.damage <= 0) return sum;
+    return sum + weapon.damage / (weapon.cooldown > 0 ? weapon.cooldown : 1);
+  }, 0);
+  return Math.round(total);
+}
+
 export const HULL_SPECS = Object.fromEntries(
   Object.entries(HULL_PROFILES).map(([hull, profile]): [string, HullSpecData] => [
     hull,
@@ -131,6 +142,7 @@ export const HULL_SPECS = Object.fromEntries(
       hull: profile.hullMax,
       speed: profile.speed,
       turnRate: profile.turnRateDisplay,
+      maxDps: computeHullMaxDps(hull as HullClass),
       weapons: profile.turrets.map(({ id, type, weapon }) => ({ ...weapon, type, mountId: id })),
     },
   ]),

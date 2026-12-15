@@ -10,7 +10,6 @@ import { ShipPreview } from "../FleetPreviews";
 import {
   calculateMaxAffordable,
   GROUP_THEMES,
-  groupWeaponsBySignature,
   HULL_SPECS,
 } from "./fleetBuilderHelpers";
 import { RosterCountInput } from "./RosterCountInput";
@@ -49,7 +48,6 @@ export function renderHullCatalogCard({
 }: HullCatalogCardOptions) {
   const spec = HULL_SPECS[hull];
   const canAfford = remainingBudget >= spec.cost;
-  const groupedWeapons = groupWeaponsBySignature(spec.weapons);
   const activeTheme = GROUP_THEMES[selectedGroup] || GROUP_THEMES[1];
 
   return (
@@ -67,34 +65,18 @@ export function renderHullCatalogCard({
       {isInspecting && <ShipPreview hull={hull} team={previewTeam} />}
       <div>
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => onInspectShip(hull)}
-              onKeyDown={(event) => event.stopPropagation()}
-              onMouseEnter={() => onShowPreview(hull)}
-              onMouseLeave={onHidePreview}
-              onFocus={() => onShowPreview(hull)}
-              onBlur={onHidePreview}
-              aria-label={`Inspect ${spec.name}`}
-              title={`${spec.desc} Size: ${HULL_PROFILES[hull].size}u`}
-              className={`w-9 h-9 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0 cursor-pointer ${redTeam ? "text-red-400" : "text-cyan-400"}`}
-            >
-              <ShipSilhouette hullClass={hull} team={previewTeam} className="w-7 h-7" />
-            </button>
-            <div className="min-w-0">
-              <div className="font-semibold text-sm text-zinc-100 select-all truncate" title={spec.name}>
-                {spec.name}
-              </div>
-              <span
-                className={`block truncate text-[11px] uppercase font-mono ${redTeam ? "text-red-300" : "text-cyan-300"}`}
-                title={spec.role}
-              >
-                {spec.role}
-              </span>
+          <div className="min-w-0">
+            <div className="font-semibold text-sm text-zinc-100 select-all truncate" title={spec.name}>
+              {spec.name}
             </div>
+            <span
+              className={`block truncate text-[11px] uppercase font-mono ${redTeam ? "text-red-300" : "text-cyan-300"}`}
+              title={spec.role}
+            >
+              {spec.role}
+            </span>
           </div>
-          <div className="flex flex-col items-end gap-1 shrink-0">
+          <div className="flex flex-col items-end gap-0.5 shrink-0">
             <div className="flex items-center gap-1.5">
               <span
                 className={`text-[10px] font-mono px-1.5 py-0.5 rounded border font-bold transition-colors ${
@@ -129,53 +111,50 @@ export function renderHullCatalogCard({
           </div>
         </div>
 
-        {/* Compact Stats Row */}
-        <div className="grid grid-cols-4 gap-1 mt-1.5 pt-1.5 border-t border-zinc-800/80 text-[11px] font-mono">
-          <div className="bg-zinc-950/60 p-0.5 rounded border border-zinc-800/60 text-center">
-            <span className="text-zinc-400 block">SHIELD</span>
-            <span className={`font-semibold ${redTeam ? "text-red-400" : "text-cyan-400"}`}>
-              {spec.shield}
-            </span>
-          </div>
-          <div className="bg-zinc-950/60 p-0.5 rounded border border-zinc-800/60 text-center">
-            <span className="text-zinc-400 block">ARMOR</span>
-            <span className="text-amber-400 font-semibold">{spec.armor}</span>
-          </div>
-          <div className="bg-zinc-950/60 p-0.5 rounded border border-zinc-800/60 text-center">
-            <span className="text-zinc-400 block">HULL</span>
-            <span className="text-emerald-400 font-semibold">{spec.hull}</span>
-          </div>
-          <div className="bg-zinc-950/60 p-0.5 rounded border border-zinc-800/60 text-center">
-            <span className="text-zinc-400 block">SPEED</span>
-            <span className="text-zinc-300 font-semibold">{spec.speed} u/s</span>
-          </div>
-        </div>
-
-        {/* Weapon summary */}
-        <div
-          className={`mt-1 p-1 rounded-lg text-[11px] font-mono flex flex-col justify-center transition-colors ${
-            isInspecting
-              ? redTeam
-                ? "bg-zinc-950 border border-red-950/60 text-red-300"
-                : "bg-zinc-950 border border-cyan-500/40 text-cyan-300"
-              : "bg-zinc-950/60 border border-zinc-800/80 text-zinc-400"
-          }`}
-        >
-          <div className="space-y-0.5">
-            {groupedWeapons.map((w) => (
-              <div
-                key={`${w.mountId ?? w.name}`}
-                className="flex justify-between items-center text-zinc-300"
-              >
-                <span className="flex min-w-0 pr-2">
-                  <span className="truncate">{w.name}</span>
-                  {w.count > 1 && <span className="ml-1 shrink-0 text-zinc-400">×{w.count}</span>}
-                </span>
-                <span className={`font-semibold shrink-0 ${redTeam ? "text-red-400" : "text-cyan-400"}`}>
-                  {w.damage} dmg / {w.range}u
-                </span>
-              </div>
-            ))}
+        {/* Enlarged Ship Icon & Compact Stats Row */}
+        <div className="flex items-stretch gap-1.5 mt-1.5 pt-1.5 border-t border-zinc-800/80">
+          <button
+            type="button"
+            onClick={() => onInspectShip(hull)}
+            onKeyDown={(event) => event.stopPropagation()}
+            onMouseEnter={() => onShowPreview(hull)}
+            onMouseLeave={onHidePreview}
+            onFocus={() => onShowPreview(hull)}
+            onBlur={onHidePreview}
+            aria-label={`Inspect ${spec.name}`}
+            title={`${spec.desc} Size: ${HULL_PROFILES[hull].size}u`}
+            className={`w-20 h-12 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0 cursor-pointer ${redTeam ? "text-red-400" : "text-cyan-400"}`}
+          >
+            <ShipSilhouette hullClass={hull} team={previewTeam} className="w-11 h-11" />
+          </button>
+          <div className="flex-1 min-w-0 grid grid-cols-5 gap-1 text-[10px] font-mono">
+            <div className="bg-zinc-950/60 px-1 py-0.5 rounded border border-zinc-800/60 flex flex-col items-center justify-center">
+              <span className="text-zinc-400 block">SHIELD</span>
+              <span className={`font-semibold ${redTeam ? "text-red-400" : "text-cyan-400"}`}>
+                {spec.shield}
+              </span>
+            </div>
+            <div className="bg-zinc-950/60 px-1 py-0.5 rounded border border-zinc-800/60 flex flex-col items-center justify-center">
+              <span className="text-zinc-400 block">ARMOR</span>
+              <span className="text-amber-400 font-semibold">{spec.armor}</span>
+            </div>
+            <div className="bg-zinc-950/60 px-1 py-0.5 rounded border border-zinc-800/60 flex flex-col items-center justify-center">
+              <span className="text-zinc-400 block">HULL</span>
+              <span className="text-emerald-400 font-semibold">{spec.hull}</span>
+            </div>
+            <div className="bg-zinc-950/60 px-1 py-0.5 rounded border border-zinc-800/60 flex flex-col items-center justify-center">
+              <span className="text-zinc-400 block">SPEED</span>
+              <span className="text-zinc-300 font-semibold">{spec.speed} u/s</span>
+            </div>
+            <div
+              className="bg-zinc-950/60 px-1 py-0.5 rounded border border-zinc-800/60 flex flex-col items-center justify-center"
+              title="Approximate sustained weapon DPS"
+            >
+              <span className="text-zinc-400 block">~DPS</span>
+              <span className="text-violet-300 font-semibold">
+                {spec.maxDps > 0 ? spec.maxDps : "—"}
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -184,7 +163,7 @@ export function renderHullCatalogCard({
         type="button"
         disabled={!canAfford}
         onClick={() => onAddShip(hull)}
-        className={`mt-1.5 w-full py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
+        className={`mt-1.5 w-full py-1 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
           canAfford
             ? redTeam
               ? "bg-red-950/50 border border-red-900/40 hover:bg-red-900/60 text-red-300 cursor-pointer font-semibold"
