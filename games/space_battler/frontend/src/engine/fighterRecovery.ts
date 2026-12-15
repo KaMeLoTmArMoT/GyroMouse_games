@@ -15,13 +15,10 @@ export function friendlyShieldRecoveryDirection(
   destination: Vector2,
   ships: ShipState[],
   direct: Vector2,
-  navContext?: NavigationContext,
 ): Vector2 {
   let route = direct;
   let bestDetour = Infinity;
-  const context = navContext ?? navigationContext(ships);
-  const capitals = context ? (context.anchorsByTeam.get(craft.team) ?? []) : ships;
-  for (const capital of capitals) {
+  for (const capital of ships) {
     if (
       !capital.isAlive ||
       capital.isDocked ||
@@ -98,7 +95,7 @@ export function fighterRecoveryDirection(
   const direct = vecNormalize(delta);
   if (distance < 60) return direct;
   const context = navContext ?? navigationContext(ships);
-  const route = friendlyShieldRecoveryDirection(craft, destination, ships, direct, context);
+  const route = friendlyShieldRecoveryDirection(craft, destination, ships, direct);
   let nearest = 300;
   let fireLine: { pos: Vector2; direction: Vector2 } | null = null;
   const grid = context?.separationGrid.ships === ships ? context.separationGrid : undefined;
@@ -140,6 +137,5 @@ export function fighterRecoveryDirection(
     destination,
     ships,
     vecNormalize(vecAdd(direct, vecScale(normal, side * amplitude))),
-    context,
   );
 }

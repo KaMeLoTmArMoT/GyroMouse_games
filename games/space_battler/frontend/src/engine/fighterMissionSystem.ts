@@ -457,7 +457,6 @@ export class FighterMissionSystem {
           members,
           aliveShips,
           FIGHTER_STANDOFF,
-          navigation,
         );
         if (navigation.persistentCache) {
           navigation.cache.safeRallyCache.set(rallyKey, {
@@ -723,7 +722,6 @@ export class FighterMissionSystem {
             intentTarget,
             aliveShips,
             vecNormalize(toIntent),
-            navigation,
           );
     const intentDir = vecNormalize(vecAdd(vecScale(recoveryDir, ship.maxSpeed), avoid));
     // Score reachable trajectories rather than hypothetical instant maximum-speed turns.

@@ -830,20 +830,11 @@ export function safeRally(
   members: ShipState[],
   enemies: ShipState[],
   standoff: number,
-  navContext?: NavigationContext,
 ): Vector2 {
   const backwards = rotatePoint([-1, 0], heading);
   const footprint = Math.max(...members.map((s) => Math.abs(s.wingSlot ?? 0) * 60 + s.size), 0);
   let distance = standoff;
-  const context = navContext ?? navigationContext(enemies);
-  const grid = context?.separationGrid.ships === enemies ? context.separationGrid : undefined;
-  grid?.query(target, standoff + 1000);
-  for (
-    let index = grid ? grid.nextIndex(0) : 0;
-    index < enemies.length;
-    index = grid ? grid.nextIndex(index + 1) : index + 1
-  ) {
-    const enemy = enemies[index];
+  for (const enemy of enemies) {
     if (!enemy.isAlive || enemy.team === members[0]?.team) continue;
     for (const mount of enemy.turrets) {
       if (mount.weapon.weaponType !== "point_defense") continue;
