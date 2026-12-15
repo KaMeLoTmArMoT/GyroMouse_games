@@ -85,6 +85,16 @@ and visible) and 160 fixed simulation-step durations:
 - **Rendering:** Canvas2D LOD, hull-cache, and shield-clip fixes (`2402c33`) keep frame rendering lean alongside high-count swarms.
 - **Worker caps:** `SimulationWorkerProtocol` caps snapshots at `2048` ships / `4096` projectiles (`100,000 CR` max fleet budget = at most `833` `strike_craft` per team / `1,666` total).
 
+## TeamIntel Fog-of-War & Presentation Throttles
+
+- **Flat typed-array `TeamIntel` (`shipSlot`):** Zero-alloc per-team sensor stores (`INTEL_UNSEEN=0`, `INTEL_GHOST=1`, `INTEL_SPOTTED=2`) indexed by `shipSlot` (`0..2047`).
+- **3 Hz staggered sweep + `aliveCapitals` pass:** Every `20` ticks (`(tick + slot) % 20 === 0` at `60 Hz`), each observer queries `SeparationSpatialGrid` at `1.0×` `sensorMaxRadius` (omnidirectional radar + forward `±45°` optics cone, occluded by `MapObstacle` LOS) and runs a dedicated `aliveCapitals` pass for high-signature capitals beyond `1.0×` base radius.
+- **Ghost dead-reckoning & gunfire pings:** `spotted` contacts hold for `12` ticks before decaying to `ghost` (`240` ticks small hulls / `720` ticks capitals) with velocity dead-reckoning; weapon fire and incoming hits trigger `ghost` pings (`90`/`150`/`240` ticks by hull/weapon class).
+- **`God / Blue / Red` worker snapshot v2 & WebAudio throttle:** `SimulationWorkerProtocol` v2 (`SHIP_STRIDE = 20`) packs per-team intel flags and `ghostX`/`ghostY`/`ghostHeading` for `God`, `Blue`, and `Red` HUD views; `SpaceAudioEngine` queues per-frame cues and plays only the top `8` voices (`MAX_VOICES_PER_FRAME = 8`) ranked by `basePriority / (1 + dist / 1600)`.
+- **Measured `bench:swarm` (`500v500` `strike_craft`, 300 ticks, Ryzen 7 7700):**
+  - `intel=off`: `avg 20.86 ms` (`p50 18.37 ms`, `p95 30.28 ms`), `557` alive at end, instrumented `18.93 ms/tick` (`buildBroadphase 0.002 ms/tick`).
+  - `intel=on`: `avg 22.98 ms` (`p50 20.11 ms`, `p95 34.86 ms`), `545` alive at end, instrumented `19.72 ms/tick` (`buildBroadphase 0.389 ms/tick`; `+2.12 ms/tick` uninstrumented / `+0.79 ms/tick` instrumented overhead).
+
 ## Future Gameplay & Scaling Roadmap
 
 - **Dynamic Arena Scaling + Battle-Royale Shrinking Radiation Ring:** Keep default `ARENA_RADIUS` for `<= 100` ships; scale arena radius and spawn spread for larger fleets (`> 100` ships) and progressively shrink the safe zone with outer radiation over time to force mid/late-game convergence without stalling battle duration.
