@@ -11,7 +11,8 @@
 		"format": "biome check --write .",
 		"test:fast": "node -e \"const r = require('child_process').spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', 'games/space_battler/frontend'], { stdio: 'inherit', env: { ...process.env, SKIP_HEAVY_TESTS: '1' } }); process.exit(r.status ?? 1)\"",
 		"lint:space-battler": "oxlint games/space_battler/frontend/src",
-		"bench:scenarios": "tsx games/space_battler/frontend/bench/scenarios.ts"
+		"bench:scenarios": "tsx games/space_battler/frontend/bench/scenarios.ts",
+		"bench:swarm": "tsx games/space_battler/frontend/bench/scenarios.ts --swarm"
 	},
 	"dependencies": {
 		"@dimforge/rapier3d-compat": "^0.14.0",
