@@ -786,10 +786,10 @@ export function acquireMountTarget(
   if (!bestTarget) return null;
   const retainCurrent =
     defense !== "laser" &&
-    currentTarget &&
+    currentTarget !== undefined &&
     bestPriority === currentPriority &&
     bestScore <= currentScore + 0.2 * Math.max(Math.abs(currentScore), 1);
-  const target = retainCurrent ? currentTarget : bestTarget;
+  const target = retainCurrent && currentTarget ? currentTarget : bestTarget;
   const kind = retainCurrent ? currentKind : bestKind;
   if (kind === "ship" && target.id !== primary?.id) turret.sideTargetId = target.id;
   return {

@@ -1,11 +1,12 @@
 // Frame rendering pipeline and simulation event bindings for TacticalCanvas.
 
+import type { MapObstacle } from "../engine/battleMaps";
 import { spaceAudio } from "../engine/audioEngine";
 import { ARENA_RADIUS } from "../engine/flightControl";
 import { HARMONIC_RANGE } from "../engine/harmonicShieldSystem";
 import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import type { ClientCombatSimulation } from "../engine/simulation";
-import type { MapObstacle, ShipState } from "../types/combat";
+import type { ShipState } from "../types/combat";
 import type { VisualEffectsManager, WarpGateEffect } from "./effects";
 import { renderPostHullEffects, renderPreHullEffects } from "./effectsRenderer";
 import { renderHavenSlots, renderHavenTethers } from "./havenRenderer";

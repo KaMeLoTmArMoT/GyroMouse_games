@@ -280,7 +280,7 @@ function TenderConduitCard({ sim, shipId }: { sim: ClientCombatSimulation; shipI
     : cooling
       ? Math.min(
           100,
-          (state.cooldownRemaining / (HARMONIC_CYCLE_SECONDS - HARMONIC_ACTIVE_SECONDS)) * 100,
+          ((state?.cooldownRemaining ?? 0) / (HARMONIC_CYCLE_SECONDS - HARMONIC_ACTIVE_SECONDS)) * 100,
         )
       : 0;
   return (

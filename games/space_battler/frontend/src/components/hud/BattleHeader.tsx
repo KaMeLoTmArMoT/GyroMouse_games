@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   BarChart3,
   Compass,
   RotateCcw,
@@ -47,6 +48,13 @@ export function BattleHeader({
   return (
     <header className="h-14 border-b border-zinc-800/80 px-6 flex items-center justify-between bg-zinc-900/40 backdrop-blur-md shrink-0">
       <div className="flex items-center gap-6">
+        <a
+          href="../../../index.html"
+          title="Return to GyroMouse Hub"
+          className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-200 text-xs font-medium flex items-center gap-1.5 transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" /> Hub
+        </a>
         <div className="flex items-center gap-3">
           <div className="p-2 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-400">
             <Swords className="w-5 h-5" />

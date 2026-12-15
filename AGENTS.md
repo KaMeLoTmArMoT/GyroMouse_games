@@ -9,7 +9,7 @@
 | Preview production build | `npm run preview` |
 | Type-check only | `npx tsc --noEmit` (root) |
 | Lint / Format | `npm run lint` / `npm run format` (Biome, root) |
-| Space Battler | `npm run lint` (oxlint), `npm run test:fast` (vitest), `npm run build` (`tsc -b`) via `--prefix games/space_battler/frontend` |
+| Space Battler | `npm run test:fast` (vitest) / `npm run lint:space-battler` (oxlint) (root) |
 
 ## Rules
 
@@ -33,7 +33,7 @@
 
 ## Structure & Architecture
 
-- **Vite multi-page app:** `/index.html` (hub) and `games/{marble_maze,subway_runner,crane_tower,artillery_siege,cyber_pong,wormix,void_dungeon}/index.html` (`games/space_battler/frontend` currently has its own `package.json` pending unification).
+- **Vite multi-page app:** `/index.html` (hub), `games/{marble_maze,subway_runner,crane_tower,artillery_siege,cyber_pong,wormix,void_dungeon}/index.html`, and `games/space_battler/frontend/index.html`.
 - **Not an npm workspaces monorepo:** `shared/` is imported via relative paths from `games/`.
 - **Physics tilt:** Gravity vector rotation on Rapier3D (not board rotation); marble body requires `setSleeping(false)` or it freezes on low input.
 - **Input (`shared/inputManager.ts`, `SharedInputManager`):** WASD/Arrows with `blur` cleanup; auto-connects to `ws://127.0.0.1:5006`; `GyroInputState`, `reCenter()` via `KeyC` (never `Space` — used in games) or `calibrate` payload, `getSteeringValue()`.

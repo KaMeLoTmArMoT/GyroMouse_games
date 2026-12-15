@@ -16,6 +16,7 @@ function context() {
             vi.fn(() => {
               if (name === "getTransform") return { a: 1, b: 0, c: 0, d: 0.5 };
               if (name.includes("Gradient")) return { addColorStop: vi.fn() };
+              return undefined;
             }),
           );
         }

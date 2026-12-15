@@ -7,7 +7,7 @@ export function isCombatAlive(ship: ShipState): boolean {
 }
 
 export function isActiveWreck(ship: ShipState): boolean {
-  return ship.isAlive && ship.isDebris;
+  return Boolean(ship.isAlive && ship.isDebris);
 }
 
 export function hostileFlakThreats(ship: ShipState, ships: ShipState[]): ShipState[] {

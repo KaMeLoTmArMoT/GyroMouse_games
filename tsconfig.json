@@ -4,6 +4,8 @@
 		"useDefineForClassFields": true,
 		"module": "ESNext",
 		"lib": ["ES2022", "DOM", "DOM.Iterable"],
+		"types": ["vite/client"],
+		"jsx": "react-jsx",
 		"skipLibCheck": true,
 
 		"moduleResolution": "bundler",
@@ -17,5 +19,9 @@
 		"noUnusedParameters": true,
 		"noImplicitReturns": true
 	},
-	"include": ["shared", "games"]
+	"include": ["shared", "games"],
+	"exclude": [
+		"games/space_battler/frontend/bench",
+		"games/space_battler/frontend/tests"
+	]
 }

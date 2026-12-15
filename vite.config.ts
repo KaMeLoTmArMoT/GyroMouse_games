@@ -1,8 +1,11 @@
 import { resolve } from "node:path";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
 	base: "./",
+	plugins: [react(), tailwindcss()],
 	server: {
 		host: true,
 		port: 5175,
@@ -19,12 +22,11 @@ export default defineConfig({
 				cyber_pong: resolve(__dirname, "games/cyber_pong/index.html"),
 				wormix: resolve(__dirname, "games/wormix/index.html"),
 				void_dungeon: resolve(__dirname, "games/void_dungeon/index.html"),
+				space_battler: resolve(
+					__dirname,
+					"games/space_battler/frontend/index.html",
+				),
 			},
-		},
-	},
-	optimizeDeps: {
-		esbuildOptions: {
-			target: "esnext",
 		},
 	},
 });
