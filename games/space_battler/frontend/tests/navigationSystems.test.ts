@@ -1257,3 +1257,60 @@ describe("strike_craft 2.5D flyover and progressive separation", () => {
     expect(calculateSeparation(fighter, [...fleet])).toEqual([0, 0]);
   });
 });
+
+describe("battleship spinal weapon heading preservation", () => {
+  it("keeps spinal railgun bow-aiming in formation when lateral avoidance runs", () => {
+    const sim = new ClientCombatSimulation("empty_void");
+    const battleships = buildFleetFromSlots(
+      [
+        { id: "bb_1", hullClass: "battleship", groupId: 1 },
+        { id: "bb_2", hullClass: "battleship", groupId: 1 },
+        { id: "bb_3", hullClass: "battleship", groupId: 1 },
+      ],
+      0,
+      -525,
+      0,
+    );
+    battleships[0].pos = [-525, -240];
+    battleships[1].pos = [-525, 0];
+    battleships[2].pos = [-525, 240];
+    for (const bb of battleships) {
+      bb.heading = 0;
+      bb.velocity = [0, 0];
+      sim.addShip(bb);
+    }
+
+    const [carrier] = buildFleetFromSlots(
+      [{ id: "car_1", hullClass: "carrier", groupId: 2 }],
+      1,
+      525,
+      Math.PI,
+    );
+    carrier.pos = [525, 0];
+    carrier.velocity = [0, 0];
+    sim.addShip(carrier);
+
+    let railgunShots = 0;
+    sim.onProjectileFire = (type) => {
+      if (type === "railgun") railgunShots++;
+    };
+    for (let tick = 0; tick < 600; tick++) {
+      sim.update(1 / 60);
+    }
+
+    expect(railgunShots).toBeGreaterThan(0);
+    expect(carrier.shieldCurrent < carrier.shieldMax || carrier.hullCurrent < carrier.hullMax).toBe(
+      true,
+    );
+  });
+
+  it("caps predictive obstacle horizon for slow station-keeping speeds", () => {
+    const bb = ship("battleship");
+    const peer = ship("battleship");
+    peer.id = "peer_bb";
+    // At 8 u/s, an uncapped 750/8 = 93.75s horizon would flag a peer 600u ahead;
+    // capped at 15s (120u travel), 600u is well beyond contact.
+    peer.pos = [600, 0];
+    expect(obstacleCourseCorrection(bb, [bb, peer], 8, 0)).toBe(0);
+  });
+});

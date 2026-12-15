@@ -1070,6 +1070,9 @@ export function updateShipNavigation(
       ship.hullClass === "strike_craft" && ship.fighterPhase === "attack" ? target : null,
     );
   }
+  // Preserve weapon-facing heading during active engagement; use lateral thrusters for avoidance.
+  const preserveWeaponHeading =
+    rangePhase === "engage" && !returningToArena && !boundaryPullingInward && !flank;
   let avoidingObstacle =
     cover !== null || flank !== null || Math.abs(obstacleDecision.correction) > 1e-6;
   if (Math.abs(obstacleDecision.correction) > 1e-6) {
@@ -1079,13 +1082,13 @@ export function updateShipNavigation(
     intendedVelocity[0] = Math.cos(course) * speed;
     intendedVelocity[1] = Math.sin(course) * speed;
     thrusterVelocity = intendedVelocity;
-    targetHeading = course;
+    if (!preserveWeaponHeading) targetHeading = course;
   }
   const debrisVelocity = debrisAvoidanceVelocity(ship, intendedVelocity, allShips);
   const avoidingDebris = vecDistance(debrisVelocity, intendedVelocity) > 1e-6;
   if (avoidingDebris) {
     thrusterVelocity = debrisVelocity;
-    targetHeading = Math.atan2(debrisVelocity[1], debrisVelocity[0]);
+    if (!preserveWeaponHeading) targetHeading = Math.atan2(debrisVelocity[1], debrisVelocity[0]);
   }
   let postAvoidVelocity = debrisVelocity;
   if (
@@ -1117,7 +1120,7 @@ export function updateShipNavigation(
   if (mapVelocity !== postAvoidVelocity) {
     avoidingObstacle = true;
     thrusterVelocity = mapVelocity;
-    targetHeading = Math.atan2(mapVelocity[1], mapVelocity[0]);
+    if (!preserveWeaponHeading) targetHeading = Math.atan2(mapVelocity[1], mapVelocity[0]);
   }
   const ewTurnMult =
     ship.hullClass === "strike_craft" &&

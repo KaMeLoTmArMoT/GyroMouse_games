@@ -218,7 +218,7 @@ export function obstacleCourseCorrection(
       !context.hasCapitalObstacles &&
       context.maxNonCapitalObstacleSize < sizeLimit);
   if (skipShipObstacles && (!mapObstacles || mapObstacles.length === 0)) return 0;
-  const horizon = 750 / speed;
+  const horizon = Math.min(15, 750 / speed);
   const heading = Math.atan2(vy, vx);
   const state: CourseCorrectionState = {
     firstContact: Infinity,
