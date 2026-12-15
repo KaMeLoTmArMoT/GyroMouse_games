@@ -1,15 +1,9 @@
+import { registerHooks } from "node:module";
 import { cpus } from "node:os";
 import { performance } from "node:perf_hooks";
 import type { BattleMapId } from "../src/engine/battleMaps";
-import { BeamLaserSystem } from "../src/engine/beamLaserSystem";
-import { CollisionContactSolver } from "../src/engine/collisionContactSolver";
-import { FighterMissionSystem } from "../src/engine/fighterMissionSystem";
-import { buildFleetFromSlots, type FleetSlot } from "../src/engine/fleetBuilder";
-import { HarmonicShieldSystem } from "../src/engine/harmonicShieldSystem";
-import { ProjectileEngine } from "../src/engine/projectileEngine";
-import { ShieldHavenSystem } from "../src/engine/shieldHaven";
-import { ShipWeaponSystem } from "../src/engine/shipWeaponSystem";
-import { ClientCombatSimulation } from "../src/engine/simulation";
+import type { FleetSlot } from "../src/engine/fleetBuilder";
+import type { ClientCombatSimulation } from "../src/engine/simulation";
 import type { HullClass } from "../src/types/combat";
 
 type ScenarioKey = "A" | "B" | "C" | "D";
@@ -32,6 +26,54 @@ interface ScenarioSpec {
 const STEP = 1 / 60;
 const TICKS = 900;
 const MID_FIGHT_TICK = 60;
+
+type AnyFn = (...args: unknown[]) => unknown;
+type BenchSetter = (wrapped: AnyFn | null) => void;
+
+const MODULE_FUNCTIONS: Record<string, string[]> = {
+  "fireControl.ts": ["acquireMountTarget", "prepareFireControlContext"],
+  "navigationContext.ts": ["prepareNavigationContext"],
+  "shipNavigationSystem.ts": ["findNavigationTarget", "updateShipNavigation"],
+  "carrierHangar.ts": ["moveCarrierRecovery"],
+};
+
+const benchOriginals: Record<string, AnyFn> = {};
+const benchSetters: Record<string, BenchSetter> = {};
+
+function installModuleHooks(): void {
+  const g = globalThis as Record<string, unknown>;
+  g.__spaceBattlerBenchOriginals = benchOriginals;
+  g.__spaceBattlerBenchSetters = benchSetters;
+
+  registerHooks({
+    load(url, context, nextLoad) {
+      const result = nextLoad(url, context);
+      if (result.format !== "module") return result;
+      const entry = Object.entries(MODULE_FUNCTIONS).find(([file]) =>
+        url.endsWith(`/engine/${file}`),
+      );
+      if (!entry || !result.source) return result;
+      const source =
+        typeof result.source === "string"
+          ? result.source
+          : Buffer.from(result.source).toString("utf8");
+      const patchCode = entry[1]
+        .map(
+          (fn) =>
+            `const __orig_${fn} = ${fn};\n` +
+            `globalThis.__spaceBattlerBenchOriginals[${JSON.stringify(fn)}] = __orig_${fn};\n` +
+            `globalThis.__spaceBattlerBenchSetters[${JSON.stringify(fn)}] = (w) => { ${fn} = w ?? __orig_${fn}; };`,
+        )
+        .join("\n");
+      const mapIdx = source.lastIndexOf("//# sourceMappingURL=");
+      const patched =
+        mapIdx >= 0
+          ? `${source.slice(0, mapIdx)}\n${patchCode}\n${source.slice(mapIdx)}`
+          : `${source}\n${patchCode}\n`;
+      return { ...result, source: patched };
+    },
+  });
+}
 
 const SCENARIOS: ScenarioSpec[] = [
   {
@@ -88,8 +130,55 @@ const SCENARIOS: ScenarioSpec[] = [
   },
 ];
 
-function createSimulation(spec: ScenarioSpec): ClientCombatSimulation {
-  const sim = new ClientCombatSimulation(spec.map);
+interface EngineModules {
+  BeamLaserSystem: typeof import("../src/engine/beamLaserSystem").BeamLaserSystem;
+  CollisionContactSolver: typeof import("../src/engine/collisionContactSolver").CollisionContactSolver;
+  FighterMissionSystem: typeof import("../src/engine/fighterMissionSystem").FighterMissionSystem;
+  buildFleetFromSlots: typeof import("../src/engine/fleetBuilder").buildFleetFromSlots;
+  HarmonicShieldSystem: typeof import("../src/engine/harmonicShieldSystem").HarmonicShieldSystem;
+  ProjectileEngine: typeof import("../src/engine/projectileEngine").ProjectileEngine;
+  ShieldHavenSystem: typeof import("../src/engine/shieldHaven").ShieldHavenSystem;
+  ShipWeaponSystem: typeof import("../src/engine/shipWeaponSystem").ShipWeaponSystem;
+  ClientCombatSimulation: typeof import("../src/engine/simulation").ClientCombatSimulation;
+}
+
+async function loadEngineModules(): Promise<EngineModules> {
+  const [
+    { BeamLaserSystem },
+    { CollisionContactSolver },
+    { FighterMissionSystem },
+    { buildFleetFromSlots },
+    { HarmonicShieldSystem },
+    { ProjectileEngine },
+    { ShieldHavenSystem },
+    { ShipWeaponSystem },
+    { ClientCombatSimulation },
+  ] = await Promise.all([
+    import("../src/engine/beamLaserSystem"),
+    import("../src/engine/collisionContactSolver"),
+    import("../src/engine/fighterMissionSystem"),
+    import("../src/engine/fleetBuilder"),
+    import("../src/engine/harmonicShieldSystem"),
+    import("../src/engine/projectileEngine"),
+    import("../src/engine/shieldHaven"),
+    import("../src/engine/shipWeaponSystem"),
+    import("../src/engine/simulation"),
+  ]);
+  return {
+    BeamLaserSystem,
+    CollisionContactSolver,
+    FighterMissionSystem,
+    buildFleetFromSlots,
+    HarmonicShieldSystem,
+    ProjectileEngine,
+    ShieldHavenSystem,
+    ShipWeaponSystem,
+    ClientCombatSimulation,
+  };
+}
+
+function createSimulation(spec: ScenarioSpec, engines: EngineModules): ClientCombatSimulation {
+  const sim = new engines.ClientCombatSimulation(spec.map);
   for (const team of [0, 1]) {
     const slots: FleetSlot[] = spec.fleet.flatMap((entry, idx) =>
       Array.from({ length: entry.count }, (_, i) => ({
@@ -100,7 +189,7 @@ function createSimulation(spec: ScenarioSpec): ClientCombatSimulation {
         escortCount: entry.escortCount,
       })),
     );
-    const ships = buildFleetFromSlots(
+    const ships = engines.buildFleetFromSlots(
       slots,
       team,
       team === 0 ? -spec.spawnX : spec.spawnX,
@@ -115,19 +204,16 @@ function percentile(sorted: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1))];
 }
 
-function runInstrumentedPass(spec: ScenarioSpec) {
-  const sim = createSimulation(spec);
+function runInstrumentedPass(spec: ScenarioSpec, engines: EngineModules) {
+  const sim = createSimulation(spec, engines);
   const subPhases = new Map<string, { phase: PhaseKey; selfMs: number; calls: number }>();
   const stack: Array<{ childMs: number }> = [];
   const restores: Array<() => void> = [];
 
-  const patch = (proto: object, key: string, subKey: string, phase: PhaseKey) => {
-    const record = proto as Record<string, (...args: unknown[]) => unknown>;
-    const original = record[key];
-    if (typeof original !== "function") return;
+  const wrapTimed = (subKey: string, phase: PhaseKey, original: AnyFn): AnyFn => {
     const metric = subPhases.get(subKey) ?? { phase, selfMs: 0, calls: 0 };
     subPhases.set(subKey, metric);
-    record[key] = function (...args: unknown[]) {
+    return function (this: unknown, ...args: unknown[]) {
       const frame = { childMs: 0 };
       stack.push(frame);
       const t0 = performance.now();
@@ -142,26 +228,56 @@ function runInstrumentedPass(spec: ScenarioSpec) {
         if (parent) parent.childMs += elapsed;
       }
     };
+  };
+
+  const patch = (proto: object, key: string, subKey: string, phase: PhaseKey) => {
+    const record = proto as Record<string, AnyFn>;
+    const original = record[key];
+    if (typeof original !== "function") return;
+    record[key] = wrapTimed(subKey, phase, original);
     restores.push(() => {
       record[key] = original;
     });
   };
 
-  patch(ClientCombatSimulation.prototype, "updateShipMovement", "nav.move", "nav");
-  patch(FighterMissionSystem.prototype, "ensureWings", "nav.wings", "nav");
-  patch(FighterMissionSystem.prototype, "updateWings", "nav.wings", "nav");
-  patch(FighterMissionSystem.prototype, "updateCycle", "nav.cycle", "nav");
-  patch(CollisionContactSolver.prototype, "resolveShipCollisions", "col.ships", "col");
-  patch(CollisionContactSolver.prototype, "resolveCruiserClearance", "col.clearance", "col");
-  patch(ShieldHavenSystem.prototype, "attachGuests", "col.haven", "col");
-  patch(ShipWeaponSystem.prototype, "updateTurretAim", "fc.aim", "fc");
-  patch(ShipWeaponSystem.prototype, "fireWeapon", "fc.fire", "fc");
-  patch(BeamLaserSystem.prototype, "prepareBeam", "fc.beam", "fc");
-  patch(BeamLaserSystem.prototype, "updateBeam", "fc.beam", "fc");
-  patch(ProjectileEngine.prototype, "updateProjectiles", "proj.step", "proj");
-  patch(HarmonicShieldSystem.prototype, "update", "other.harmonic", "other");
-  patch(ShieldHavenSystem.prototype, "refreshAmplification", "other.haven", "other");
-  patch(ShieldHavenSystem.prototype, "cleanup", "other.haven", "other");
+  const patchModuleFn = (fnName: string, subKey: string, phase: PhaseKey) => {
+    const setter = benchSetters[fnName];
+    const original = benchOriginals[fnName];
+    if (!setter || !original) {
+      throw new Error(`Missing module hook for ${fnName}`);
+    }
+    setter(wrapTimed(subKey, phase, original));
+    restores.push(() => {
+      setter(null);
+    });
+  };
+
+  patch(engines.ClientCombatSimulation.prototype, "updateShipMovement", "nav.move", "nav");
+  patchModuleFn("updateShipNavigation", "nav.shipNav", "nav");
+  patchModuleFn("findNavigationTarget", "nav.findTarget", "nav");
+  patchModuleFn("prepareNavigationContext", "nav.prepCtx", "nav");
+  patchModuleFn("moveCarrierRecovery", "nav.recovery", "nav");
+  patch(engines.FighterMissionSystem.prototype, "ensureWings", "nav.wings", "nav");
+  patch(engines.FighterMissionSystem.prototype, "updateWings", "nav.wings", "nav");
+  patch(engines.FighterMissionSystem.prototype, "updateCycle", "nav.cycle", "nav");
+  patch(engines.CollisionContactSolver.prototype, "resolveShipCollisions", "col.ships", "col");
+  patch(
+    engines.CollisionContactSolver.prototype,
+    "resolveCruiserClearance",
+    "col.clearance",
+    "col",
+  );
+  patch(engines.ShieldHavenSystem.prototype, "attachGuests", "col.haven", "col");
+  patchModuleFn("acquireMountTarget", "fc.acquire", "fc");
+  patchModuleFn("prepareFireControlContext", "fc.prepCtx", "fc");
+  patch(engines.ShipWeaponSystem.prototype, "updateTurretAim", "fc.aim", "fc");
+  patch(engines.ShipWeaponSystem.prototype, "fireWeapon", "fc.fire", "fc");
+  patch(engines.BeamLaserSystem.prototype, "prepareBeam", "fc.beam", "fc");
+  patch(engines.BeamLaserSystem.prototype, "updateBeam", "fc.beam", "fc");
+  patch(engines.ProjectileEngine.prototype, "updateProjectiles", "proj.step", "proj");
+  patch(engines.HarmonicShieldSystem.prototype, "update", "other.harmonic", "other");
+  patch(engines.ShieldHavenSystem.prototype, "refreshAmplification", "other.haven", "other");
+  patch(engines.ShieldHavenSystem.prototype, "cleanup", "other.haven", "other");
 
   let totalMs = 0;
   try {
@@ -179,8 +295,8 @@ function runInstrumentedPass(spec: ScenarioSpec) {
   return { totalMs, phases, subPhases, aliveEnd: sim.ships.filter((s) => s.isAlive).length };
 }
 
-function profileScenario(spec: ScenarioSpec) {
-  const sim = createSimulation(spec);
+function profileScenario(spec: ScenarioSpec, engines: EngineModules) {
+  const sim = createSimulation(spec, engines);
   const initialShips = sim.ships.length;
   const durations = new Array<number>(TICKS);
   const spikes: Array<{ tick: number; ms: number; proj: number }> = [];
@@ -199,7 +315,7 @@ function profileScenario(spec: ScenarioSpec) {
   const sorted = [...durations].sort((a, b) => a - b);
   const avg = durations.reduce((a, b) => a + b, 0) / TICKS;
   spikes.sort((a, b) => b.ms - a.ms || a.tick - b.tick);
-  const inst = runInstrumentedPass(spec);
+  const inst = runInstrumentedPass(spec, engines);
 
   return {
     spec,
@@ -216,25 +332,39 @@ function profileScenario(spec: ScenarioSpec) {
   };
 }
 
-function main(): void {
+function formatBreakdownCell(ms: number, totalMs: number, width: number): string {
+  const perTick = (ms / TICKS).toFixed(2);
+  const pct = ((ms / totalMs) * 100).toFixed(1).padStart(4);
+  return `${perTick} (${pct}%)`.padStart(width);
+}
+
+async function main(): Promise<void> {
   const args = process.argv.slice(2);
   let verbose = false;
+  let breakdown = false;
   let filter: ScenarioKey | null = null;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--verbose") verbose = true;
-    else if (args[i] === "--scenario") {
+    if (args[i] === "--verbose") {
+      verbose = true;
+      breakdown = true;
+    } else if (args[i] === "--breakdown") {
+      breakdown = true;
+    } else if (args[i] === "--scenario") {
       const val = args[++i]?.toUpperCase();
       if (val === "A" || val === "B" || val === "C" || val === "D") filter = val;
       else throw new Error(`Invalid --scenario value: ${val ?? "missing"} (expected A|B|C|D)`);
     } else throw new Error(`Unknown option: ${args[i]}`);
   }
 
+  installModuleHooks();
+  const engines = await loadEngineModules();
+
   // JIT warmup before deterministic measurement.
-  const warmup = createSimulation(SCENARIOS[0]);
+  const warmup = createSimulation(SCENARIOS[0], engines);
   for (let i = 0; i < 30; i++) warmup.update(STEP);
 
   const selected = filter ? SCENARIOS.filter((s) => s.key === filter) : SCENARIOS;
-  const results = selected.map(profileScenario);
+  const results = selected.map((spec) => profileScenario(spec, engines));
 
   console.log(
     `Space Battler Scenario Profiler | ${TICKS} ticks @ 1/60s | Node ${process.version} | ${cpus()[0].model}`,
@@ -274,6 +404,44 @@ function main(): void {
     );
   }
 
+  if (breakdown) {
+    console.log("\nCumulative sub-phase breakdown (ms/tick and % of total tick):");
+    const cols: Array<{ title: string; width: number }> = [
+      { title: "updateShipNavigation", width: 20 },
+      { title: "FighterMissionSystem", width: 20 },
+      { title: "acquireMountTarget", width: 18 },
+      { title: "prepareNavContext", width: 17 },
+      { title: "findNavTarget", width: 13 },
+      { title: "tick_other", width: 12 },
+      { title: "proj", width: 12 },
+      { title: "col", width: 12 },
+    ];
+    const bdHeader = ["Scen", ...cols.map((c) => c.title.padStart(c.width))].join(" | ");
+    console.log(bdHeader);
+    console.log("-".repeat(bdHeader.length));
+    for (const r of results) {
+      const t = r.inst.totalMs || 1;
+      const sub = (k: string) => r.inst.subPhases.get(k)?.selfMs ?? 0;
+      const fms = sub("nav.wings") + sub("nav.cycle");
+      const values = [
+        sub("nav.shipNav"),
+        fms,
+        sub("fc.acquire"),
+        sub("nav.prepCtx"),
+        sub("nav.findTarget"),
+        r.inst.phases.other,
+        r.inst.phases.proj,
+        r.inst.phases.col,
+      ];
+      console.log(
+        [
+          ` ${r.spec.key}  `,
+          ...values.map((ms, idx) => formatBreakdownCell(ms, t, cols[idx].width)),
+        ].join(" | "),
+      );
+    }
+  }
+
   if (verbose) {
     for (const r of results) {
       console.log(
@@ -297,4 +465,4 @@ function main(): void {
   }
 }
 
-main();
+void main();
