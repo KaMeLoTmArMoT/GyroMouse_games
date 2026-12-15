@@ -6,11 +6,13 @@ Run commands from `games/space_battler/frontend`. Compare timings under identica
 
 ```powershell
 npm run bench:scenarios
+npm run bench:swarm -- --size 500 --ticks 600 --passes 3
 npx tsx bench/swarm.ts
 npx tsx bench/archetypes.ts --output bench/archetypes.results.json
 ```
 
 - `npm run bench:scenarios` runs scenario benchmarks in parallel (`worker_threads`) in interactive mode, or sequentially as a regression gate with `--check` (supports `--breakdown`, `--save-baseline`, `--check`).
+- `npm run bench:swarm` runs parameterized `strike_craft` swarm profiling (`--size`, `--ticks`, `--passes`) with phase/subphase timing breakdowns.
 - `bench/swarm.ts` runs directly through `tsx` (no Vitest interception) and tests three 200-ship
   scenarios (Corvettes / Strike craft per team: `0/100`, `50/50`, `100/0`) with enlarged hulls,
   warming up 30 ticks and measuring 300 updates at `1/60` s. Reports `corvettesPerTeam`, `ticks`,
@@ -70,7 +72,21 @@ and visible) and 160 fixed simulation-step durations:
 - **Optional `bun` tooling:** Use `bun` for faster installs and direct `.ts` bench/CLI execution (`bench/swarm.ts`, `bench/archetypes.ts`).
 - **Vitest runtime:** Keep Vitest test/profiling suites on Node 24 on Windows.
 
-## Scaling Ceiling & Next-Session Notes
+## 500v500 60 Hz Milestone & Scaling Ceiling
 
-- **`strike_craft` scaling ceiling:** ~180v180–200v200 within the 60 Hz (`16.67 ms`) budget; `400v400` averages ~48.6 ms due to dense furball `FighterMissionSystem` + `nav` queries. `SimulationWorkerProtocol` caps snapshots at `2048` ships / `4096` projectiles.
-- **Next session:** Resolve `aliveEnd` parity drift (`98->99` in A, `64->57` in C) from `3586f2a` spatial-radius cutoffs in `bench:scenarios -- --check`, then refresh `scenarios.baseline.json`.
+- **`500v500` (`1,000` `strike_craft`) milestone:** Reduced from `70.60 ms/tick` to **`16.38 ms/tick` avg** (`p50 15.48 ms`, `p95 21.97 ms`, **4.31× speedup**, under the `16.67 ms` 60 Hz budget).
+- **Key subphase wins:**
+  - `FighterSys.updateCycle`: `24.03 → 2.78 ms`
+  - `nav.shipNav`: `19.51 → 2.43 ms`
+  - `nav.findTarget`: `7.70 → 2.18 ms`
+  - `fc.acquire`: `5.54 → 1.93 ms`
+  - `FighterSys.updateWings`: `6.15 → 1.88 ms`
+  - `nav.prepCtx`: `3.63 → 0.63 ms`
+- **Rendering:** Canvas2D LOD, hull-cache, and shield-clip fixes (`2402c33`) keep frame rendering lean alongside high-count swarms.
+- **Worker caps:** `SimulationWorkerProtocol` caps snapshots at `2048` ships / `4096` projectiles (`100,000 CR` max fleet budget = at most `833` `strike_craft` per team / `1,666` total).
+
+## Future Gameplay & Scaling Roadmap
+
+- **Dynamic Arena Scaling + Battle-Royale Shrinking Radiation Ring:** Keep default `ARENA_RADIUS` for `<= 100` ships; scale arena radius and spawn spread for larger fleets (`> 100` ships) and progressively shrink the safe zone with outer radiation over time to force mid/late-game convergence without stalling battle duration.
+- **Larger Tactical Wings (`6–7` craft) & Dynamic Formations:** Modest wing size increase (up to ~`6–7` craft) with lightweight dynamic formations (wedge/triangle, column, echelon) chosen situationally at minimal CPU cost.
+- **Tactical Points of Interest (POIs):** Future map objectives such as stationary AA/PD turrets (anti-missile) and shield-repair zones for medium/heavy ships.
