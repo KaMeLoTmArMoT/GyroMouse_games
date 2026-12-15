@@ -19,6 +19,7 @@ const SIN_30 = 0.5;
 const MISSILE_SEEKER_RANGE = 450;
 const MISSILE_SEEKER_RANGE_SQ = MISSILE_SEEKER_RANGE * MISSILE_SEEKER_RANGE;
 const MISSILE_SEEKER_HALF_CONE = Math.PI / 4;
+const MAX_FLAK_SHIP_TARGETS = 3;
 
 function missileIdHash(id: string): number {
   let h = 0;
@@ -494,6 +495,7 @@ export class ProjectileEngine {
           }
         }
       }
+      const hits: { index: number; ship: ShipState; distSq: number; falloff: number }[] = [];
       for (let word = 0; word < wordCount; word++) {
         let bits = candidates[word];
         const base = word << 5;
@@ -509,7 +511,8 @@ export class ProjectileEngine {
           const shield = activeShieldRadius(ship);
           const bound = Math.max(shield, ship.size) + profile.blastRadius;
           if (dx > bound || dx < -bound || dy > bound || dy < -bound) continue;
-          const dist = Math.sqrt(dx * dx + dy * dy);
+          const distSq = dx * dx + dy * dy;
+          const dist = Math.sqrt(distSq);
           const surface = dist >= shield ? dist - shield : Math.max(0, dist - ship.size);
           const falloff = clamp(
             (profile.blastRadius - surface) / (profile.blastRadius - profile.triggerRadius),
@@ -517,22 +520,31 @@ export class ProjectileEngine {
             1,
           );
           if (falloff <= 0) continue;
-          const weapon =
-            ship.hullClass === "strike_craft"
-              ? { ...flak.weapon, shieldMultiplier: 1, armorMultiplier: 1, hullMultiplier: 1 }
-              : flak.weapon;
-          const parentId = ship.havenParentId;
-          this.context.applyShipDamage(
-            ship,
-            flak.damage * falloff,
-            weapon,
-            flak.ownerTeam,
-            flak.ownerId,
-            flak.ownerMountId,
-            flak.pos,
-          );
-          this.refreshDamagedShip(i, aliveShips, parentId);
+          hits.push({ index: i, ship, distSq, falloff });
         }
+      }
+      if (hits.length > MAX_FLAK_SHIP_TARGETS) {
+        hits.sort((a, b) => a.distSq - b.distSq || a.index - b.index);
+        hits.length = MAX_FLAK_SHIP_TARGETS;
+        hits.sort((a, b) => a.index - b.index);
+      }
+      for (let h = 0; h < hits.length; h++) {
+        const { index, ship, falloff } = hits[h];
+        const weapon =
+          ship.hullClass === "strike_craft"
+            ? { ...flak.weapon, shieldMultiplier: 1, armorMultiplier: 1, hullMultiplier: 1 }
+            : flak.weapon;
+        const parentId = ship.havenParentId;
+        this.context.applyShipDamage(
+          ship,
+          flak.damage * falloff,
+          weapon,
+          flak.ownerTeam,
+          flak.ownerId,
+          flak.ownerMountId,
+          flak.pos,
+        );
+        this.refreshDamagedShip(index, aliveShips, parentId);
       }
     }
 

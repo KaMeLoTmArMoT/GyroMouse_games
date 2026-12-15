@@ -919,6 +919,30 @@ describe("mount eligibility and projectile contracts", () => {
     expect(damage).toEqual([damagePerBurst, damagePerBurst / 2, 0]);
   });
 
+  it("caps flak splash to at most 3 closest hostile ships deterministically", () => {
+    const owner = ship("corvette", 0, [-500, 0]);
+    const radii = [26, 20, 24, 22, 28, 22];
+    const targets = radii.map((r, i) => {
+      const angle = (i * Math.PI) / 3;
+      const target = stationary(
+        ship("strike_craft", 1, [Math.cos(angle) * r, Math.sin(angle) * r]),
+      );
+      target.id = `swarm_${i}`;
+      target.turrets = [];
+      return target;
+    });
+    const sim = simulate(targets);
+    const shell = projectile(owner, [0, 0], [0, 0]);
+    shell.lifetime = 1 / 60;
+    sim.projectiles = [shell];
+    sim.update(1 / 60);
+
+    const damaged = targets.map(
+      (t) => t.shieldMax - t.shieldCurrent + (t.hullMax - t.hullCurrent) > 0,
+    );
+    expect(damaged).toEqual([false, true, false, true, false, true]);
+  });
+
   it("takes two 18-damage flak bursts to intercept a light missile and reports the kill only once", () => {
     const owner = ship("corvette", 0, [-500, 0]);
     const enemy = ship("cruiser", 1, [500, 0]);

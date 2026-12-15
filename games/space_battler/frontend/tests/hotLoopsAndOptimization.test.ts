@@ -718,7 +718,7 @@ describe("swarm optimization invariants", () => {
     "keeps %s momentum and position when a fighter collides",
     (hull) => {
       const capital = swarmShip(hull, "capital");
-      const fighter = swarmShip("strike_craft", "fighter");
+      const fighter = swarmShip("strike_craft", "fighter", 1);
       fighter.pos = [capital.size + fighter.size - 10, 0];
       capital.velocity = [80, 12];
       fighter.velocity = [-50, 0];

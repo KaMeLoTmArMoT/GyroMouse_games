@@ -10,6 +10,7 @@ import {
   mapObstacleHitFraction,
   resolveMapContacts,
 } from "../src/engine/battleMaps";
+import { CollisionContactSolver } from "../src/engine/collisionContactSolver";
 import {
   FighterMissionSystem,
   swarmFlakFear,
@@ -1174,5 +1175,85 @@ describe("scout recon navigation", () => {
     } finally {
       configureArena(DEFAULT_ARENA_RADIUS);
     }
+  });
+});
+
+describe("strike_craft 2.5D flyover and progressive separation", () => {
+  it("skips hard collision between same-faction strike_craft and ramps separation from 16u to 11u", () => {
+    const [a, b] = buildFleetFromSlots(
+      [
+        { id: "sc_a", hullClass: "strike_craft", groupId: 1 },
+        { id: "sc_b", hullClass: "strike_craft", groupId: 1 },
+      ],
+      0,
+      0,
+      0,
+    );
+    a.pos = [0, 0];
+    b.pos = [4, 0];
+    a.velocity = [100, 0];
+    b.velocity = [-100, 0];
+
+    const sim = new ClientCombatSimulation("empty_void");
+    const solver = new CollisionContactSolver(sim, (victim) => {
+      victim.isAlive = false;
+    });
+    solver.resolveShipCollisions([a, b], 1 / 60, false);
+    expect(a.pos).toEqual([0, 0]);
+    expect(b.pos).toEqual([4, 0]);
+    expect(a.velocity).toEqual([100, 0]);
+    expect(b.velocity).toEqual([-100, 0]);
+
+    a.velocity = [0, 0];
+    b.velocity = [0, 0];
+    const fleet = [a, b];
+
+    b.pos = [17, 0];
+    prepareNavigationContext(fleet);
+    expect(calculateSeparation(a, fleet)).toEqual([0, 0]);
+    expect(calculateSeparation(a, [...fleet])).toEqual([0, 0]);
+
+    b.pos = [15, 0];
+    prepareNavigationContext(fleet);
+    const gentle = calculateSeparation(a, fleet);
+    expect(gentle[0]).toBeLessThan(0);
+    expect(Math.abs(gentle[0])).toBeLessThan(a.maxSpeed * 0.2);
+
+    b.pos = [11, 0];
+    prepareNavigationContext(fleet);
+    const strong = calculateSeparation(a, fleet);
+    expect(strong[0]).toBeCloseTo(-a.maxSpeed * 2.2, 6);
+    expect(calculateSeparation(a, [...fleet])).toEqual(strong);
+  });
+
+  it("lets strike_craft fly over allied carriers without collision or separation push", () => {
+    const [carrier, fighter] = buildFleetFromSlots(
+      [
+        { id: "car", hullClass: "carrier", groupId: 1 },
+        { id: "sc", hullClass: "strike_craft", groupId: 1 },
+      ],
+      0,
+      0,
+      0,
+    );
+    carrier.pos = [0, 0];
+    carrier.velocity = [20, 0];
+    fighter.pos = [10, 0];
+    fighter.velocity = [-80, 30];
+
+    const sim = new ClientCombatSimulation("empty_void");
+    const solver = new CollisionContactSolver(sim, (victim) => {
+      victim.isAlive = false;
+    });
+    solver.resolveShipCollisions([carrier, fighter], 1 / 60, false);
+    expect(carrier.pos).toEqual([0, 0]);
+    expect(carrier.velocity).toEqual([20, 0]);
+    expect(fighter.pos).toEqual([10, 0]);
+    expect(fighter.velocity).toEqual([-80, 30]);
+
+    const fleet = [carrier, fighter];
+    prepareNavigationContext(fleet);
+    expect(calculateSeparation(fighter, fleet)).toEqual([0, 0]);
+    expect(calculateSeparation(fighter, [...fleet])).toEqual([0, 0]);
   });
 });

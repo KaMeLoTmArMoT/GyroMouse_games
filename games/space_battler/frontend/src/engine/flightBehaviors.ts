@@ -142,6 +142,22 @@ function sortTopNeighborIndices(kept: number): void {
   }
 }
 
+const STRIKE_WINGMATE_SEP_MARGIN = 16;
+const STRIKE_WINGMATE_HULL_FLOOR = 11;
+
+/** Progressive hull-width separation curve for same-faction strike craft. */
+function strikeWingmateSeparationStrength(
+  distance: number,
+  closing: number,
+  maxSpeed: number,
+): number {
+  const margin = STRIKE_WINGMATE_SEP_MARGIN + closing * 0.08;
+  if (distance >= margin) return 0;
+  if (distance <= STRIKE_WINGMATE_HULL_FLOOR) return maxSpeed * 2.2;
+  const t = (margin - distance) / (margin - STRIKE_WINGMATE_HULL_FLOOR);
+  return maxSpeed * 2.2 * t * t;
+}
+
 export function calculateSeparation(
   ship: ShipState,
   ships: ShipState[],
@@ -295,15 +311,27 @@ export function calculateSeparation(
         const peer = ships[index];
         if (!peer.isAlive || index === shipIndex || (shipIndex === -1 && peer.id === ship.id))
           continue;
+        const sameTeam = shipTeam === teamCode[index];
+        const peerStrike = (hullFlags[index] & GRID_FLAG_STRIKE_CRAFT) !== 0;
+        const nestedPeer =
+          sameTeam &&
+          (shipHavenActive || (hullFlags[index] & GRID_FLAG_HAVEN_ACTIVE) !== 0) &&
+          sharesShieldHaven(ship, peer);
+        if (sameTeam && !peerStrike && !nestedPeer) continue;
         const dx = x - posX[index];
         const dy = y - posY[index];
         const dvx = vx - velX[index];
         const dvy = vy - velY[index];
         const closingBound = Math.abs(dvx) + Math.abs(dvy);
-        const peerEnv = Math.max(shipSize[index], envRadius[index]);
-        const clearanceBound = envelope + peerEnv + 30;
-        const marginBound =
-          clearanceBound + (closingBound * closingBound) / 440 + closingBound * 0.15 + 90;
+        let marginBound: number;
+        if (sameTeam && peerStrike && !nestedPeer) {
+          marginBound = STRIKE_WINGMATE_SEP_MARGIN + closingBound * 0.08;
+        } else {
+          const peerEnv = Math.max(shipSize[index], envRadius[index]);
+          const clearanceBound = envelope + peerEnv + 30;
+          marginBound =
+            clearanceBound + (closingBound * closingBound) / 440 + closingBound * 0.15 + 90;
+        }
         const distanceSquared = dx * dx + dy * dy;
         if (distanceSquared >= marginBound * marginBound) continue;
         if (kept === SEP_MAX_STRIKE_NEIGHBORS && distanceSquared >= maxDistSq) continue;
@@ -354,20 +382,30 @@ export function calculateSeparation(
           sameTeam &&
           (shipHavenActive || (hullFlags[index] & GRID_FLAG_HAVEN_ACTIVE) !== 0) &&
           sharesShieldHaven(ship, peer);
-        let clearance: number;
         if (nested) {
           const normalX = distance > 1e-6 ? dx / distance : awayX;
           const normalY = distance > 1e-6 ? dy / distance : awayY;
-          clearance =
+          const clearance =
             havenHullSupport(ship, normalX, normalY) + havenHullSupport(peer, normalX, normalY);
-        } else {
-          clearance = radius + actRadius[index] + (wingmate ? 8 : 30);
-        }
-        const margin = nested ? clearance : clearance + (closing * closing) / 440 + closing * 0.15;
-        if (distance < margin) {
-          const strength = maxSpeed * 2 * (1 - distance / margin);
-          resultX += awayX * strength;
-          resultY += awayY * strength;
+          if (distance < clearance) {
+            const strength = maxSpeed * 2 * (1 - distance / clearance);
+            resultX += awayX * strength;
+            resultY += awayY * strength;
+          }
+        } else if (wingmate) {
+          const strength = strikeWingmateSeparationStrength(distance, closing, maxSpeed);
+          if (strength > 0) {
+            resultX += awayX * strength;
+            resultY += awayY * strength;
+          }
+        } else if (!sameTeam) {
+          const clearance = radius + actRadius[index] + 30;
+          const margin = clearance + (closing * closing) / 440 + closing * 0.15;
+          if (distance < margin) {
+            const strength = maxSpeed * 2 * (1 - distance / margin);
+            resultX += awayX * strength;
+            resultY += awayY * strength;
+          }
         }
       }
       if (out) {
@@ -555,14 +593,23 @@ export function calculateSeparation(
     for (let index = 0; index < ships.length; index++) {
       const peer = ships[index];
       if (!peer.isAlive || peer.id === ship.id) continue;
+      const sameTeam = ship.team === peer.team;
+      const peerStrike = peer.hullClass === "strike_craft";
+      const nestedPeer = sameTeam && sharesShieldHaven(ship, peer);
+      if (sameTeam && !peerStrike && !nestedPeer) continue;
       const dx = x - peer.pos[0];
       const dy = y - peer.pos[1];
       const dvx = vx - peer.velocity[0];
       const dvy = vy - peer.velocity[1];
       const closingBound = Math.abs(dvx) + Math.abs(dvy);
-      const clearanceBound = envelope + Math.max(peer.size, shieldEnvelopeRadius(peer)) + 30;
-      const marginBound =
-        clearanceBound + (closingBound * closingBound) / 440 + closingBound * 0.15 + 90;
+      let marginBound: number;
+      if (sameTeam && peerStrike && !nestedPeer) {
+        marginBound = STRIKE_WINGMATE_SEP_MARGIN + closingBound * 0.08;
+      } else {
+        const clearanceBound = envelope + Math.max(peer.size, shieldEnvelopeRadius(peer)) + 30;
+        marginBound =
+          clearanceBound + (closingBound * closingBound) / 440 + closingBound * 0.15 + 90;
+      }
       const distanceSquared = dx * dx + dy * dy;
       if (distanceSquared >= marginBound * marginBound) continue;
       if (kept === SEP_MAX_STRIKE_NEIGHBORS && distanceSquared >= maxDistSq) continue;
@@ -604,22 +651,33 @@ export function calculateSeparation(
       const awayX = distance > 1e-6 ? dx * inverseDistance : 0;
       const awayY = distance > 1e-6 ? dy * inverseDistance : ship.id < peer.id ? -1 : 1;
       const closing = Math.max(0, -(dvx * awayX + dvy * awayY));
-      const wingmate = peer.hullClass === "strike_craft" && ship.team === peer.team;
-      const nested = sharesShieldHaven(ship, peer);
-      let clearance: number;
+      const sameTeam = ship.team === peer.team;
+      const wingmate = peer.hullClass === "strike_craft" && sameTeam;
+      const nested = sameTeam && sharesShieldHaven(ship, peer);
       if (nested) {
         const normalX = distance > 1e-6 ? dx / distance : awayX;
         const normalY = distance > 1e-6 ? dy / distance : awayY;
-        clearance =
+        const clearance =
           havenHullSupport(ship, normalX, normalY) + havenHullSupport(peer, normalX, normalY);
-      } else {
-        clearance = radius + activeShieldRadius(peer) + (wingmate ? 8 : 30);
-      }
-      const margin = nested ? clearance : clearance + (closing * closing) / 440 + closing * 0.15;
-      if (distance < margin) {
-        const strength = maxSpeed * 2 * (1 - distance / margin);
-        resultX += awayX * strength;
-        resultY += awayY * strength;
+        if (distance < clearance) {
+          const strength = maxSpeed * 2 * (1 - distance / clearance);
+          resultX += awayX * strength;
+          resultY += awayY * strength;
+        }
+      } else if (wingmate) {
+        const strength = strikeWingmateSeparationStrength(distance, closing, maxSpeed);
+        if (strength > 0) {
+          resultX += awayX * strength;
+          resultY += awayY * strength;
+        }
+      } else if (!sameTeam) {
+        const clearance = radius + activeShieldRadius(peer) + 30;
+        const margin = clearance + (closing * closing) / 440 + closing * 0.15;
+        if (distance < margin) {
+          const strength = maxSpeed * 2 * (1 - distance / margin);
+          resultX += awayX * strength;
+          resultY += awayY * strength;
+        }
       }
     }
     if (out) {

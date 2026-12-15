@@ -207,6 +207,14 @@ export class CollisionContactSolver {
         if (observer && !debrisContact && a.team !== b.team) observer.onProximity(a, b, d);
         const minBubbleDist = activeShieldRadius(a) + activeShieldRadius(b);
         const nested = sharesShieldHaven(a, b);
+        if (
+          !debrisContact &&
+          !nested &&
+          a.team === b.team &&
+          (a.hullClass === "strike_craft" || b.hullClass === "strike_craft")
+        ) {
+          continue;
+        }
         const hullClearance = nested ? havenHullClearance(a, b) : a.size + b.size;
         const repulsorZone = debrisContact
           ? hullClearance

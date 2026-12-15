@@ -606,8 +606,8 @@ describe("moving-slot attachment and relationship-aware collisions", () => {
   );
 
   it("moves unrelated friendly ships out of the shield repulsor with bounded steps", () => {
-    const { sim, craft } = dockedSimulation();
-    const unrelated = ship("unrelated", "corvette", [craft.pos[0], craft.pos[1] - 30]);
+    const { sim, craft } = dockedSimulation("corvette");
+    const unrelated = ship("unrelated", "corvette", [craft.pos[0], craft.pos[1] - 45]);
     sim.addShip(unrelated);
     expect(sharesShieldHaven(craft, unrelated)).toBe(false);
     for (let frame = 0; frame < 12; frame++) {
