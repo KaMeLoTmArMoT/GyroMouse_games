@@ -72,6 +72,16 @@ const fighterDecisions = new WeakMap<
 
 const obstacleDecisions = new WeakMap<ShipState, { tick: number; correction: number }>();
 
+const NON_FIGHTER_TARGET_STAGGER = 4;
+
+function shipPhaseHash(id: string): number {
+  let seed = 2166136261;
+  for (let i = 0; i < id.length; i++) seed = Math.imul(seed ^ id.charCodeAt(i), 16777619);
+  seed = Math.imul(seed ^ (seed >>> 16), 0x85ebca6b);
+  seed = Math.imul(seed ^ (seed >>> 13), 0xc2b2ae35);
+  return (seed ^ (seed >>> 16)) >>> 0;
+}
+
 /**
  * After the initial immediate decision, FNV-1a hashes each ship ID and Murmur3
  * mixing produces a stable phase offset. This deterministically spreads tactical
@@ -105,12 +115,7 @@ export function fighterTacticalTick(
       }
     }
     const period = crewDecisionPeriod(tier, combat);
-    let seed = 2166136261;
-    for (const char of ship.id) seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
-    seed = Math.imul(seed ^ (seed >>> 16), 0x85ebca6b);
-    seed = Math.imul(seed ^ (seed >>> 13), 0xc2b2ae35);
-    seed ^= seed >>> 16;
-    const offset = (seed >>> 0) / 4294967296;
+    const offset = shipPhaseHash(ship.id) / 4294967296;
     state.tick++;
     state.nextAt = (Math.floor(time / period - offset + 1e-9) + 1 + offset) * period;
   }
@@ -167,24 +172,58 @@ export function findNavigationTarget(
   previousTargetId?: string,
   wingTargetId?: string | null,
 ): ShipState | null {
-  const decision = ship.hullClass === "strike_craft" ? fighterDecisions.get(ship) : undefined;
-  if (
-    decision &&
-    decision.targetTick === decision.tick &&
-    decision.wingTargetId === wingTargetId &&
-    decision.target &&
-    aliveShips.includes(decision.target) &&
-    isCombatAlive(decision.target) &&
-    withinPursuitTheater(ship, decision.target, aliveShips)
-  )
-    return decision.target;
-  const target = selectNavigationTarget(ship, order, aliveShips, previousTargetId, wingTargetId);
-  if (decision) {
-    decision.target = target;
-    decision.targetTick = decision.tick;
-    decision.wingTargetId = wingTargetId;
+  if (ship.hullClass === "strike_craft") {
+    const decision = fighterDecisions.get(ship);
+    if (
+      decision &&
+      decision.targetTick === decision.tick &&
+      decision.wingTargetId === wingTargetId &&
+      decision.target &&
+      aliveShips.includes(decision.target) &&
+      isCombatAlive(decision.target) &&
+      withinPursuitTheater(ship, decision.target, aliveShips)
+    )
+      return decision.target;
+    const target = selectNavigationTarget(ship, order, aliveShips, previousTargetId, wingTargetId);
+    if (decision) {
+      decision.target = target;
+      decision.targetTick = decision.tick;
+      decision.wingTargetId = wingTargetId;
+    }
+    return target;
   }
-  return target;
+  const context = navigationContext(aliveShips);
+  if (context?.persistentCache) {
+    const cached = context.cache.nonFighterTargets.get(ship);
+    const refreshTick =
+      cached &&
+      cached.tick !== context.tick &&
+      (context.tick + shipPhaseHash(ship.id)) % NON_FIGHTER_TARGET_STAGGER === 0;
+    if (
+      cached &&
+      !refreshTick &&
+      context.tick - cached.tick < NON_FIGHTER_TARGET_STAGGER &&
+      cached.fleetSignature === context.fleetSignature &&
+      cached.orderPriority === order.priority &&
+      cached.orderStance === order.stance &&
+      (cached.target === null ||
+        (context.byId.get(cached.target.id) === cached.target &&
+          isCombatAlive(cached.target) &&
+          withinPursuitTheater(ship, cached.target, aliveShips)))
+    ) {
+      return cached.target;
+    }
+    const target = selectNavigationTarget(ship, order, aliveShips, previousTargetId, wingTargetId);
+    context.cache.nonFighterTargets.set(ship, {
+      tick: context.tick,
+      fleetSignature: context.fleetSignature,
+      orderPriority: order.priority,
+      orderStance: order.stance,
+      target,
+    });
+    return target;
+  }
+  return selectNavigationTarget(ship, order, aliveShips, previousTargetId, wingTargetId);
 }
 
 function selectNavigationTarget(

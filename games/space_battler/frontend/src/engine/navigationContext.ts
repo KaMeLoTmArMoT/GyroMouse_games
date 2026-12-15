@@ -8,6 +8,105 @@ export { CORVETTE_FLAK_THREAT_RADIUS } from "./shipProfiles";
 
 const contexts = new WeakMap<ShipState[], NavigationContext>();
 
+export interface TeamDensity {
+  get(team: number): number | undefined;
+}
+
+class TacticalDensityMap implements TeamDensity {
+  constructor(
+    private readonly team0: number,
+    private readonly team1: number,
+    private readonly extra?: Map<number, number>,
+  ) {}
+
+  get(team: number): number | undefined {
+    if (team === 0) return this.team0 || undefined;
+    if (team === 1) return this.team1 || undefined;
+    return this.extra?.get(team);
+  }
+}
+
+export interface WreckCluster {
+  center: Vector2;
+  velocity: Vector2;
+  baseRadius: number;
+}
+
+const WRECK_CLUSTER_HORIZON = 2.5;
+
+export function clusterWrecks(
+  wrecks: readonly ShipState[],
+  heavy: boolean,
+  shipSize: number,
+): WreckCluster[] {
+  const clusters: WreckCluster[] = [];
+  if (!heavy) {
+    for (const wreck of wrecks) {
+      clusters.push({
+        center: [wreck.pos[0], wreck.pos[1]],
+        velocity: [wreck.velocity[0], wreck.velocity[1]],
+        baseRadius: wreck.size,
+      });
+    }
+    return clusters;
+  }
+  const pending = new Set(wrecks);
+  const thresholdOffset = shipSize * 2 + 15;
+  for (const wreck of wrecks) {
+    if (!pending.delete(wreck)) continue;
+    const group = [wreck];
+    for (let i = 0; i < group.length; i++) {
+      const member = group[i];
+      const mx = member.pos[0];
+      const my = member.pos[1];
+      const mpx = mx + member.velocity[0] * WRECK_CLUSTER_HORIZON;
+      const mpy = my + member.velocity[1] * WRECK_CLUSTER_HORIZON;
+      for (const peer of pending) {
+        const now = Math.hypot(mx - peer.pos[0], my - peer.pos[1]);
+        const projected = Math.hypot(
+          mpx - (peer.pos[0] + peer.velocity[0] * WRECK_CLUSTER_HORIZON),
+          mpy - (peer.pos[1] + peer.velocity[1] * WRECK_CLUSTER_HORIZON),
+        );
+        if (Math.min(now, projected) > member.size + peer.size + thresholdOffset) continue;
+        pending.delete(peer);
+        group.push(peer);
+      }
+    }
+    let sumX = 0;
+    let sumY = 0;
+    let sumVx = 0;
+    let sumVy = 0;
+    for (const member of group) {
+      sumX += member.pos[0];
+      sumY += member.pos[1];
+      sumVx += member.velocity[0];
+      sumVy += member.velocity[1];
+    }
+    const invLen = 1 / group.length;
+    const cx = sumX * invLen;
+    const cy = sumY * invLen;
+    const vx = sumVx * invLen;
+    const vy = sumVy * invLen;
+    const pcx = cx + vx * WRECK_CLUSTER_HORIZON;
+    const pcy = cy + vy * WRECK_CLUSTER_HORIZON;
+    let baseRadius = 0;
+    for (const member of group) {
+      const now = Math.hypot(member.pos[0] - cx, member.pos[1] - cy);
+      const projected = Math.hypot(
+        member.pos[0] + member.velocity[0] * WRECK_CLUSTER_HORIZON - pcx,
+        member.pos[1] + member.velocity[1] * WRECK_CLUSTER_HORIZON - pcy,
+      );
+      baseRadius = Math.max(baseRadius, member.size + Math.max(now, projected));
+    }
+    clusters.push({
+      center: [cx, cy],
+      velocity: [vx, vy],
+      baseRadius,
+    });
+  }
+  return clusters;
+}
+
 interface CachedNeighborhood {
   tick: number;
   posX: number;
@@ -15,14 +114,23 @@ interface CachedNeighborhood {
   fleetSignature: number;
   anchor: ShipState | undefined;
   safe: boolean;
-  density: Map<number, number>;
+  density: TeamDensity;
   isolated: boolean;
+}
+
+export interface CachedTargetDecision {
+  tick: number;
+  fleetSignature: number;
+  orderPriority: string;
+  orderStance: string;
+  target: ShipState | null;
 }
 
 /** Battle-local cadence and exact membership invalidation, including same-count replacements. */
 export class NavigationNeighborhoodCache {
   readonly separationGrid = new SeparationSpatialGrid();
   readonly neighborhoods = new WeakMap<ShipState, CachedNeighborhood>();
+  readonly nonFighterTargets = new WeakMap<ShipState, CachedTargetDecision>();
   tick = 0;
   fleetSignature = 0;
   private members: Array<{
@@ -73,7 +181,7 @@ export class NavigationContext {
   readonly havenOccupancyByTeam = new Map<number, Map<string, number>>();
   readonly safe = new Map<ShipState, boolean>();
   readonly isolated = new Map<ShipState, boolean>();
-  readonly localDensity = new Map<ShipState, Map<number, number>>();
+  readonly localDensity = new Map<ShipState, TeamDensity>();
   readonly packs = new Map<ShipState, ShipState[]>();
   readonly capitalAssignments = new Map<number, Map<string, number>>();
   readonly navigationAssignments: AssignmentCounts = new Map();
@@ -81,13 +189,21 @@ export class NavigationContext {
   wingCenters: WingCenters | undefined;
   readonly activeWrecks: ShipState[];
   readonly separationGrid: SeparationSpatialGrid;
+  readonly tick: number;
+  readonly fleetSignature: number;
+  readonly cache: NavigationNeighborhoodCache;
+  readonly persistentCache: boolean;
+  private readonly wreckClusters = new Map<number, WreckCluster[]>();
 
   constructor(
     ships: ShipState[],
-    cache = new NavigationNeighborhoodCache(),
+    cache?: NavigationNeighborhoodCache,
     activeWrecks?: ShipState[],
   ) {
-    this.separationGrid = cache.separationGrid;
+    this.persistentCache = cache !== undefined;
+    const resolvedCache = cache ?? new NavigationNeighborhoodCache();
+    this.cache = resolvedCache;
+    this.separationGrid = resolvedCache.separationGrid;
     this.separationGrid.rebuild(ships);
     this.activeWrecks = activeWrecks ?? [];
     const activeShips: ShipState[] = [];
@@ -118,7 +234,9 @@ export class NavigationContext {
       this.hulls.set(ship.hullClass, hull);
       this.adjust(this.navigationAssignments, ship, ship.navigationTargetId, 1);
     }
-    cache.advance(activeShips);
+    resolvedCache.advance(activeShips);
+    this.tick = resolvedCache.tick;
+    this.fleetSignature = resolvedCache.fleetSignature;
     const shipOrder = new Map(activeShips.map((ship, index) => [ship, index]));
     // Pre-sort friendly team/anchor lists by deterministic ASCII ID once per tick.
     // Preserve source order on teamEnemies/teamEnemyCapitals for equal-score priority ties.
@@ -144,15 +262,15 @@ export class NavigationContext {
       const capitalSet = new Set(capitals);
       const flak = team.filter((ship) => ship.hullClass === "corvette");
       for (const ship of team) {
-        const cached = cache.neighborhoods.get(ship);
+        const cached = resolvedCache.neighborhoods.get(ship);
         const dx = ship.pos[0] - (cached?.posX ?? 0);
         const dy = ship.pos[1] - (cached?.posY ?? 0);
         if (
           cached &&
-          cached.fleetSignature === cache.fleetSignature &&
+          cached.fleetSignature === resolvedCache.fleetSignature &&
           (!cached.anchor || capitalSet.has(cached.anchor)) &&
-          cache.tick - cached.tick < 6 &&
-          (shipOrder.get(ship) ?? 0) % 6 !== cache.tick % 6 &&
+          resolvedCache.tick - cached.tick < 6 &&
+          (shipOrder.get(ship) ?? 0) % 6 !== resolvedCache.tick % 6 &&
           dx * dx + dy * dy <= 324
         ) {
           this.anchors.set(ship, cached.anchor);
@@ -185,14 +303,14 @@ export class NavigationContext {
           if (radius > 0 && distanceSquared(ship, peer) <= radius ** 2 && ++threats >= 2) break;
         }
         this.safe.set(ship, threats < 2);
-        const density = countTacticalDensity(ship, activeShips);
+        const density = countTacticalDensity(ship, ships, this.separationGrid);
         this.localDensity.set(ship, density);
         this.isolated.set(ship, (density.get(ship.team) ?? 0) <= 2);
-        cache.neighborhoods.set(ship, {
-          tick: cache.tick,
+        resolvedCache.neighborhoods.set(ship, {
+          tick: resolvedCache.tick,
           posX: ship.pos[0],
           posY: ship.pos[1],
-          fleetSignature: cache.fleetSignature,
+          fleetSignature: resolvedCache.fleetSignature,
           anchor,
           safe: threats < 2,
           density,
@@ -269,6 +387,16 @@ export class NavigationContext {
       (counts.get(ship.team)?.get(ship.groupId)?.get(targetId) ?? 0) - Number(ownId === targetId)
     );
   }
+
+  getWreckClusters(heavy: boolean, shipSize: number): readonly WreckCluster[] {
+    const key = heavy ? shipSize : -1;
+    let cached = this.wreckClusters.get(key);
+    if (!cached) {
+      cached = clusterWrecks(this.activeWrecks, heavy, shipSize);
+      this.wreckClusters.set(key, cached);
+    }
+    return cached;
+  }
 }
 
 export function distanceSquared(a: ShipState, b: ShipState): number {
@@ -312,31 +440,50 @@ export function antiKitePursuitLimit(ship: ShipState): number {
 }
 
 /** Includes the vessel itself; inactive hulls provide neither support nor pressure. */
-export function tacticalDensity(ship: ShipState, ships: ShipState[]): Map<number, number> {
-  const cached = navigationContext(ships)?.localDensity.get(ship);
+export function tacticalDensity(ship: ShipState, ships: ShipState[]): TeamDensity {
+  const ctx = navigationContext(ships);
+  const cached = ctx?.localDensity.get(ship);
   if (cached) return cached;
-  return countTacticalDensity(ship, ships);
+  const grid = ctx?.separationGrid.ships === ships ? ctx.separationGrid : undefined;
+  return countTacticalDensity(ship, ships, grid);
 }
 
-function countTacticalDensity(ship: ShipState, ships: ShipState[]): Map<number, number> {
-  const density = new Map<number, number>();
+function countTacticalDensity(
+  ship: ShipState,
+  ships: ShipState[],
+  grid?: SeparationSpatialGrid,
+): TeamDensity {
   const radius = tacticalSupportRadius(ship);
   const radiusSquared = radius ** 2;
-  for (const peer of ships) {
+  let team0 = 0;
+  let team1 = 0;
+  let extra: Map<number, number> | undefined;
+  grid?.query(ship, radius);
+  for (
+    let index = grid ? grid.nextIndex(0) : 0;
+    index < ships.length;
+    index = grid ? grid.nextIndex(index + 1) : index + 1
+  ) {
+    const peer = ships[index];
     if (!peer.isAlive || peer.isDocked || peer.isDebris) continue;
     const dx = ship.pos[0] - peer.pos[0];
     const dy = ship.pos[1] - peer.pos[1];
     if (Math.abs(dx) > radius || Math.abs(dy) > radius) continue;
     if (dx * dx + dy * dy > radiusSquared) continue;
-    density.set(peer.team, (density.get(peer.team) ?? 0) + 1);
+    if (peer.team === 0) team0++;
+    else if (peer.team === 1) team1++;
+    else {
+      extra ??= new Map<number, number>();
+      extra.set(peer.team, (extra.get(peer.team) ?? 0) + 1);
+    }
   }
-  return density;
+  return new TacticalDensityMap(team0, team1, extra);
 }
 
 /** Supply the battle's cache for cadence reuse; standalone snapshots remain fresh. */
 export function prepareNavigationContext(
   ships: ShipState[],
-  cache = new NavigationNeighborhoodCache(),
+  cache?: NavigationNeighborhoodCache,
   activeWrecks?: ShipState[],
   sourceShips?: ShipState[],
 ): NavigationContext {

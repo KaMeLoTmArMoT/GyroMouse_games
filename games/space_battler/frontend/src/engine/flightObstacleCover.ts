@@ -4,7 +4,7 @@ import { interceptTime, mountPosition } from "./fireControl";
 import { calculateSeparation, limitVelocity } from "./flightBehaviors";
 import { isActiveWreck, isCombatAlive } from "./flightThreats";
 import { clamp, vecAdd, vecDistance, vecDot, vecNormalize, vecScale, vecSub } from "./math2d";
-import { navigationContext } from "./navigationContext";
+import { clusterWrecks, navigationContext, type WreckCluster } from "./navigationContext";
 import { obstacleFlankingWaypoint, obstacleMissileCoverStation } from "./obstacleNavigation";
 import { activeShieldRadius } from "./shieldGeometry";
 import { SHIP_DOCTRINES } from "./shipDoctrines";
@@ -139,61 +139,40 @@ export function debrisAvoidanceVelocity(
   ships: ShipState[],
 ): Vector2 {
   const horizon = 2.5;
-  const activeWrecks = navigationContext(ships)?.activeWrecks;
-  if (activeWrecks?.length === 0) return desired;
-  const wrecks = (activeWrecks ?? ships).filter(isActiveWreck);
-  if (wrecks.length === 0) return desired;
-  const heavy = ["cruiser", "battleship", "carrier", "dreadnought"].includes(ship.hullClass);
-  const groups: ShipState[][] = [];
-  const pending = new Set(wrecks);
-  for (const wreck of wrecks) {
-    if (!pending.delete(wreck)) continue;
-    const group = [wreck];
-    if (heavy) {
-      for (let i = 0; i < group.length; i++) {
-        for (const peer of pending) {
-          const member = group[i];
-          const now = vecDistance(member.pos, peer.pos);
-          const projected = vecDistance(
-            vecAdd(member.pos, vecScale(member.velocity, horizon)),
-            vecAdd(peer.pos, vecScale(peer.velocity, horizon)),
-          );
-          if (Math.min(now, projected) > member.size + peer.size + ship.size * 2 + 15) continue;
-          pending.delete(peer);
-          group.push(peer);
-        }
+  const ctx = navigationContext(ships);
+  if (ctx && ctx.activeWrecks.length === 0) return desired;
+  const heavy =
+    ship.hullClass === "cruiser" ||
+    ship.hullClass === "battleship" ||
+    ship.hullClass === "carrier" ||
+    ship.hullClass === "dreadnought";
+  let clusters: readonly WreckCluster[];
+  if (ctx) {
+    let hasExpired = false;
+    for (const wreck of ctx.activeWrecks) {
+      if (!isActiveWreck(wreck)) {
+        hasExpired = true;
+        break;
       }
     }
-    groups.push(group);
+    if (hasExpired) {
+      const wrecks = ctx.activeWrecks.filter(isActiveWreck);
+      if (wrecks.length === 0) return desired;
+      clusters = clusterWrecks(wrecks, heavy, ship.size);
+    } else {
+      clusters = ctx.getWreckClusters(heavy, ship.size);
+    }
+  } else {
+    const wrecks = ships.filter(isActiveWreck);
+    if (wrecks.length === 0) return desired;
+    clusters = clusterWrecks(wrecks, heavy, ship.size);
   }
   let result = desired;
   let strongest = 0;
-  for (const group of groups) {
-    const center = vecScale(
-      group.reduce((sum, wreck) => vecAdd(sum, wreck.pos), [0, 0]),
-      1 / group.length,
-    );
-    const velocity = vecScale(
-      group.reduce((sum, wreck) => vecAdd(sum, wreck.velocity), [0, 0]),
-      1 / group.length,
-    );
-    // Enclose both present and projected extents, including differential wreck drift.
-    const radius =
-      Math.max(
-        ...group.map(
-          (wreck) =>
-            wreck.size +
-            Math.max(
-              vecDistance(wreck.pos, center),
-              vecDistance(
-                vecAdd(wreck.pos, vecScale(wreck.velocity, horizon)),
-                vecAdd(center, vecScale(velocity, horizon)),
-              ),
-            ),
-        ),
-      ) +
-      ship.size +
-      7.5;
+  for (const cluster of clusters) {
+    const center = cluster.center;
+    const velocity = cluster.velocity;
+    const radius = cluster.baseRadius + ship.size + 7.5;
     const displacement = vecSub(center, ship.pos);
     const distance = Math.hypot(...displacement);
     if (distance < 1e-6) continue;

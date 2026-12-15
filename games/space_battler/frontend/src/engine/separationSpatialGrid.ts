@@ -155,6 +155,14 @@ export class SeparationSpatialGrid {
     return this.ships?.length ?? 0;
   }
 
+  maxObstacleBound(): number {
+    return this.maxEnvelope;
+  }
+
+  maxSpeedBound(): number {
+    return Math.hypot(this.maxVelocityX, this.maxVelocityY);
+  }
+
   private cell(position: number): number {
     // Clamping both insertion and query is monotonic, hence conservative even for
     // hulls far outside the arena: overflow shares the corresponding edge bucket.

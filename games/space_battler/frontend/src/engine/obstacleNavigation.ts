@@ -1,6 +1,7 @@
 import type { ShipState, Vector2 } from "../types/combat";
 import { circleContactFraction, type MapObstacle } from "./battleMaps";
 import { clamp, normalizeAngle } from "./math2d";
+import { navigationContext } from "./navigationContext";
 import { activeShieldRadius, isCapitalShip } from "./shieldGeometry";
 
 /** Nearby shadow station on the existing standoff vector, outside the solid envelope. */
@@ -113,6 +114,60 @@ export function obstacleFlankingWaypoint(
   return [contactX + routeX * extension, contactY + routeY * extension];
 }
 
+interface CourseCorrectionState {
+  firstContact: number;
+  correction: number;
+}
+
+function evaluateShipObstacle(
+  ship: ShipState,
+  shipX: number,
+  shipY: number,
+  shipShield: number,
+  sizeLimit: number,
+  vx: number,
+  vy: number,
+  horizon: number,
+  heading: number,
+  attackTarget: ShipState | null,
+  obstacle: ShipState,
+  state: CourseCorrectionState,
+): void {
+  // The fighter attack cycle already routes its firing pass tangent to this shield.
+  if (obstacle === attackTarget) return;
+  if (obstacle === ship || obstacle.isDocked || (!obstacle.isAlive && !obstacle.isDebris)) return;
+  // Capitals never yield to small craft; wrecks must have a substantial hull.
+  if (!isCapitalShip(obstacle) && obstacle.size < sizeLimit) return;
+  const rx = obstacle.pos[0] - shipX;
+  const ry = obstacle.pos[1] - shipY;
+  const dx = vx - obstacle.velocity[0];
+  const dy = vy - obstacle.velocity[1];
+  const closing = rx * dx + ry * dy;
+  if (closing <= 0) return;
+  const relativeSpeedSquared = dx * dx + dy * dy;
+  const tStar = clamp(closing / relativeSpeedSquared, 0, horizon);
+  const clearance = shipShield + activeShieldRadius(obstacle) + 60;
+  const cx = rx - dx * tStar;
+  const cy = ry - dy * tStar;
+  if (cx * cx + cy * cy >= clearance * clearance) return;
+  const discriminant =
+    closing * closing - relativeSpeedSquared * (rx * rx + ry * ry - clearance * clearance);
+  const contact = Math.max(
+    0,
+    (closing - Math.sqrt(Math.max(0, discriminant))) / relativeSpeedSquared,
+  );
+  if (contact >= state.firstContact) return;
+  state.firstContact = contact;
+  // Tangent to the obstacle's predicted envelope, rather than a repulsive force.
+  const px = rx + obstacle.velocity[0] * tStar;
+  const py = ry + obstacle.velocity[1] * tStar;
+  const distance = Math.hypot(px, py);
+  const bearing = Math.atan2(py, px);
+  const side = Math.sign(normalizeAngle(heading - bearing)) || (ship.id < obstacle.id ? -1 : 1);
+  const tangent = Math.asin(Math.min(1, clearance / Math.max(1, distance)));
+  state.correction = normalizeAngle(bearing + side * (tangent + 0.08) - heading);
+}
+
 /** Allocation-free swept clearance query; returns a course correction in radians. */
 export function obstacleCourseCorrection(
   ship: ShipState,
@@ -126,44 +181,99 @@ export function obstacleCourseCorrection(
   if (speed < 1) return 0;
   const horizon = 750 / speed;
   const heading = Math.atan2(vy, vx);
-  let firstContact = Infinity;
-  let correction = 0;
-  for (const obstacle of ships) {
-    // The fighter attack cycle already routes its firing pass tangent to this shield.
-    if (obstacle === attackTarget) continue;
-    if (obstacle === ship || obstacle.isDocked || (!obstacle.isAlive && !obstacle.isDebris))
-      continue;
-    // Capitals never yield to small craft; wrecks must have a substantial hull.
-    if (!isCapitalShip(obstacle) && obstacle.size < (isCapitalShip(ship) ? 80 : 30)) continue;
-    const rx = obstacle.pos[0] - ship.pos[0];
-    const ry = obstacle.pos[1] - ship.pos[1];
-    const dx = vx - obstacle.velocity[0];
-    const dy = vy - obstacle.velocity[1];
-    const closing = rx * dx + ry * dy;
-    if (closing <= 0) continue;
-    const relativeSpeedSquared = dx * dx + dy * dy;
-    const tStar = clamp(closing / relativeSpeedSquared, 0, horizon);
-    const clearance = activeShieldRadius(ship) + activeShieldRadius(obstacle) + 60;
-    const cx = rx - dx * tStar;
-    const cy = ry - dy * tStar;
-    if (cx * cx + cy * cy >= clearance * clearance) continue;
-    const discriminant =
-      closing * closing - relativeSpeedSquared * (rx * rx + ry * ry - clearance * clearance);
-    const contact = Math.max(
-      0,
-      (closing - Math.sqrt(Math.max(0, discriminant))) / relativeSpeedSquared,
-    );
-    if (contact >= firstContact) continue;
-    firstContact = contact;
-    // Tangent to the obstacle's predicted envelope, rather than a repulsive force.
-    const px = rx + obstacle.velocity[0] * tStar;
-    const py = ry + obstacle.velocity[1] * tStar;
-    const distance = Math.hypot(px, py);
-    const bearing = Math.atan2(py, px);
-    const side = Math.sign(normalizeAngle(heading - bearing)) || (ship.id < obstacle.id ? -1 : 1);
-    const tangent = Math.asin(Math.min(1, clearance / Math.max(1, distance)));
-    correction = normalizeAngle(bearing + side * (tangent + 0.08) - heading);
+  const state: CourseCorrectionState = { firstContact: Infinity, correction: 0 };
+  if (ships.length > 0) {
+    const context = navigationContext(ships);
+    const grid = context?.separationGrid;
+    const gridShips = grid?.ships;
+    const shipShield = activeShieldRadius(ship);
+    const sizeLimit = isCapitalShip(ship) ? 80 : 30;
+    const shipX = ship.pos[0];
+    const shipY = ship.pos[1];
+
+    if (context && grid && gridShips) {
+      const queryRadius =
+        810 + shipShield + grid.maxObstacleBound() + horizon * grid.maxSpeedBound();
+      if (queryRadius <= 1200 && gridShips.length > 64) {
+        grid.query(ship, queryRadius);
+        for (
+          let index = grid.nextIndex(0);
+          index < gridShips.length;
+          index = grid.nextIndex(index + 1)
+        ) {
+          evaluateShipObstacle(
+            ship,
+            shipX,
+            shipY,
+            shipShield,
+            sizeLimit,
+            vx,
+            vy,
+            horizon,
+            heading,
+            attackTarget,
+            gridShips[index],
+            state,
+          );
+        }
+      } else {
+        for (let i = 0; i < gridShips.length; i++) {
+          evaluateShipObstacle(
+            ship,
+            shipX,
+            shipY,
+            shipShield,
+            sizeLimit,
+            vx,
+            vy,
+            horizon,
+            heading,
+            attackTarget,
+            gridShips[i],
+            state,
+          );
+        }
+      }
+      if (gridShips !== ships) {
+        const wrecks = context.activeWrecks;
+        for (let i = 0; i < wrecks.length; i++) {
+          evaluateShipObstacle(
+            ship,
+            shipX,
+            shipY,
+            shipShield,
+            sizeLimit,
+            vx,
+            vy,
+            horizon,
+            heading,
+            attackTarget,
+            wrecks[i],
+            state,
+          );
+        }
+      }
+    } else {
+      for (let i = 0; i < ships.length; i++) {
+        evaluateShipObstacle(
+          ship,
+          shipX,
+          shipY,
+          shipShield,
+          sizeLimit,
+          vx,
+          vy,
+          horizon,
+          heading,
+          attackTarget,
+          ships[i],
+          state,
+        );
+      }
+    }
   }
+  let firstContact = state.firstContact;
+  let correction = state.correction;
   if (!mapObstacles) return correction;
   for (const obstacle of mapObstacles) {
     const rx = obstacle.pos[0] - ship.pos[0];
