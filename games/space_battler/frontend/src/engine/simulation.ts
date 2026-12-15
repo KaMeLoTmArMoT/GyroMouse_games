@@ -33,7 +33,7 @@ import { FighterMissionSystem, type FighterWingVisual } from "./fighterMissionSy
 import { acquireMountTarget, prepareFireControlContext } from "./fireControl";
 import { redeployFleetRemnants } from "./fleetBuilder";
 import { HarmonicShieldSystem } from "./harmonicShieldSystem";
-import { normalizeAngle, vecAdd, vecScale } from "./math2d";
+import { compareById, normalizeAngle, vecAdd, vecAddScaledInto, vecScale } from "./math2d";
 import { NavigationNeighborhoodCache, prepareNavigationContext } from "./navigationContext";
 import { type FlakBurstCallback, ProjectileEngine } from "./projectileEngine";
 import { isCapitalShip } from "./shieldGeometry";
@@ -72,6 +72,24 @@ export class ClientCombatSimulation {
   timeElapsed = 0;
   private accumulator = 0;
   private previousPositions = new Map<string, Vector2>();
+  private readonly combatShipsBuffer: ShipState[] = [];
+  private readonly wrecksBuffer: ShipState[] = [];
+  private readonly activeWrecksBuffer: ShipState[] = [];
+  private readonly externalShipsBuffer: ShipState[] = [];
+  private readonly aliveShipsBuffer: ShipState[] = [];
+  private readonly collisionShipsBuffer: ShipState[] = [];
+  private readonly sortedAliveShipsBuffer: ShipState[] = [];
+  private readonly projectileShipsBuffer: ShipState[] = [];
+  private readonly navigationTargets = new Map<string, ShipState | null>();
+  private readonly previousTargets = new Map<string, string | undefined>();
+  private readonly movements = new Map<
+    string,
+    { pos: Vector2; velocity: Vector2; heading: number; angularVelocity: number }
+  >();
+  private readonly shots: Array<() => void> = [];
+  private readonly missileLocks: Array<{ targetId: string; weapon: TurretMountState["weapon"] }> =
+    [];
+  private readonly repulsorSteps = new Map<string, number>();
   private neighborhoodCache = new NavigationNeighborhoodCache();
   private readonly fighterMissions = new FighterMissionSystem(this, (ship) =>
     this.emitAudioEvent("fighter_egress", ship.pos, ship.team, ship.id),
@@ -284,6 +302,20 @@ export class ClientCombatSimulation {
     this.fighterMissions.clear();
     this.contactSolver.clear();
     this.previousPositions.clear();
+    this.combatShipsBuffer.length = 0;
+    this.wrecksBuffer.length = 0;
+    this.activeWrecksBuffer.length = 0;
+    this.externalShipsBuffer.length = 0;
+    this.aliveShipsBuffer.length = 0;
+    this.collisionShipsBuffer.length = 0;
+    this.sortedAliveShipsBuffer.length = 0;
+    this.projectileShipsBuffer.length = 0;
+    this.navigationTargets.clear();
+    this.previousTargets.clear();
+    this.movements.clear();
+    this.shots.length = 0;
+    this.missileLocks.length = 0;
+    this.repulsorSteps.clear();
     this.neighborhoodCache = new NavigationNeighborhoodCache();
     this.accumulator = 0;
     this.timeElapsed = 0;
@@ -330,18 +362,40 @@ export class ClientCombatSimulation {
     updateCarrierHangars(this.ships, this.timeElapsed, (ship, amount) =>
       this.observer?.onShieldRegen(ship, amount),
     );
-    const combatShips = this.ships.filter((ship) => !ship.isDebris);
-    const wrecks = this.ships.filter((ship) => ship.isDebris);
-    const wreckStarts = new Map(wrecks.map((ship) => [ship.id, [...ship.pos] as Vector2]));
+    const combatShips = this.combatShipsBuffer;
+    const wrecks = this.wrecksBuffer;
+    const activeWrecks = this.activeWrecksBuffer;
+    const externalShips = this.externalShipsBuffer;
+    const aliveShips = this.aliveShipsBuffer;
+    combatShips.length = 0;
+    wrecks.length = 0;
+    activeWrecks.length = 0;
+    externalShips.length = 0;
+    aliveShips.length = 0;
+    this.previousPositions.clear();
+    for (const ship of this.ships) {
+      if (ship.isDebris) {
+        wrecks.push(ship);
+        this.previousPositions.set(ship.id, [ship.pos[0], ship.pos[1]]);
+      } else {
+        combatShips.push(ship);
+        if (!ship.isDocked) {
+          if (!ship.carrierRecovering) externalShips.push(ship);
+          if (ship.isAlive) {
+            aliveShips.push(ship);
+            this.previousPositions.set(ship.id, [ship.pos[0], ship.pos[1]]);
+          }
+        }
+      }
+    }
     for (const wreck of wrecks) {
       wreck.debrisLifetime = Math.max(0, (wreck.debrisLifetime ?? 0) - dt);
       wreck.isAlive = wreck.debrisLifetime > 0;
-      wreck.pos = vecAdd(wreck.pos, vecScale(wreck.velocity, dt));
+      vecAddScaledInto(wreck.pos, wreck.pos, wreck.velocity, dt);
       wreck.heading = normalizeAngle(wreck.heading + (wreck.angularVelocity ?? 0) * dt);
+      if (wreck.isAlive) activeWrecks.push(wreck);
     }
-    const activeWrecks = wrecks.filter((ship) => ship.isAlive);
     // Observe broken shields before this step's regeneration can obscure the entry trigger.
-    const externalShips = combatShips.filter((ship) => !ship.isDocked && !ship.carrierRecovering);
     this.shieldHaven.update(externalShips, this.timeElapsed);
     for (const ship of combatShips) {
       if (!ship.isAlive || ship.isDocked) continue;
@@ -361,11 +415,6 @@ export class ClientCombatSimulation {
     }
     // Reaching full shields ends support before subsequent impacts can reopen the deficit.
     this.harmonicShields.cleanup(combatShips, this.timeElapsed - dt);
-    const aliveShips = combatShips.filter((s) => s.isAlive && !s.isDocked);
-    this.previousPositions = new Map([
-      ...wreckStarts,
-      ...aliveShips.map((ship) => [ship.id, [...ship.pos] as Vector2] as const),
-    ]);
     this.ensureFighterWings(aliveShips);
     const navigation = prepareNavigationContext(
       aliveShips,
@@ -374,17 +423,24 @@ export class ClientCombatSimulation {
       this.ships,
     );
     this.fighterMissions.updateWings(aliveShips);
-    const navigationTargets = new Map<string, ShipState | null>();
-    const movements = new Map<
-      string,
-      { pos: Vector2; velocity: Vector2; heading: number; angularVelocity: number }
-    >();
+    const navigationTargets = this.navigationTargets;
+    const movements = this.movements;
+    const previousTargets = this.previousTargets;
+    navigationTargets.clear();
+    movements.clear();
+    previousTargets.clear();
     // Allocate small focus squads in stable order, independent of the render/storage order.
-    const previousTargets = new Map(aliveShips.map((ship) => [ship.id, ship.navigationTargetId]));
-    for (const ship of aliveShips) ship.navigationTargetId = undefined;
+    const sortedAliveShips = this.sortedAliveShipsBuffer;
+    sortedAliveShips.length = 0;
+    for (const ship of aliveShips) {
+      previousTargets.set(ship.id, ship.navigationTargetId);
+      ship.navigationTargetId = undefined;
+      sortedAliveShips.push(ship);
+    }
     navigation.navigationAssignments.clear();
     navigation.capitalAssignments.clear();
-    for (const ship of [...aliveShips].sort((a, b) => a.id.localeCompare(b.id))) {
+    sortedAliveShips.sort(compareById);
+    for (const ship of sortedAliveShips) {
       const order = this.orders.get(ship.groupId) ?? {
         groupId: ship.groupId,
         priority: "nearest",
@@ -403,21 +459,37 @@ export class ClientCombatSimulation {
     }
     for (const ship of aliveShips) {
       const target = navigationTargets.get(ship.id) ?? null;
-      const previous = { pos: ship.pos, velocity: ship.velocity, heading: ship.heading };
+      const prevPos = ship.pos;
+      const prevVel = ship.velocity;
+      const prevHeading = ship.heading;
       if (!moveCarrierRecovery(ship, aliveShips, dt, this.timeElapsed, this.projectiles))
         this.updateShipMovement(ship, target, aliveShips, dt);
       movements.set(ship.id, {
         pos: ship.pos,
         velocity: ship.velocity,
         heading: ship.heading,
-        angularVelocity: normalizeAngle(ship.heading - previous.heading) / dt,
+        angularVelocity: normalizeAngle(ship.heading - prevHeading) / dt,
       });
-      Object.assign(ship, previous);
+      ship.pos = prevPos;
+      ship.velocity = prevVel;
+      ship.heading = prevHeading;
     }
-    for (const ship of aliveShips) Object.assign(ship, movements.get(ship.id));
+    for (const ship of aliveShips) {
+      const move = movements.get(ship.id);
+      if (move) {
+        ship.pos = move.pos;
+        ship.velocity = move.velocity;
+        ship.heading = move.heading;
+        ship.angularVelocity = move.angularVelocity;
+      }
+    }
     this.shieldHaven.refreshAmplification(combatShips);
-    const repulsorSteps = new Map<string, number>();
-    const collisionShips = [...aliveShips, ...activeWrecks];
+    const repulsorSteps = this.repulsorSteps;
+    repulsorSteps.clear();
+    const collisionShips = this.collisionShipsBuffer;
+    collisionShips.length = 0;
+    for (let i = 0; i < aliveShips.length; i++) collisionShips.push(aliveShips[i]);
+    for (let i = 0; i < activeWrecks.length; i++) collisionShips.push(activeWrecks[i]);
     this.resolveShipCollisions(collisionShips, dt, false, repulsorSteps);
     this.contactSolver.resolveCruiserClearance(aliveShips);
     this.shieldHaven.attachGuests(aliveShips, dt);
@@ -431,9 +503,11 @@ export class ClientCombatSimulation {
     );
     this.shieldHaven.refreshAmplification(combatShips);
     // All mounts decide at one common firing instant, before simultaneous shots resolve.
-    const shots: Array<() => void> = [];
+    const shots = this.shots;
+    shots.length = 0;
     prepareFireControlContext(aliveShips, this.projectiles, true, true);
-    const missileLocks: Array<{ targetId: string; weapon: TurretMountState["weapon"] }> = [];
+    const missileLocks = this.missileLocks;
+    missileLocks.length = 0;
     for (const ship of aliveShips) {
       if (!ship.isAlive) continue;
       for (const turret of ship.turrets) {
@@ -473,10 +547,13 @@ export class ClientCombatSimulation {
       }
     }
     for (const fire of shots) fire();
-    this.updateProjectiles(
-      dt,
-      this.ships.filter((ship) => ship.isAlive && !ship.isDocked),
-    );
+    shots.length = 0;
+    const projectileShips = this.projectileShipsBuffer;
+    projectileShips.length = 0;
+    for (const ship of this.ships) {
+      if (ship.isAlive && !ship.isDocked) projectileShips.push(ship);
+    }
+    this.updateProjectiles(dt, projectileShips);
     this.harmonicShields.update(
       combatShips,
       this.timeElapsed,
@@ -484,12 +561,13 @@ export class ClientCombatSimulation {
       this.onBeamFire,
       (recipient, amount) => this.observer?.onShieldRegen(recipient, amount),
     );
-    const boundaryShips = aliveShips.filter(
-      (ship) =>
-        ship.isAlive &&
-        ship.pos[0] * ship.pos[0] + ship.pos[1] * ship.pos[1] > ARENA_RADIUS * ARENA_RADIUS,
-    );
-    for (const ship of boundaryShips) {
+    for (const ship of aliveShips) {
+      if (
+        !ship.isAlive ||
+        ship.pos[0] * ship.pos[0] + ship.pos[1] * ship.pos[1] <= ARENA_RADIUS * ARENA_RADIUS
+      ) {
+        continue;
+      }
       const before = this.observer
         ? [ship.shieldCurrent, ship.armorCurrent, ship.hullCurrent]
         : null;

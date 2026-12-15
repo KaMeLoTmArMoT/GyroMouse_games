@@ -1,4 +1,5 @@
 import type { ShipState, Vector2 } from "../types/combat";
+import { compareById, vecDistanceSqCoords } from "./math2d";
 import { SeparationSpatialGrid } from "./separationSpatialGrid";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { flakThreatRadius, HULL_PROFILES } from "./shipProfiles";
@@ -119,8 +120,15 @@ export class NavigationContext {
     }
     cache.advance(activeShips);
     const shipOrder = new Map(activeShips.map((ship, index) => [ship, index]));
-    // Preserve source order for scoring ties, including enemies from multiple teams.
+    // Pre-sort friendly team/anchor lists by deterministic ASCII ID once per tick.
+    // Preserve source order on teamEnemies/teamEnemyCapitals for equal-score priority ties.
     // Eligibility remains live: a hull can dock or die after this context is prepared.
+    for (const team of this.teams.values()) {
+      team.sort(compareById);
+    }
+    for (const anchors of this.anchorsByTeam.values()) {
+      anchors.sort(compareById);
+    }
     for (const team of this.teams.keys()) {
       this.teamEnemies.set(
         team,
@@ -164,7 +172,7 @@ export class NavigationContext {
           }
           if (
             distance < bestDistance ||
-            (distance === bestDistance && anchor && capital.id.localeCompare(anchor.id) < 0)
+            (distance === bestDistance && anchor && capital.id < anchor.id)
           ) {
             anchor = capital;
             bestDistance = distance;
@@ -264,9 +272,7 @@ export class NavigationContext {
 }
 
 export function distanceSquared(a: ShipState, b: ShipState): number {
-  const dx = a.pos[0] - b.pos[0];
-  const dy = a.pos[1] - b.pos[1];
-  return dx * dx + dy * dy;
+  return vecDistanceSqCoords(a.pos[0], a.pos[1], b.pos[0], b.pos[1]);
 }
 
 // Stock doctrine horizons are calibration points, not caps on refitted/scaled hulls.
