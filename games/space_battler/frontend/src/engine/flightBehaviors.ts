@@ -19,6 +19,7 @@ import {
   capitalSeparationDistance,
   escortCapitalStandoff,
   isCapitalShip,
+  isEscortShip,
   isHeavyCapitalShip,
   shieldEnvelopeRadius,
 } from "./shieldGeometry";
@@ -94,6 +95,7 @@ export function calculateSeparation(ship: ShipState, ships: ShipState[]): Vector
   let resultX = 0;
   let resultY = 0;
   const capital = isCapitalShip(ship);
+  const escort = isEscortShip(ship);
   const hullClass = ship.hullClass;
   const size = ship.size;
   const envelope = Math.max(size, shieldEnvelopeRadius(ship));
@@ -123,14 +125,15 @@ export function calculateSeparation(ship: ShipState, ships: ShipState[]): Vector
     const dvx = vx - peer.velocity[0];
     const dvy = vy - peer.velocity[1];
     const closingBound = Math.abs(dvx) + Math.abs(dvy);
-    const capitalClearance = capitalSeparationDistance(ship, peer);
+    const capitalClearance = capital ? capitalSeparationDistance(ship, peer) : 0;
     // Friendly tenders can approach a heavy capital's rear shield shadow without
     // the escort buffer ejecting them; real shield/hull clearance still applies.
     const tenderShadow =
       ship.team === peer.team &&
       ((hullClass === "tender" && isHeavyCapitalShip(peer)) ||
         (peer.hullClass === "tender" && isHeavyCapitalShip(ship)));
-    const escortClearance = tenderShadow ? 0 : escortCapitalStandoff(ship, peer);
+    const escortClearance =
+      (capital || escort) && !tenderShadow ? escortCapitalStandoff(ship, peer) : 0;
     const clearanceBound = Math.max(
       capitalClearance,
       escortClearance,

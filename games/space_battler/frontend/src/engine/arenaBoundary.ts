@@ -2,6 +2,7 @@ import type { ShipState, Vector2 } from "../types/combat";
 import { inMountArc, mountPosition } from "./fireControl";
 import { limitVelocity } from "./flightBehaviors";
 import { clamp, normalizeAngle, vecAdd, vecDot, vecScale, vecSub } from "./math2d";
+import { navigationContext } from "./navigationContext";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { HULL_PROFILES } from "./shipProfiles";
 
@@ -16,10 +17,14 @@ export function configureArena(radius: number, hazardMarker = radius * (22 / 19)
   ARENA_HARD_PULL_RADIUS = hazardMarker;
 }
 
+function radiationIntensityXY(x: number, y: number): number {
+  const excessDist = Math.hypot(x, y) - ARENA_RADIUS;
+  return excessDist > 0 ? 1 + (excessDist / (ARENA_RADIUS * 0.15)) ** 2 : 0;
+}
+
 /** At 15% of arena radius beyond the edge, both rates double; depth has no hard cutoff. */
 export function radiationIntensity(pos: Vector2): number {
-  const excessDist = Math.hypot(...pos) - ARENA_RADIUS;
-  return excessDist > 0 ? 1 + (excessDist / (ARENA_RADIUS * 0.15)) ** 2 : 0;
+  return radiationIntensityXY(pos[0], pos[1]);
 }
 
 /** Environmental exposure bypasses armor only after shields collapse, including mid-step. */
@@ -64,6 +69,8 @@ const RETURN_HEADING_OFFSETS = [
 const returnThreatPool: ReturnThreat[] = [];
 const returnThreatsScratch: ReturnThreat[] = [];
 const legThreatsScratch: ReturnThreat[] = [];
+const legEndScratch: Vector2 = [0, 0];
+const pointScratch: Vector2 = [0, 0];
 const routeLegsScratch: Array<{ start: Vector2; velocity: Vector2; duration: number }> = [
   { start: [0, 0], velocity: [0, 0], duration: 0 },
   { start: [0, 0], velocity: [0, 0], duration: 0 },
@@ -78,19 +85,30 @@ function returnRouteCost(
   threats: ReturnThreat[],
   maxCost = Infinity,
 ) {
-  const distance = Math.hypot(...ship.pos);
-  const inward: Vector2 = [-ship.pos[0] / distance, -ship.pos[1] / distance];
-  const direction: Vector2 = [Math.cos(heading), Math.sin(heading)];
-  const inwardSpeed = Math.max(ship.maxSpeed * 0.5, vecDot(direction, inward) * ship.maxSpeed);
+  const posX = ship.pos[0];
+  const posY = ship.pos[1];
+  const distance = Math.hypot(posX, posY);
+  const inwardX = -posX / distance;
+  const inwardY = -posY / distance;
+  const dirX = Math.cos(heading);
+  const dirY = Math.sin(heading);
+  const inwardSpeed = Math.max(
+    ship.maxSpeed * 0.5,
+    (dirX * inwardX + dirY * inwardY) * ship.maxSpeed,
+  );
   const turnTime = Math.abs(normalizeAngle(heading - ship.heading)) / Math.max(ship.turnRate, 0.01);
   const travelTime = Math.max((distance - ARENA_RADIUS + ship.size * 2) / inwardSpeed, 1);
-  const end = vecAdd(ship.pos, vecScale(direction, ship.maxSpeed * travelTime));
-  const endDistance = Math.hypot(...end);
+  const travelDistance = ship.maxSpeed * travelTime;
+  const endX = posX + dirX * travelDistance;
+  const endY = posY + dirY * travelDistance;
+  const endDistance = Math.hypot(endX, endY);
   const returnTime = Math.max(0, endDistance - ARENA_RADIUS + ship.size * 2) / ship.maxSpeed;
-  const returnDirection = vecScale(end, -1 / Math.max(endDistance, 1));
+  const returnScale = -1 / Math.max(endDistance, 1);
+  const returnDirX = endX * returnScale;
+  const returnDirY = endY * returnScale;
   const returnTurn =
     returnTime > 0
-      ? Math.abs(normalizeAngle(Math.atan2(returnDirection[1], returnDirection[0]) - heading)) /
+      ? Math.abs(normalizeAngle(Math.atan2(returnDirY, returnDirX) - heading)) /
         Math.max(ship.turnRate, 0.01)
       : 0;
   const duration = turnTime + travelTime + returnTurn + returnTime;
@@ -102,30 +120,38 @@ function returnRouteCost(
   let radiationDamage = 0;
   let damage = 0;
   let elapsed = 0;
+  legEndScratch[0] = endX;
+  legEndScratch[1] = endY;
   const legs = routeLegsScratch;
   legs[0].start = ship.pos;
   legs[0].velocity[0] = 0;
   legs[0].velocity[1] = 0;
   legs[0].duration = turnTime;
   legs[1].start = ship.pos;
-  legs[1].velocity[0] = direction[0] * ship.maxSpeed;
-  legs[1].velocity[1] = direction[1] * ship.maxSpeed;
+  legs[1].velocity[0] = dirX * ship.maxSpeed;
+  legs[1].velocity[1] = dirY * ship.maxSpeed;
   legs[1].duration = travelTime;
-  legs[2].start = end;
+  legs[2].start = legEndScratch;
   legs[2].velocity[0] = 0;
   legs[2].velocity[1] = 0;
   legs[2].duration = returnTurn;
-  legs[3].start = end;
-  legs[3].velocity[0] = returnDirection[0] * ship.maxSpeed;
-  legs[3].velocity[1] = returnDirection[1] * ship.maxSpeed;
+  legs[3].start = legEndScratch;
+  legs[3].velocity[0] = returnDirX * ship.maxSpeed;
+  legs[3].velocity[1] = returnDirY * ship.maxSpeed;
   legs[3].duration = returnTime;
-  route: for (const leg of legs) {
+  route: for (let legIndex = 0; legIndex < legs.length; legIndex++) {
+    const leg = legs[legIndex];
     if (leg.duration <= 0) continue;
     const samples = 8;
     const step = leg.duration / samples;
     const halfTime = leg.duration * 0.5;
-    const center = vecAdd(leg.start, vecScale(leg.velocity, halfTime));
-    const routeRadius = Math.hypot(...leg.velocity) * halfTime;
+    const legStartX = leg.start[0];
+    const legStartY = leg.start[1];
+    const legVelX = leg.velocity[0];
+    const legVelY = leg.velocity[1];
+    const centerX = legStartX + legVelX * halfTime;
+    const centerY = legStartY + legVelY * halfTime;
+    const routeRadius = Math.hypot(legVelX, legVelY) * halfTime;
     const midTime = elapsed + halfTime;
     // Both swept segments fit in midpoint circles; include mount offsets and contact reach.
     const legThreats = legThreatsScratch;
@@ -135,8 +161,8 @@ function returnRouteCost(
       const bound = routeRadius + threat.speed * halfTime + threat.reach;
       if (
         Math.hypot(
-          center[0] - (threat.enemy.pos[0] + threat.enemy.velocity[0] * midTime),
-          center[1] - (threat.enemy.pos[1] + threat.enemy.velocity[1] * midTime),
+          centerX - (threat.enemy.pos[0] + threat.enemy.velocity[0] * midTime),
+          centerY - (threat.enemy.pos[1] + threat.enemy.velocity[1] * midTime),
         ) <= bound
       ) {
         legThreats.push(threat);
@@ -145,8 +171,9 @@ function returnRouteCost(
     for (let sample = 1; sample <= samples; sample++) {
       const localTime = step * (sample - 0.5);
       const time = elapsed + localTime;
-      const pos = vecAdd(leg.start, vecScale(leg.velocity, localTime));
-      const intensity = radiationIntensity(pos);
+      const sampleX = legStartX + legVelX * localTime;
+      const sampleY = legStartY + legVelY * localTime;
+      const intensity = radiationIntensityXY(sampleX, sampleY);
       const shieldDps = ship.shieldMax * RADIATION_SHIELD_DECAY * intensity;
       const radiationShieldedTime =
         shieldDps > 0 ? Math.min(step, radiationShields / shieldDps) : 0;
@@ -155,17 +182,28 @@ function returnRouteCost(
       const shieldedTime = shieldDps > 0 ? Math.min(step, shields / shieldDps) : 0;
       shields = Math.max(0, shields - shieldDps * step);
       if (intensity > 0) damage += RADIATION_HULL_DPS * intensity * (step - shieldedTime);
-      for (const { enemy, clearance, capital } of legThreats) {
-        const drift = vecScale(enemy.velocity, time);
+      for (let ti = 0; ti < legThreats.length; ti++) {
+        const { enemy, clearance, capital } = legThreats[ti];
+        const driftX = enemy.velocity[0] * time;
+        const driftY = enemy.velocity[1] * time;
         // Hull/shield contact can kill light craft outright, regardless of the current gun arc.
-        if (capital && Math.hypot(...vecSub(pos, vecAdd(enemy.pos, drift))) < clearance)
+        if (
+          capital &&
+          Math.hypot(sampleX - (enemy.pos[0] + driftX), sampleY - (enemy.pos[1] + driftY)) <
+            clearance
+        )
           damage += ship.hullMax * step;
-        const point = vecSub(pos, drift);
-        for (const turret of enemy.turrets) {
+        const pointX = sampleX - driftX;
+        const pointY = sampleY - driftY;
+        pointScratch[0] = pointX;
+        pointScratch[1] = pointY;
+        for (let t = 0; t < enemy.turrets.length; t++) {
+          const turret = enemy.turrets[t];
+          if (!inMountArc(enemy, turret, pointScratch)) continue;
+          const mountPos = mountPosition(enemy, turret);
           if (
-            !inMountArc(enemy, turret, point) ||
-            Math.hypot(...vecSub(point, mountPosition(enemy, turret))) >
-              turret.weapon.range + (turret.weapon.flak?.blastRadius ?? 0)
+            Math.hypot(pointX - mountPos[0], pointY - mountPos[1]) >
+            turret.weapon.range + (turret.weapon.flak?.blastRadius ?? 0)
           )
             continue;
           // Zero-cooldown defense lasers specify continuous DPS; flak uses its real cadence.
@@ -203,9 +241,13 @@ function desperateBreakthrough(ship: ShipState): boolean {
 
 /** Desired thrust only. Actual momentum is changed exclusively by ordinary ship thrusters. */
 export function arenaVelocity(ship: ShipState, desired: Vector2, ships: ShipState[] = []): Vector2 {
-  const distance = Math.hypot(...ship.pos);
+  const px = ship.pos[0];
+  const py = ship.pos[1];
+  const innerRadius = ARENA_RADIUS * 0.75;
+  if (ship.maxSpeed <= 0 || px * px + py * py <= innerRadius * innerRadius) return desired;
+  const distance = Math.hypot(px, py);
   const anticipation = arenaAnticipation(distance);
-  if (anticipation === 0 || ship.maxSpeed <= 0) return desired;
+  if (anticipation === 0) return desired;
   const outward = vecScale(ship.pos, 1 / distance);
   const radial = vecDot(desired, outward);
   const outwardMotion = Math.max(0, vecDot(ship.velocity, outward));
@@ -224,24 +266,44 @@ export function arenaVelocity(ship: ShipState, desired: Vector2, ships: ShipStat
       ship.maxSpeed,
     );
   }
-  const inwardHeading = Math.atan2(-ship.pos[1], -ship.pos[0]);
+  const inwardHeading = Math.atan2(-py, -px);
   let heading = inwardHeading;
   const returnThreats = returnThreatsScratch;
   for (let i = 0; i < returnThreats.length; i++) returnThreatPool.push(returnThreats[i]);
   returnThreats.length = 0;
   const shipRadius = shieldEnvelopeRadius(ship);
-  for (let i = 0; i < ships.length; i++) {
-    const enemy = ships[i];
+  const maxTurn = Math.PI / Math.max(ship.turnRate, 0.01);
+  const maxTravelTime = Math.max(
+    (distance - ARENA_RADIUS + ship.size * 2) / (ship.maxSpeed * 0.5),
+    1,
+  );
+  const maxEndDist = distance + ship.maxSpeed * maxTravelTime;
+  const maxReturnTime = Math.max(0, maxEndDist - ARENA_RADIUS + ship.size * 2) / ship.maxSpeed;
+  const maxRouteTime = maxTurn + maxTravelTime + maxTurn + maxReturnTime;
+  const maxRouteLength = ship.maxSpeed * (maxTravelTime + maxReturnTime);
+  const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
+  let hasLivingEnemy = false;
+  for (let i = 0; i < enemies.length; i++) {
+    const enemy = enemies[i];
     if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team) continue;
+    hasLivingEnemy = true;
     const clearance = shieldEnvelopeRadius(enemy) + shipRadius;
     const capital = isCapitalShip(enemy);
     let reach = capital ? clearance : 0;
-    for (const turret of enemy.turrets)
-      reach = Math.max(
-        reach,
-        Math.hypot(...turret.offset) + turret.weapon.range + (turret.weapon.flak?.blastRadius ?? 0),
-      );
-    const speed = Math.hypot(...enemy.velocity);
+    const turrets = enemy.turrets;
+    for (let t = 0; t < turrets.length; t++) {
+      const turret = turrets[t];
+      const r =
+        Math.hypot(turret.offset[0], turret.offset[1]) +
+        turret.weapon.range +
+        (turret.weapon.flak?.blastRadius ?? 0);
+      if (r > reach) reach = r;
+    }
+    const speed = Math.hypot(enemy.velocity[0], enemy.velocity[1]);
+    const cullBound = maxRouteLength + reach + speed * maxRouteTime + 1;
+    const edx = enemy.pos[0] - px;
+    const edy = enemy.pos[1] - py;
+    if (edx * edx + edy * edy > cullBound * cullBound) continue;
     let entry = returnThreatPool.pop();
     if (entry) {
       entry.enemy = enemy;
@@ -254,7 +316,7 @@ export function arenaVelocity(ship: ShipState, desired: Vector2, ships: ShipStat
     }
     returnThreats.push(entry);
   }
-  if (returnThreats.length === 0)
+  if (!hasLivingEnemy)
     return [Math.cos(heading) * ship.maxSpeed, Math.sin(heading) * ship.maxSpeed];
   const direct = returnRouteCost(ship, heading, returnThreats);
   let best = direct;

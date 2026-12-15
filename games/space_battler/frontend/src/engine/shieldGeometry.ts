@@ -37,13 +37,17 @@ export function isHeavyCapitalShip(ship: Pick<ShipState, "hullClass">): boolean 
   return isCapitalShip(ship) && ship.hullClass !== "cruiser";
 }
 
-/** Physical escort buffer is independent of shield charge and applies to either pair order. */
-export function escortCapitalStandoff(a: ShipState, b: ShipState): number {
-  const escort = (ship: ShipState) =>
+export function isEscortShip(ship: Pick<ShipState, "hullClass">): boolean {
+  return (
     ship.hullClass === "corvette" ||
     ship.hullClass === "missile_frigate" ||
-    ship.hullClass === "tender";
-  return (escort(a) && isCapitalShip(b)) || (escort(b) && isCapitalShip(a))
+    ship.hullClass === "tender"
+  );
+}
+
+/** Physical escort buffer is independent of shield charge and applies to either pair order. */
+export function escortCapitalStandoff(a: ShipState, b: ShipState): number {
+  return (isEscortShip(a) && isCapitalShip(b)) || (isEscortShip(b) && isCapitalShip(a))
     ? Math.max(220, a.size + b.size + 90)
     : 0;
 }

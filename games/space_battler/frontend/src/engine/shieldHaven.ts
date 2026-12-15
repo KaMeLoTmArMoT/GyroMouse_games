@@ -371,12 +371,25 @@ export class ShieldHavenSystem {
     dt: number,
     mapObstacles?: readonly MapObstacle[],
   ): boolean {
+    if (
+      !guest.havenParentId ||
+      (guest.havenState !== "tethered" &&
+        guest.havenState !== "approaching" &&
+        guest.havenState !== "releasing")
+    ) {
+      return false;
+    }
     const lease = this.getLease(guest.id);
-    const parent = ships.find((ship) => ship.id === guest.havenParentId);
+    let parent: ShipState | undefined;
+    for (let i = 0; i < ships.length; i++) {
+      if (ships[i].id === guest.havenParentId) {
+        parent = ships[i];
+        break;
+      }
+    }
     const slotId = lease?.slotId ?? (guest.havenSlotId as ShieldHavenSlotId | null);
     if (!parent || !slotId || !SHIELD_HAVEN_SLOTS[slotId]) return false;
     if (guest.havenState === "tethered") return true;
-    if (guest.havenState !== "approaching" && guest.havenState !== "releasing") return false;
 
     const side = Math.sign(SHIELD_HAVEN_SLOTS[slotId][1]);
     const outward = rotatePoint([0, side], parent.heading);
