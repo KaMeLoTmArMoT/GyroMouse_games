@@ -198,6 +198,9 @@ interface EwClusterCell {
 }
 const EW_CLUSTER_CELL_SIZE = 500;
 const EW_CLUSTER_STANDOFF = 220;
+const EW_DISPERSION_RADIUS = 800;
+const EW_AURA_SPREAD = 800;
+const SCOUT_ENEMY_STANDOFF_FLOOR = 650;
 const ewClusterCellsScratch = new Map<number, EwClusterCell>();
 const ewClusterCellPool: EwClusterCell[] = [];
 
@@ -219,16 +222,30 @@ function ewClusterVelocity(
   ewClusterCellsScratch.clear();
 
   let combatCount = 0;
+  let ewCount = 0;
+  let ewIndex = 0;
+  let dispX = 0;
+  let dispY = 0;
   for (let i = 0; i < allies.length; i++) {
     const peer = allies[i];
-    if (
-      !isCombatAlive(peer) ||
-      peer.team !== ship.team ||
-      peer.id === ship.id ||
-      peer.hullClass === "tender" ||
-      peer.hullClass === "ew_frigate"
-    )
+    if (!isCombatAlive(peer) || peer.team !== ship.team) continue;
+    if (peer.hullClass === "ew_frigate") {
+      ewCount++;
+      if (peer.id !== ship.id) {
+        if (compareById(peer, ship) < 0) ewIndex++;
+        const dx = ship.pos[0] - peer.pos[0];
+        const dy = ship.pos[1] - peer.pos[1];
+        const distSq = dx * dx + dy * dy;
+        if (distSq < EW_DISPERSION_RADIUS * EW_DISPERSION_RADIUS && distSq > 1e-6) {
+          const dist = Math.sqrt(distSq);
+          const strength = (1 - dist / EW_DISPERSION_RADIUS) * ship.maxSpeed * 0.75;
+          dispX += (dx / dist) * strength;
+          dispY += (dy / dist) * strength;
+        }
+      }
       continue;
+    }
+    if (peer.id === ship.id || peer.hullClass === "tender") continue;
     combatCount++;
     const cx = Math.floor(peer.pos[0] / EW_CLUSTER_CELL_SIZE);
     const cy = Math.floor(peer.pos[1] / EW_CLUSTER_CELL_SIZE);
@@ -313,17 +330,24 @@ function ewClusterVelocity(
 
   let stationX = bestX;
   let stationY = bestY;
+  let fx = 1;
+  let fy = 0;
   if (nearestEnemy && nearestEnemyDistSq > 1e-6) {
     const inv = 1 / Math.sqrt(nearestEnemyDistSq);
-    const fx = (nearestEnemy.pos[0] - bestX) * inv;
-    const fy = (nearestEnemy.pos[1] - bestY) * inv;
+    fx = (nearestEnemy.pos[0] - bestX) * inv;
+    fy = (nearestEnemy.pos[1] - bestY) * inv;
     stationX = bestX - fx * EW_CLUSTER_STANDOFF;
     stationY = bestY - fy * EW_CLUSTER_STANDOFF;
   }
+  if (ewCount > 1) {
+    const lateralOffset = (ewIndex - (ewCount - 1) / 2) * EW_AURA_SPREAD;
+    stationX += -fy * lateralOffset;
+    stationY += fx * lateralOffset;
+  }
 
   return [
-    bestVx + (stationX - ship.pos[0]) * 0.6,
-    bestVy + (stationY - ship.pos[1]) * 0.6,
+    bestVx + (stationX - ship.pos[0]) * 0.6 + dispX,
+    bestVy + (stationY - ship.pos[1]) * 0.6 + dispY,
   ];
 }
 
@@ -449,15 +473,30 @@ export function supportVelocity(
   }
   const isolated = !anchor;
   const damaged = ship.hullCurrent / ship.hullMax < (doctrine.retreat.hullRatio ?? 0);
-  if (
-    ship.hullClass === "ew_frigate" &&
-    (!anchor || !isCapitalShip(anchor)) &&
-    !damaged
-  ) {
+  if (ship.hullClass === "ew_frigate" && !damaged) {
     const teamAllies = context?.teams.get(ship.team) ?? ships;
     const teamEnemies = context?.teamEnemies.get(ship.team) ?? ships;
-    const clusterVel = ewClusterVelocity(ship, teamAllies, teamEnemies);
-    if (clusterVel) return clusterVel;
+    let carrierThreatened = false;
+    const closeThreatDistSq = 700 * 700;
+    for (let i = 0; i < teamAllies.length; i++) {
+      const ally = teamAllies[i];
+      if (!isCombatAlive(ally) || ally.team !== ship.team || ally.hullClass !== "carrier") continue;
+      for (let j = 0; j < teamEnemies.length; j++) {
+        const enemy = teamEnemies[j];
+        if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
+        const dx = enemy.pos[0] - ally.pos[0];
+        const dy = enemy.pos[1] - ally.pos[1];
+        if (dx * dx + dy * dy <= closeThreatDistSq) {
+          carrierThreatened = true;
+          break;
+        }
+      }
+      if (carrierThreatened) break;
+    }
+    if (!carrierThreatened) {
+      const clusterVel = ewClusterVelocity(ship, teamAllies, teamEnemies);
+      if (clusterVel) return clusterVel;
+    }
   }
   if (
     anchor &&
@@ -835,7 +874,9 @@ export function escortVelocity(
     if (retreat) return retreat;
   }
   const stationVelocity = formationVelocity(ship, anchor, station);
-  if (target && pack.length >= 2 && vecDistance(ship.pos, anchor.pos) <= 900) {
+  const wolfpackAnchorLimit =
+    target?.hullClass === "strike_craft" ? Math.max(1200, antiKitePursuitLimit(anchor)) : 900;
+  if (target && pack.length >= 2 && vecDistance(ship.pos, anchor.pos) <= wolfpackAnchorLimit) {
     const radius = isCapitalShip(target)
       ? Math.max(300, escortCapitalStandoff(ship, target))
       : engagementDistance;
@@ -844,11 +885,27 @@ export function escortVelocity(
       ship === leader ? ([0, 0] as Vector2) : vecScale(vecSub(leader.pos, ship.pos), 0.25);
     return limitVelocity(vecAdd(orbitVelocity(ship, target, radius), cohesion), ship.maxSpeed);
   }
+  let enemyStrikeCount = 0;
+  let hasEnemyCapital = false;
+  if (target?.hullClass === "strike_craft") {
+    for (let i = 0; i < enemies.length; i++) {
+      const enemy = enemies[i];
+      if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
+      if (enemy.hullClass === "strike_craft") enemyStrikeCount++;
+      else if (isCapitalShip(enemy)) hasEnemyCapital = true;
+      if (enemyStrikeCount >= 3 && hasEnemyCapital) break;
+    }
+  }
+  const huntStrikeSwarm =
+    target?.hullClass === "strike_craft" && (enemyStrikeCount >= 3 || !hasEnemyCapital);
+  const anchorTargetLimit = huntStrikeSwarm ? 1200 + sortie * 400 : 600 + sortie * 600;
+  const shipTargetLimit = huntStrikeSwarm ? 1200 : 600;
+  const effectiveTether = huntStrikeSwarm ? Math.max(tether, 1200 * sortie) : tether;
   if (
     !target ||
-    vecDistance(target.pos, anchor.pos) > 600 + sortie * 600 ||
-    vecDistance(target.pos, ship.pos) > 600 ||
-    vecDistance(ship.pos, anchor.pos) > tether
+    vecDistance(target.pos, anchor.pos) > anchorTargetLimit ||
+    vecDistance(target.pos, ship.pos) > shipTargetLimit ||
+    vecDistance(ship.pos, anchor.pos) > effectiveTether
   )
     return stationVelocity;
   if (vecDistance(ship.pos, target.pos) < engagementDistance)
@@ -930,12 +987,23 @@ export function withinPursuitTheater(
   }
   const anchor = fleetDefenseAnchor(ship, ships);
   if (!anchor) return true;
+  const baseLimit = antiKitePursuitLimit(anchor);
+  const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
+  let enemyStrikeCount = 0;
+  for (let i = 0; i < enemies.length; i++) {
+    const enemy = enemies[i];
+    if (isCombatAlive(enemy) && enemy.team !== ship.team && enemy.hullClass === "strike_craft") {
+      enemyStrikeCount++;
+      if (enemyStrikeCount >= 3) break;
+    }
+  }
+  const limit = enemyStrikeCount >= 3 ? Math.max(baseLimit, 1200) : baseLimit;
   const sdx = ship.pos[0] - target.pos[0];
   const sdy = ship.pos[1] - target.pos[1];
-  if (sdx * sdx + sdy * sdy > 360000) return false;
+  const maxShipDist = enemyStrikeCount >= 3 ? limit : 600;
+  if (sdx * sdx + sdy * sdy > maxShipDist * maxShipDist) return false;
   const adx = anchor.pos[0] - target.pos[0];
   const ady = anchor.pos[1] - target.pos[1];
-  const limit = antiKitePursuitLimit(anchor);
   return adx * adx + ady * ady <= limit * limit;
 }
 
@@ -961,8 +1029,51 @@ export function corvetteWolfpack(ship: ShipState, ships: ShipState[]): ShipState
     }
   }
   if (!context) escortScratch.sort(compareById);
-  // Reserve one local picket per capital; split remaining pilots into balanced pairs/triples.
-  const start = anchor ? 1 : 0;
+  if (anchor && escortScratch.length < 2) {
+    let anchorThreatenedByCapital = false;
+    const enemyCapitals = context?.teamEnemyCapitals.get(ship.team) ?? ships;
+    for (let i = 0; i < enemyCapitals.length; i++) {
+      const enemy = enemyCapitals[i];
+      if (!isCombatAlive(enemy) || enemy.team === ship.team || !isCapitalShip(enemy)) continue;
+      if (vecDistance(enemy.pos, anchor.pos) <= 1200) {
+        anchorThreatenedByCapital = true;
+        break;
+      }
+    }
+    if (!anchorThreatenedByCapital) {
+      flagshipCountsScratch.clear();
+      for (let i = 0; i < teamAllies.length; i++) {
+        const peer = teamAllies[i];
+        if (!isCombatAlive(peer) || peer.team !== ship.team || peer.hullClass !== "corvette")
+          continue;
+        const peerAnchor = fleetDefenseAnchor(peer, ships);
+        if (peerAnchor && vecDistance(peer.pos, peerAnchor.pos) <= 900) {
+          flagshipCountsScratch.set(
+            peerAnchor.id,
+            (flagshipCountsScratch.get(peerAnchor.id) ?? 0) + 1,
+          );
+        }
+      }
+      escortScratch.length = 0;
+      for (let i = 0; i < teamAllies.length; i++) {
+        const peer = teamAllies[i];
+        if (!isCombatAlive(peer) || peer.team !== ship.team || peer.hullClass !== "corvette")
+          continue;
+        const peerAnchor = fleetDefenseAnchor(peer, ships);
+        if (
+          !peerAnchor ||
+          vecDistance(peer.pos, peerAnchor.pos) > 900 ||
+          (flagshipCountsScratch.get(peerAnchor.id) ?? 0) <= 1
+        ) {
+          escortScratch.push(peer);
+        }
+      }
+      if (!context) escortScratch.sort(compareById);
+    }
+  }
+  // Reserve one local picket per capital when >= 3 escorts guard it;
+  // when <= 2 escorts guard an anchor, don't starve wolfpack formation.
+  const start = anchor && escortScratch.length > 2 ? 1 : 0;
   const hunterCount = escortScratch.length - start;
   const index = escortScratch.indexOf(ship, start);
   if (index < start || hunterCount < 2) return [];
@@ -1011,22 +1122,34 @@ export function scoutVelocity(
   let centerY = 0;
   let hasCenter = false;
 
+  const enemies = context?.teamEnemies.get(ship.team) ?? ships;
+  let nearestEnemy: ShipState | undefined;
+  let nearestEnemyDistSq = Infinity;
+  let sumX = 0;
+  let sumY = 0;
+  let enemyCount = 0;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!isCombatAlive(e) || e.team === ship.team) continue;
+    const edx = ship.pos[0] - e.pos[0];
+    const edy = ship.pos[1] - e.pos[1];
+    const eDistSq = edx * edx + edy * edy;
+    if (eDistSq < nearestEnemyDistSq) {
+      nearestEnemyDistSq = eDistSq;
+      nearestEnemy = e;
+    }
+    if (!clusterPos) {
+      sumX += e.pos[0];
+      sumY += e.pos[1];
+      enemyCount++;
+    }
+  }
+
   if (clusterPos) {
     centerX = clusterPos[0];
     centerY = clusterPos[1];
     hasCenter = true;
   } else {
-    const enemies = context?.teamEnemies.get(ship.team) ?? ships;
-    let sumX = 0;
-    let sumY = 0;
-    let enemyCount = 0;
-    for (let i = 0; i < enemies.length; i++) {
-      const e = enemies[i];
-      if (!isCombatAlive(e) || e.team === ship.team) continue;
-      sumX += e.pos[0];
-      sumY += e.pos[1];
-      enemyCount++;
-    }
     if (enemyCount > 0) {
       centerX = sumX / enemyCount;
       centerY = sumY / enemyCount;
@@ -1086,6 +1209,22 @@ export function scoutVelocity(
     const radialWeight = clamp((patrolRadius - posDist) / 250, -1, 1);
     vx = tanX * ship.maxSpeed * 0.75 + outX * ship.maxSpeed * 0.5 * radialWeight + dispX;
     vy = tanY * ship.maxSpeed * 0.75 + outY * ship.maxSpeed * 0.5 * radialWeight + dispY;
+  }
+
+  // Nearest-enemy standoff floor: push outward when < 650u so orbiting the
+  // enemy centroid at 780u never grazes an outer-edge ship (e.g. ew_frigate).
+  if (nearestEnemy && nearestEnemyDistSq < SCOUT_ENEMY_STANDOFF_FLOOR * SCOUT_ENEMY_STANDOFF_FLOOR) {
+    const dist = Math.sqrt(nearestEnemyDistSq);
+    const awayX = dist > 1e-6 ? (ship.pos[0] - nearestEnemy.pos[0]) / dist : chirality;
+    const awayY = dist > 1e-6 ? (ship.pos[1] - nearestEnemy.pos[1]) / dist : 0;
+    const floorT = clamp((SCOUT_ENEMY_STANDOFF_FLOOR - dist) / 200, 0, 1);
+    const inwardDot = -(vx * awayX + vy * awayY);
+    if (inwardDot > 0) {
+      vx += awayX * inwardDot * floorT;
+      vy += awayY * inwardDot * floorT;
+    }
+    vx += awayX * ship.maxSpeed * 0.85 * floorT;
+    vy += awayY * ship.maxSpeed * 0.85 * floorT;
   }
 
   // Keep scout inside safeRadius * 0.85 perimeter.

@@ -266,4 +266,32 @@ describe("EW Frigate (ew_frigate)", () => {
       ),
     ).toBeGreaterThan(500);
   });
+
+  it("advances ew_frigate to support strike craft when a carrier is unthreatened and disperses two ew_frigates", () => {
+    const carrier = makeShip("blue_cv", "carrier", 0, [-1200, 0], 0, 0);
+    const ew1 = makeShip("blue_ew_1", "ew_frigate", 0, [-1000, 0], 0, 1);
+    ew1.id = "blue_ew_1";
+    const ew2 = makeShip("blue_ew_2", "ew_frigate", 0, [-1000, 50], 0, 2);
+    ew2.id = "blue_ew_2";
+    const fighters = Array.from({ length: 6 }, (_, i) =>
+      makeShip(`blue_f_${i}`, "strike_craft", 0, [200 + i * 20, 0], 0, 10 + i),
+    );
+    const distantEnemy = makeShip("red_f", "strike_craft", 1, [900, 0], Math.PI, 30);
+    const ships = [carrier, ew1, ew2, ...fighters, distantEnemy];
+
+    prepareNavigationContext(ships);
+    const vel1 = supportVelocity(ew1, ships, undefined);
+    const vel2 = supportVelocity(ew2, ships, undefined);
+    // Both advance toward the frontline cluster (+X) despite carrier presence, and spread laterally (Y).
+    expect(vel1[0]).toBeGreaterThan(0);
+    expect(vel2[0]).toBeGreaterThan(0);
+    expect(Math.abs(vel1[1] - vel2[1])).toBeGreaterThan(50);
+
+    // When a carrier is directly threatened at close range, ew_frigate falls back to carrier escort.
+    const closeThreat = makeShip("red_close", "corvette", 1, [-750, 0], Math.PI, 31);
+    const threatenedShips = [carrier, ew1, ...fighters, closeThreat];
+    prepareNavigationContext(threatenedShips);
+    const escortVel = supportVelocity(ew1, threatenedShips, undefined);
+    expect(escortVel[0]).toBeLessThan(0);
+  });
 });

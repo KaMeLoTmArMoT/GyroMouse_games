@@ -11,6 +11,9 @@ import { projectileAtPoint } from "./projectileSelection";
 
 export type TacticalCamera = { x: number; y: number; zoom: number; pitchDeg: number };
 
+export const MIN_CAMERA_ZOOM = 0.08;
+export const MAX_CAMERA_ZOOM = 2.5;
+
 export function clampCameraPitch(deg: number): number {
   return Math.max(25, Math.min(90, deg));
 }
@@ -57,7 +60,7 @@ export function fitCameraToFleet(
   }
   if (count === 0) return false;
   camera.zoom = Math.max(
-    0.3,
+    MIN_CAMERA_ZOOM,
     Math.min(0.85, canvasWidth / (maxX - minX), canvasHeight / (maxY - minY)),
   );
   camera.x = -((minX + maxX) / 2) * camera.zoom;

@@ -240,6 +240,8 @@ function createSimulation(
       team,
       team === 0 ? -spec.spawnX : spec.spawnX,
       team === 0 ? 0 : Math.PI,
+      false,
+      sim.mapObstacles,
     );
     for (const ship of ships) sim.addShip(ship);
   }

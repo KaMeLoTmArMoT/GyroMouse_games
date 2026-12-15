@@ -2,6 +2,7 @@
 
 import type { HullClass, ShipState, Vector2 } from "../types/combat";
 import { ARENA_RADIUS, DEFAULT_ARENA_RADIUS } from "./arenaBoundary";
+import type { MapObstacle } from "./battleMaps";
 import { storeCarrierAuxiliaries } from "./carrierHangar";
 import { clamp } from "./math2d";
 import { shieldEnvelopeRadius } from "./shieldGeometry";
@@ -24,7 +25,10 @@ export function fleetSlotCost(slot: FleetSlot): number {
 }
 
 /** Re-form survivors without replacing ship identities or repairing persistent hull damage. */
-export function redeployFleetRemnants(ships: ShipState[]): void {
+export function redeployFleetRemnants(
+  ships: ShipState[],
+  mapObstacles: readonly MapObstacle[] = [],
+): void {
   for (const team of [0, 1]) {
     const survivors = ships.filter((ship) => ship.team === team);
     const baseX = Math.round(1100 * (ARENA_RADIUS / DEFAULT_ARENA_RADIUS));
@@ -33,6 +37,8 @@ export function redeployFleetRemnants(ships: ShipState[]): void {
       team,
       team === 0 ? -baseX : baseX,
       team === 0 ? 0 : Math.PI,
+      false,
+      mapObstacles,
     );
     const remaining = [...survivors];
     const originalIds = new Map<string, string>();
@@ -159,6 +165,7 @@ export function buildFleetFromSlots(
   baseX: number,
   heading: number,
   expandedSpacing = false,
+  mapObstacles: readonly MapObstacle[] = [],
 ): ShipState[] {
   const groups = new Map<number, FleetSlot[]>();
   for (const slot of slots) {
@@ -224,6 +231,11 @@ export function buildFleetFromSlots(
         }
         return (
           Math.hypot(...ship.pos) <= safeRadius &&
+          mapObstacles.every(
+            (obs) =>
+              Math.hypot(ship.pos[0] - obs.pos[0], ship.pos[1] - obs.pos[1]) >
+              shieldEnvelopeRadius(ship) + obs.radius + 30,
+          ) &&
           placed.every(
             (other) =>
               Math.hypot(ship.pos[0] - other.pos[0], ship.pos[1] - other.pos[1]) >

@@ -3,6 +3,7 @@ import {
   CATAPULT_DURATION,
   carrierFabricationProgress,
   carrierRecoveryPoint,
+  HANGAR_TURNAROUND,
   LAUNCH_BOOST,
   moveCarrierLaunch,
   moveCarrierRecovery,
@@ -244,7 +245,7 @@ describe("bounded wolfpack hunting", () => {
   it.each([
     ["strike_craft", 601],
     ["corvette", 601],
-    ["missile_frigate", 901],
+    ["missile_frigate", 1451],
     ["cruiser", 901],
     ["battleship", 901],
     ["dreadnought", 901],
@@ -634,5 +635,66 @@ describe("shield collapse penetration", () => {
     sim.addShip(target);
     sim["weapons"].applyDamage(target, 100, weapon, 1);
     expect(target.hullCurrent).toBe(beforeHull - 100);
+  });
+
+  it("forms wolfpacks with <=2 corvettes per carrier and hunts strike-craft swarms past 600u tether", () => {
+    const cv1 = carrierShip("carrier", "cv_1");
+    cv1.pos = [0, -200];
+    const cv2 = carrierShip("carrier", "cv_2");
+    cv2.pos = [0, 200];
+    const corvs = [0, 1, 2, 3].map((i) => {
+      const c = carrierShip("corvette", `corv_${i}`);
+      c.flagshipId = i < 2 ? cv1.id : cv2.id;
+      c.pos = [650, i < 2 ? -200 + i * 40 : 200 + (i - 2) * 40];
+      return c;
+    });
+    const swarm = [0, 1, 2, 3].map((i) => {
+      const f = carrierShip("strike_craft", `swarm_${i}`, 1);
+      f.pos = [1050, -100 + i * 60];
+      return f;
+    });
+    const fleet = [cv1, cv2, ...corvs, ...swarm];
+    expect(corvetteWolfpack(corvs[0], fleet)).toHaveLength(2);
+    expect(corvetteWolfpack(corvs[2], fleet)).toHaveLength(2);
+    expect(withinPursuitTheater(corvs[0], swarm[0], fleet)).toBe(true);
+    expect(escortVelocity(corvs[0], swarm[0], fleet)[0]).toBeGreaterThan(0);
+  });
+
+  it("continues carrier strike_craft recovery and docking after carrier shields break while releasing shield-haven guests", () => {
+    const sim = new ClientCombatSimulation();
+    const carrier = carrierShip("carrier", "carrier", 0, [0, 0]);
+    const craft = carrierShip("strike_craft", "craft_0", 0, [40, 0]);
+    craft.flagshipId = carrier.id;
+    craft.shieldCurrent = 0;
+    craft.hullCurrent = craft.hullMax * 0.5;
+    const corvette = carrierShip("corvette", "escort_0", 0, [0, 100]);
+    corvette.shieldCurrent = 0;
+
+    sim.addShip(carrier);
+    sim.addShip(craft);
+    sim.addShip(corvette);
+
+    // Tether corvette in shieldHaven while carrier still has shields; carrier craft should NOT enter shieldHaven.
+    sim.shieldHaven.update([carrier, craft, corvette], 0);
+    expect(sim.shieldHaven.getLease(corvette.id)?.parentId).toBe(carrier.id);
+    expect(sim.shieldHaven.getLease(craft.id)).toBeNull();
+    expect(craft.havenState).toBe("none");
+
+    // Break carrier shields (carrier remains alive with armor/hull).
+    carrier.shieldCurrent = 0;
+    sim.shieldHaven.releaseGuests(carrier.id);
+    expect(corvette.havenState).toBe("releasing");
+
+    // Carrier craft still recovers, docks, and repairs even with carrier shields at 0.
+    updateCarrierHangars([carrier, craft], 1);
+    expect(craft.carrierRecovering).toBe(true);
+    craft.pos = [...carrierRecoveryPoint(carrier, craft)];
+    craft.velocity = [...carrier.velocity];
+    moveCarrierRecovery(craft, [carrier, craft], 0.01, 1);
+    updateCarrierHangars([carrier, craft], 1 + TRACTOR_DURATION);
+    expect(craft.isDocked).toBe(true);
+    updateCarrierHangars([carrier, craft], 1 + TRACTOR_DURATION + HANGAR_TURNAROUND);
+    expect(craft.isDocked).toBe(false);
+    expect(craft.hullCurrent).toBe(craft.hullMax);
   });
 });

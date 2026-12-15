@@ -11,6 +11,8 @@ import { SimulationPresenter } from "./simulationPresenter";
 import {
   clampCameraPitch,
   fitCameraToFleet,
+  MAX_CAMERA_ZOOM,
+  MIN_CAMERA_ZOOM,
   pickProjectileAtClientPoint,
   pickShipAtClientPoint,
   pitchVerticalScale,
@@ -448,7 +450,7 @@ export function TacticalCanvas({
         pitchVerticalScale(cameraRef.current.pitchDeg);
       const camera = cameraRef.current;
       const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
-      const zoom = Math.max(0.3, Math.min(2.5, camera.zoom * zoomFactor));
+      const zoom = Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, camera.zoom * zoomFactor));
       const ratio = zoom / camera.zoom;
       camera.x = x - (x - camera.x) * ratio;
       camera.y = y - (y - camera.y) * ratio;

@@ -387,7 +387,7 @@ export class ClientCombatSimulation {
       this.allocateShipSlot(ship);
       this.shipByIdMap.set(ship.id, ship);
     }
-    redeployFleetRemnants(this.ships);
+    redeployFleetRemnants(this.ships, this.mapObstacles);
     this.projectiles = [];
     this.activeBeams = [];
     this.beamLaserSystem.clear();

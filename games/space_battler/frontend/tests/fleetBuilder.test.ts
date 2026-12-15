@@ -17,6 +17,7 @@ import {
   configureArena,
   DEFAULT_ARENA_RADIUS,
 } from "../src/engine/arenaBoundary";
+import { createMapObstacles } from "../src/engine/battleMaps";
 import { FleetBreakdown } from "../src/engine/fleetBreakdown";
 import { fleetAdvantage } from "../src/engine/fleetAdvantage";
 import { inMountArc, mountPosition, slewTurret } from "../src/engine/fireControl";
@@ -109,6 +110,30 @@ describe("fleet spawn formations", () => {
     const heavies = blue.filter((ship) => ship.groupId === 1 && ship.hullClass === "battleship");
     expect(heavies[0].pos[0]).toBeGreaterThan(heavies[1].pos[0]);
     expect(heavies[0].pos[0]).toBeGreaterThan(heavies[2].pos[0]);
+  });
+
+  it("spawns fleets clear of drifting_field map obstacles", () => {
+    const obstacles = createMapObstacles("drifting_field");
+    const slots: FleetSlot[] = [
+      { id: "bb-1", hullClass: "battleship", groupId: 1 },
+      { id: "cr-1", hullClass: "cruiser", groupId: 1 },
+      { id: "cv-1", hullClass: "corvette", groupId: 2 },
+      { id: "sc-1", hullClass: "strike_craft", groupId: 3 },
+      { id: "dn-1", hullClass: "dreadnought", groupId: 5 },
+    ];
+    for (const [team, baseX, heading] of [
+      [0, -1100, 0],
+      [1, 1100, Math.PI],
+    ]) {
+      const ships = buildFleetFromSlots(slots, team, baseX, heading, false, obstacles);
+      for (const ship of ships) {
+        for (const obs of obstacles) {
+          expect(Math.hypot(ship.pos[0] - obs.pos[0], ship.pos[1] - obs.pos[1])).toBeGreaterThan(
+            shieldEnvelopeRadius(ship) + obs.radius + 30,
+          );
+        }
+      }
+    }
   });
 
   it("forms separate eight-craft chevrons with their leaders forward", () => {

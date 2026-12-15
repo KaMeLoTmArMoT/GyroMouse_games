@@ -52,8 +52,10 @@ function assembleSimulation(
   const s = new ClientCombatSimulation(selectedMap, { intelEnabled });
   s.crewVeterancy = { 0: crewVeterancy.blue, 1: crewVeterancy.red };
 
-  for (const ship of buildFleetFromSlots(blueSlots, 0, -baseX, 0)) s.addShip(ship);
-  for (const ship of buildFleetFromSlots(redSlots, 1, baseX, Math.PI)) s.addShip(ship);
+  for (const ship of buildFleetFromSlots(blueSlots, 0, -baseX, 0, false, s.mapObstacles))
+    s.addShip(ship);
+  for (const ship of buildFleetFromSlots(redSlots, 1, baseX, Math.PI, false, s.mapObstacles))
+    s.addShip(ship);
 
   s.observer = new FleetBreakdown(s);
   return s;
@@ -95,6 +97,15 @@ export default function App() {
   useEffect(() => {
     if (speed > 0) setLastActiveSpeed(speed);
   }, [speed]);
+
+  const prevWinnerRef = useRef<number | null>(sim.winner);
+  useEffect(() => {
+    const prev = prevWinnerRef.current;
+    prevWinnerRef.current = sim.winner;
+    if (prev === null && sim.winner !== null) {
+      setSpeed(0);
+    }
+  }, [sim, sim.winner, tick]);
 
   useEffect(() => {
     const unlockAudio = () => spaceAudio.unlock();
@@ -379,7 +390,10 @@ export default function App() {
                 onContinueBattle={continueBattle}
                 onResetBattle={resetBattle}
                 onRefitFleet={() => setActiveTab("builder")}
-                onInspectGrid={() => setShowVictoryModal(false)}
+                onInspectGrid={() => {
+                  setSpeed(0);
+                  setShowVictoryModal(false);
+                }}
               />
             )}
           </div>

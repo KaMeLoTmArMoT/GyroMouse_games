@@ -360,7 +360,24 @@ export function carrierStandoffVelocity(ship: ShipState, ships: ShipState[]): Ve
     vecDistance([0, 0], forward) > 1e-6
       ? forward
       : [Math.cos(ship.heading), Math.sin(ship.heading)];
-  const station = vecSub(anchor, vecScale(direction, 1400));
+  let station = vecSub(anchor, vecScale(direction, 1400));
+  const allies = context?.teams.get(ship.team) ?? ships;
+  let carrierIndex = 0;
+  let carrierCount = 0;
+  for (let i = 0; i < allies.length; i++) {
+    const peer = allies[i];
+    if (peer.isAlive && peer.team === ship.team && peer.hullClass === "carrier") {
+      if (peer.id < ship.id) carrierIndex++;
+      carrierCount++;
+    }
+  }
+  if (carrierCount > 1) {
+    const slot = carrierIndex - (carrierCount - 1) / 2;
+    const lateral = slot * 450;
+    const echelon = Math.abs(slot) * 150;
+    const perp: Vector2 = [-direction[1], direction[0]];
+    station = vecAdd(vecSub(station, vecScale(direction, echelon)), vecScale(perp, lateral));
+  }
   let velocity = vecAdd(drift, vecScale(vecSub(station, ship.pos), 0.6));
   for (const enemy of enemies) {
     if (!isCombatAlive(enemy) || enemy.team === ship.team || !isCapitalShip(enemy)) continue;
@@ -790,7 +807,7 @@ export function dogfightTarget(
     if (
       !isCombatAlive(enemy) ||
       enemy.team === ship.team ||
-      enemy.hullClass !== "strike_craft"
+      (enemy.hullClass !== "strike_craft" && enemy.hullClass !== "scout")
     )
       continue;
     const rx = enemy.pos[0] - shipPosX;

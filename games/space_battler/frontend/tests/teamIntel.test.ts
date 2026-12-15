@@ -355,4 +355,15 @@ describe("TeamIntel & shipSlot", () => {
     ).toBe(true);
     expect(out[1]).toBeGreaterThan(1500);
   });
+
+  it("breaks sector-weight ties neutrally without favoring lower (-Y) sector indices", () => {
+    const intel = new TeamIntel();
+    const out: Vector2 = [0, 0];
+    const southEnemy = makeShip("r_south", "battleship", 1, [1000, -400], Math.PI, 0);
+    const northEnemy = makeShip("r_north", "battleship", 1, [1000, 400], Math.PI, 1);
+
+    expect(intel.getCoarseClusterPos(0, 0, [southEnemy, northEnemy], out)).toBe(true);
+    expect(out[0]).toBeCloseTo(1000);
+    expect(out[1]).toBeCloseTo(0);
+  });
 });

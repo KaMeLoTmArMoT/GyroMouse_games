@@ -532,34 +532,29 @@ export class FighterMissionSystem {
       const leader = members[0];
       const groupState = this.wingGroupByWingScratch[w];
       const groupIndex = this.wingGroupIndexScratch[w];
-      let target = groupState.target;
-      if (!groupState.targetSet) {
-        const intel = this.context.intelEnabled ? this.context.teamIntel : undefined;
-        const retained = wing.targetId ? navigation.byId.get(wing.targetId) : undefined;
-        target =
-          (!reassess.has(leader) &&
-          retained &&
-          (!intel || intel.isKnown(leader.team, retained)) &&
-          withinPursuitTheater(leader, retained, aliveShips)
-            ? retained
-            : undefined) ??
-          findNavigationTarget(
-            leader,
-            orders.get(wing.groupId) ?? {
-              groupId: leader.groupId,
-              priority: "capitals",
-              stance: "optimal_range",
-            },
-            aliveShips,
-            undefined,
-            this.targetId(leader),
-            navigation,
-            intel,
-          ) ??
-          undefined;
-        groupState.target = target;
-        groupState.targetSet = true;
-      }
+      const intel = this.context.intelEnabled ? this.context.teamIntel : undefined;
+      const retained = wing.targetId ? navigation.byId.get(wing.targetId) : undefined;
+      const target =
+        (!reassess.has(leader) &&
+        retained &&
+        (!intel || intel.isKnown(leader.team, retained)) &&
+        withinPursuitTheater(leader, retained, aliveShips)
+          ? retained
+          : undefined) ??
+        findNavigationTarget(
+          leader,
+          orders.get(wing.groupId) ?? {
+            groupId: leader.groupId,
+            priority: "capitals",
+            stance: "optimal_range",
+          },
+          aliveShips,
+          undefined,
+          this.targetId(leader),
+          navigation,
+          intel,
+        ) ??
+        undefined;
       if (wing.targetId !== (target?.id ?? null)) {
         wing.targetId = target?.id ?? null;
         wing.phase = "staging";
@@ -708,16 +703,17 @@ export class FighterMissionSystem {
             }
           }
           if (
-            (ship.lastMissionShotTime ?? -Infinity) >= wing.phaseStarted ||
-            distance < target.size + 30 ||
-            (!gunReady && (distance <= targetEnvelope || engagementElapsed >= 6)) ||
-            (ship.maxSpeed > 0 &&
-              (this.flakByShip.get(ship)?.length ?? 0) > 0 &&
-              target.hullClass === "corvette" &&
-              (engagementElapsed >= 1.5 ||
-                (target.pos[0] - ship.pos[0]) * Math.cos(ship.heading) +
-                  (target.pos[1] - ship.pos[1]) * Math.sin(ship.heading) <
-                  0))
+            target.hullClass !== "scout" &&
+            ((ship.lastMissionShotTime ?? -Infinity) >= wing.phaseStarted ||
+              distance < target.size + 30 ||
+              (!gunReady && (distance <= targetEnvelope || engagementElapsed >= 6)) ||
+              (ship.maxSpeed > 0 &&
+                (this.flakByShip.get(ship)?.length ?? 0) > 0 &&
+                target.hullClass === "corvette" &&
+                (engagementElapsed >= 1.5 ||
+                  (target.pos[0] - ship.pos[0]) * Math.cos(ship.heading) +
+                    (target.pos[1] - ship.pos[1]) * Math.sin(ship.heading) <
+                    0)))
           )
             this.setPhase(ship, "egress");
         }
@@ -777,7 +773,7 @@ export class FighterMissionSystem {
             ? "recover"
             : (this.flakByShip.get(ship)?.length ?? 0) >= 2
               ? "egress"
-              : ship.dogfightTargetId
+              : ship.dogfightTargetId || target.hullClass === "scout"
                 ? "intercept"
                 : wing.phase === "attack" && ship.fighterPhase === "egress"
                   ? "egress"

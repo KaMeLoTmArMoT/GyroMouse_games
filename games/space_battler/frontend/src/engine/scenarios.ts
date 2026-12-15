@@ -1,4 +1,5 @@
 import type { HullClass, ShipState } from "../types/combat";
+import { type BattleMapId, createMapObstacles, type MapObstacle } from "./battleMaps";
 import type { TelemetryReport } from "./combatTelemetry";
 import { buildFleetFromSlots, type FleetSlot } from "./fleetBuilder";
 import { FLEET_PRESETS } from "./fleetPresets";
@@ -166,6 +167,8 @@ export const SCENARIOS: ScenarioDefinition[] = [
 export interface ScenarioAssemblyOptions {
   spawn?: number;
   expandedSpacing?: boolean;
+  selectedMap?: BattleMapId;
+  mapObstacles?: readonly MapObstacle[];
 }
 
 export function assembleScenario(
@@ -173,6 +176,8 @@ export function assembleScenario(
   seed?: number,
   options: ScenarioAssemblyOptions = {},
 ): ShipState[] {
+  const obstacles =
+    options.mapObstacles ?? (options.selectedMap ? createMapObstacles(options.selectedMap) : []);
   const slots = (composition: FleetComposition[]): FleetSlot[] =>
     composition.flatMap((entry, index) =>
       Array.from({ length: entry.count }, (_, i) => ({
@@ -188,6 +193,7 @@ export function assembleScenario(
       -(options.spawn ?? 1100),
       0,
       options.expandedSpacing,
+      obstacles,
     ),
     ...buildFleetFromSlots(
       slots(scenario.red),
@@ -195,6 +201,7 @@ export function assembleScenario(
       options.spawn ?? 1100,
       Math.PI,
       options.expandedSpacing,
+      obstacles,
     ),
   ];
   if (seed !== undefined) {

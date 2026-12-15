@@ -94,8 +94,28 @@ function eligibleGuest(ship: ShipState): boolean {
   return (
     ship.isAlive &&
     ship.hullCurrent > 0 &&
+    !ship.carrierRecovering &&
     (ship.hullClass === "strike_craft" || ship.hullClass === "corvette")
   );
+}
+
+function isCarrierBoundCraft(ship: ShipState, ships?: readonly ShipState[]): boolean {
+  if (ship.carrierRecovering) return true;
+  if (ship.hullClass !== "strike_craft" || !ship.flagshipId || !ships) return false;
+  for (let i = 0; i < ships.length; i++) {
+    const candidate = ships[i];
+    if (
+      candidate.id === ship.flagshipId &&
+      candidate.team === ship.team &&
+      candidate.hullClass === "carrier" &&
+      candidate.isAlive &&
+      !candidate.isDebris &&
+      candidate.hullCurrent > 0
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function eligibleParent(guest: ShipState, parent: ShipState): boolean {
@@ -207,11 +227,12 @@ export class ShieldHavenSystem {
         lease &&
         parent &&
         guest.isAlive &&
+        !guest.carrierRecovering &&
         (guest.havenState === "tethered" ||
           vecDistance(guest.pos, parent.pos) < shieldEnvelopeRadius(parent) + guest.size + 25)
       ) {
         guest.havenState = "releasing";
-      } else if (guest.havenState !== "releasing") resetHaven(guest);
+      } else if (guest.havenState !== "releasing" || guest.carrierRecovering) resetHaven(guest);
     }
     this.leases.delete(guestId);
   }
@@ -253,6 +274,7 @@ export class ShieldHavenSystem {
       if (
         !guest ||
         !eligibleGuest(guest) ||
+        isCarrierBoundCraft(guest, ships) ||
         !parent ||
         !eligibleParent(guest, parent) ||
         parent.shieldCurrent <= 0 ||
@@ -281,7 +303,7 @@ export class ShieldHavenSystem {
     ships: readonly ShipState[],
     time: number,
   ): ShieldHavenLease | null {
-    if (!eligibleGuest(guest)) return null;
+    if (!eligibleGuest(guest) || isCarrierBoundCraft(guest, ships)) return null;
     if (guest.havenState === "releasing") return null;
     const existing = this.getLease(guest.id);
     if (existing) return existing;
@@ -350,7 +372,12 @@ export class ShieldHavenSystem {
           guest.havenSlotId ??= null;
           guest.havenGuestCount = 0;
           guest.havenRadiusMultiplier = 1;
-          if (!eligibleGuest(guest)) continue;
+          if (!eligibleGuest(guest) || isCarrierBoundCraft(guest, ships)) {
+            if (isCarrierBoundCraft(guest, ships) && guest.havenState !== "none") {
+              resetHaven(guest);
+            }
+            continue;
+          }
           if (guest.havenState === "releasing") {
             resetHaven(guest);
             continue;
@@ -384,7 +411,12 @@ export class ShieldHavenSystem {
     sortedGuests.sort((a, b) => a.id.localeCompare(b.id));
     for (let i = 0; i < sortedGuests.length; i++) {
       const guest = sortedGuests[i];
-      if (!eligibleGuest(guest)) continue;
+      if (!eligibleGuest(guest) || isCarrierBoundCraft(guest, ships)) {
+        if (isCarrierBoundCraft(guest, ships) && guest.havenState !== "none") {
+          this.releasePrepared(guest.id);
+        }
+        continue;
+      }
       if (guest.havenState === "releasing") continue;
       if (
         guest.recoveryStarted !== undefined &&

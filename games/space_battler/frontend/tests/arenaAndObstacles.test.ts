@@ -393,6 +393,7 @@ describe("battle arenas", () => {
       fill: vi.fn(),
       stroke: vi.fn(),
       ellipse: vi.fn(),
+      fillRect: vi.fn(),
       strokeRect: vi.fn(),
       arc: vi.fn(),
     } as unknown as CanvasRenderingContext2D;
@@ -404,12 +405,13 @@ describe("battle arenas", () => {
       maxX: 500,
       maxY: 500,
     });
-    expect(ctx.save).toHaveBeenCalledTimes(2);
+    expect(ctx.save).toHaveBeenCalledTimes(10);
     expect(ctx.translate).toHaveBeenCalledWith(...asteroid.pos);
     expect(ctx.ellipse).toHaveBeenCalled();
+    expect(ctx.fillRect).toHaveBeenCalled();
     expect(ctx.strokeRect).toHaveBeenCalled();
-    expect(ctx.arc).toHaveBeenCalledTimes(4);
-    expect(ctx.restore).toHaveBeenCalledTimes(2);
+    expect(ctx.arc).toHaveBeenCalledTimes(12);
+    expect(ctx.restore).toHaveBeenCalledTimes(10);
   });
 });
 

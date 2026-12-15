@@ -222,7 +222,7 @@ describe("anti-kite pursuit", () => {
   });
 
   it.each(heavyHulls)("%s calibrates its dynamic pursuit limit to the stock theater", (hull) => {
-    expect(antiKitePursuitLimit(ship(hull, "hunter"))).toBeCloseTo(900);
+    expect(antiKitePursuitLimit(ship(hull, "hunter"))).toBeCloseTo(hull === "missile_frigate" ? 1450 : 900);
   });
 
   it.each(["geometry", "weapons", "speed"] as const)(
@@ -263,7 +263,8 @@ describe("anti-kite pursuit", () => {
 
   it.each(heavyHulls)("%s rejects distant fighters while any other enemy hull survives", (hull) => {
     const hunter = ship(hull, "hunter");
-    const fighter = ship("strike_craft", "fighter", 901, 1);
+    const limit = hull === "missile_frigate" ? 1450 : 900;
+    const fighter = ship("strike_craft", "fighter", limit + 1, 1);
     const other = ship("corvette", "other", -2500, 1);
     const ships = [hunter, fighter, other];
     hunter.navigationTargetId = hunter.maneuverTargetId = fighter.id;
@@ -273,7 +274,7 @@ describe("anti-kite pursuit", () => {
     expect(findNavigationTarget(hunter, order, ships, fighter.id)).toBe(other);
     expect(capitalIntent(hunter, fighter, ships, order).velocity[0]).toBeLessThanOrEqual(0);
     expect(hunter.maneuverTargetId).toBeUndefined();
-    fighter.pos = [900, 0];
+    fighter.pos = [limit, 0];
     expect(withinPursuitTheater(hunter, fighter, ships)).toBe(true);
   });
 

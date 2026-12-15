@@ -893,7 +893,8 @@ export function tacticalSupportRadius(ship: ShipState): number {
 /** Preserve the stock theater while reserving more pursuit reach for faster hulls. */
 export function antiKitePursuitLimit(ship: ShipState): number {
   const speedScale = ship.maxSpeed / HULL_PROFILES[ship.hullClass].speed;
-  return 900 * (navigationSpatialScale(ship) * 0.75 + speedScale * 0.25);
+  const baseLimit = ship.hullClass === "missile_frigate" ? 1450 : 900;
+  return baseLimit * (navigationSpatialScale(ship) * 0.75 + speedScale * 0.25);
 }
 
 /** Includes the vessel itself; inactive hulls provide neither support nor pressure. */

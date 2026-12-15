@@ -72,6 +72,7 @@ export class SimulationWorkerHost {
             fleet.baseX,
             fleet.heading,
             fleet.expandedSpacing,
+            sim.mapObstacles,
           ))
             sim.addShip(ship);
         }

@@ -169,14 +169,21 @@ export function updateCarrierHangars(
       !craft.isDocked &&
       craft.hullClass === "strike_craft" &&
       (craft.hullCurrent < craft.hullMax * 0.7 || craft.shieldCurrent <= 0)
-    )
+    ) {
       craft.carrierRecovering = true;
+      craft.havenParentId = null;
+      craft.havenSlotId = null;
+      craft.havenState = "none";
+    }
     if (craft.carrierRecovering && !craft.isDocked) {
       craft.fighterPhase = "recover";
       const tractor = tractors.get(craft);
       if (tractor && time + 1e-9 >= tractor.started + TRACTOR_DURATION) {
         tractors.delete(craft);
         craft.isDocked = true;
+        craft.havenParentId = null;
+        craft.havenSlotId = null;
+        craft.havenState = "none";
         craft.hangarTurnaroundUntil = time + HANGAR_TURNAROUND;
         craft.hangarLaunchAt = undefined;
         craft.navigationTargetId = undefined;

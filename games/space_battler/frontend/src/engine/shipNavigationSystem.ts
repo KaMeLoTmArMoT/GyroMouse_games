@@ -562,7 +562,8 @@ function selectNavigationTarget(
           ? Math.max(-2, focusPriority) + 2
           : focusPriority) +
       (enemy.id === previousId ? 0.45 : 0) +
-      (teamIntel && !teamIntel.isSpotted(ship.team, enemy) ? -3 : 0) -
+      (teamIntel && !teamIntel.isSpotted(ship.team, enemy) ? -3 : 0) +
+      (ship.hullClass === "scout" && enemy.hullClass === "ew_frigate" ? -6 : 0) -
       distancePenalty;
     if (!best || score > bestScore) {
       best = enemy;
@@ -1013,6 +1014,7 @@ export function updateShipNavigation(
   }
   const flank =
     target &&
+    ship.hullClass !== "scout" &&
     !evadingOrdnance &&
     !returningToArena &&
     !(ship.shieldCurrent <= 0 && ship.hullCurrent / Math.max(1, ship.hullMax) < 0.4)

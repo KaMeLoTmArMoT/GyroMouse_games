@@ -437,23 +437,42 @@ export class TeamIntel {
       }
       let bestSector = -1;
       let bestWeight = 0;
+      let tieCount = 0;
+      let tiedSumX = 0;
+      let tiedSumY = 0;
       for (let s = 0; s < SECTOR_COUNT; s++) {
-        if (this.sectorWeight[s] > bestWeight) {
-          bestWeight = this.sectorWeight[s];
+        const w = this.sectorWeight[s];
+        if (w > bestWeight) {
+          bestWeight = w;
           bestSector = s;
+          tieCount = 1;
+          tiedSumX = this.sectorSumX[s];
+          tiedSumY = this.sectorSumY[s];
+        } else if (w > 0 && w === bestWeight) {
+          tieCount++;
+          tiedSumX += this.sectorSumX[s];
+          tiedSumY += this.sectorSumY[s];
         }
       }
       const prevSector = this.clusterValid[team] ? this.clusterSector[team] : -1;
       const prevWeight = prevSector >= 0 ? this.sectorWeight[prevSector] : 0;
-      let chosenSector = bestSector;
       if (prevSector >= 0 && prevWeight > 0 && bestWeight <= prevWeight * 1.25) {
-        chosenSector = prevSector;
-      }
-      if (chosenSector >= 0) {
-        const chosenWeight = this.sectorWeight[chosenSector];
-        this.clusterSector[team] = chosenSector;
-        this.clusterX[team] = this.sectorSumX[chosenSector] / chosenWeight;
-        this.clusterY[team] = this.sectorSumY[chosenSector] / chosenWeight;
+        this.clusterSector[team] = prevSector;
+        this.clusterX[team] = this.sectorSumX[prevSector] / prevWeight;
+        this.clusterY[team] = this.sectorSumY[prevSector] / prevWeight;
+        this.clusterValid[team] = 1;
+      } else if (bestSector >= 0) {
+        if (tieCount === 1) {
+          this.clusterSector[team] = bestSector;
+          this.clusterX[team] = this.sectorSumX[bestSector] / bestWeight;
+          this.clusterY[team] = this.sectorSumY[bestSector] / bestWeight;
+        } else {
+          // Break sector-weight ties neutrally by averaging all tied sectors instead of favoring lower indices (-Y).
+          const totalTiedWeight = bestWeight * tieCount;
+          this.clusterSector[team] = -1;
+          this.clusterX[team] = tiedSumX / totalTiedWeight;
+          this.clusterY[team] = tiedSumY / totalTiedWeight;
+        }
         this.clusterValid[team] = 1;
       } else {
         this.clusterSector[team] = -1;

@@ -1053,6 +1053,13 @@ describe("scout recon navigation", () => {
     soloScout.pos = [780, 0];
     const soloVel = scoutVelocity(soloScout, enemy, [soloScout, enemy], safeRadius);
     expect(Math.abs(soloVel[1])).toBeGreaterThan(Math.abs(soloVel[0]) * 2);
+
+    // Nearest-enemy standoff floor pushes outward when an outer-edge enemy is < 650u
+    const outerEw = wave9Ship("ew_frigate", "en_ew", 420, 1);
+    const scoutNearEw = wave9Ship("scout", "sc_near_ew", 0, 0);
+    scoutNearEw.pos = [780, 0];
+    const floorVel = scoutVelocity(scoutNearEw, enemy, [scoutNearEw, enemy, outerEw], safeRadius);
+    expect(floorVel[0]).toBeGreaterThan(0);
   });
 
   it("keeps scout speed within maxSpeed and stays inside ARENA_RADIUS over 600 ticks", () => {
