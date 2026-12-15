@@ -911,11 +911,18 @@ export function HitAndRunSkirmishBlock(
     doctrine: SkirmishFlightDoctrine;
     engagementRange: number;
     ships?: ShipState[];
+    safeRadius?: number;
   },
 ): FlightIntent {
-  const { doctrine, engagementRange } = settings;
+  const { doctrine, engagementRange, safeRadius } = settings;
+  const effectiveDesiredDistance =
+    safeRadius !== undefined
+      ? Math.min(doctrine.desiredDistance, safeRadius * 0.75)
+      : doctrine.desiredDistance;
+  const effectiveEngagementRange =
+    safeRadius !== undefined ? Math.min(engagementRange, safeRadius * 0.75) : engagementRange;
   target = imminentSkirmishThreat(ship, settings.ships ?? [], target) ?? target;
-  const rangePhase = classifyRange(vecDistance(ship.pos, target.pos), engagementRange);
+  const rangePhase = classifyRange(vecDistance(ship.pos, target.pos), effectiveEngagementRange);
   const delta = vecSub(target.pos, ship.pos);
   const bearing = Math.atan2(delta[1], delta[0]);
   let side = ship.skirmishCycle?.side ?? 1;
@@ -927,11 +934,11 @@ export function HitAndRunSkirmishBlock(
     return StandoffApproachBlock(
       ship,
       target,
-      doctrine.desiredDistance,
+      effectiveDesiredDistance,
       rangePhase === "approach" ? 0 : side * ship.maxSpeed * doctrine.lateralSpeedRatio,
       {
         ...doctrine.approach,
-        standoffThreshold: engagementRange,
+        standoffThreshold: effectiveEngagementRange,
         aimBearing: bearing,
       },
     );

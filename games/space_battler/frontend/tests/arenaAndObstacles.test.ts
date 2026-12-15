@@ -3,10 +3,12 @@ import { VisualEffectsManager } from "../src/canvas/effects";
 import { renderMapObstacles } from "../src/canvas/obstacleRenderer";
 import {
   ARENA_RADIUS,
+  activeArenaRadius,
   applyArenaRadiation,
   arenaVelocity,
   radiationIntensity,
 } from "../src/engine/arenaBoundary";
+import { carrierStandoffVelocity } from "../src/engine/flightControl";
 import {
   BATTLE_MAPS,
   createMapObstacles,
@@ -643,5 +645,62 @@ describe("map obstacle physics", () => {
     obstacles[0].pos[1] = 1000;
     for (let i = 0; i < 6; i++) beams.updateBeam(channel, true);
     expect(damage).toHaveBeenCalledOnce();
+  });
+});
+
+describe("battle royale shrinking-ring containment", () => {
+  it("returns a missile_frigate outside a shrinking safeRadius inward rather than skirting at 90 degrees", () => {
+    const safeRadius = activeArenaRadius(150);
+    expect(safeRadius).toBeLessThan(ARENA_RADIUS);
+    const frigate = vessel("missile_frigate", 0, "kiter");
+    frigate.pos = [safeRadius + 60, 0];
+    frigate.heading = 0;
+    const enemies = [vessel("cruiser", 1, "blocker-0"), vessel("cruiser", 1, "blocker-1")];
+    enemies[0].pos = [safeRadius - 180, -40];
+    enemies[1].pos = [safeRadius - 180, 40];
+    const route = arenaVelocity(frigate, [frigate.maxSpeed, 0], [frigate, ...enemies], safeRadius);
+    // Max skirting offset is +/-60 deg, so inward radial progress is at least cos(60 deg) = 0.5 * maxSpeed.
+    expect(-route[0]).toBeGreaterThanOrEqual(frigate.maxSpeed * 0.5 - 1e-6);
+    expect(Math.hypot(...route)).toBeCloseTo(frigate.maxSpeed);
+
+    // Stepping navigation at t=150s brings the frigate cleanly inside safeRadius.
+    const sim = new ClientCombatSimulation();
+    sim.timeElapsed = 150;
+    sim.addShip(frigate);
+    for (const enemy of enemies) sim.addShip(enemy);
+    for (let tick = 0; tick < 240; tick++) {
+      updateShipNavigation(frigate, enemies[0], sim.ships, 1 / 60, sim);
+    }
+    expect(Math.hypot(...frigate.pos)).toBeLessThan(activeArenaRadius(150));
+  });
+
+  it("steers a carrier near a shrinking safeRadius cleanly inward without sideways jitter", () => {
+    const sim = new ClientCombatSimulation();
+    sim.timeElapsed = 160;
+    const safeRadius = activeArenaRadius(sim.timeElapsed);
+    const carrier = vessel("carrier", 0, "cv-1");
+    carrier.pos = [safeRadius * 0.96, 0];
+    carrier.heading = 0;
+    carrier.velocity = [0, 0];
+    const enemy = vessel("battleship", 1, "bb-1");
+    enemy.pos = [-safeRadius * 0.5, 0];
+    sim.addShip(carrier);
+    sim.addShip(enemy);
+
+    const standoff = carrierStandoffVelocity(carrier, [carrier, enemy], safeRadius);
+    expect(standoff[0]).toBeLessThan(0);
+
+    const yVelocities: number[] = [];
+    for (let tick = 0; tick < 120; tick++) {
+      updateShipNavigation(carrier, enemy, sim.ships, 1 / 60, sim);
+      yVelocities.push(carrier.velocity[1]);
+    }
+    // Carrier should turn and pull inward rather than chattering back and forth in Y.
+    expect(carrier.pos[0]).toBeLessThan(safeRadius * 0.96);
+    const nonZeroY = yVelocities.filter((vy) => Math.abs(vy) > 1e-3);
+    const signFlips = nonZeroY.filter(
+      (vy, i) => i > 0 && Math.sign(vy) !== Math.sign(nonZeroY[i - 1]),
+    ).length;
+    expect(signFlips).toBeLessThanOrEqual(1);
   });
 });

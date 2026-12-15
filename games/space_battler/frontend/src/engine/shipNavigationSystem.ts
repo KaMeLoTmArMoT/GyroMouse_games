@@ -1,4 +1,5 @@
 import type { GroupOrder, ShipState, Vector2 } from "../types/combat";
+import { arenaAnticipation } from "./arenaBoundary";
 import { moveCarrierLaunch } from "./carrierHangar";
 import { type CrewVeterancy, crewDecisionPeriod } from "./crewVeterancy";
 import type { FighterMissionSystem } from "./fighterMissionSystem";
@@ -38,6 +39,7 @@ import {
   normalizeAngle,
   vecAdd,
   vecDistance,
+  vecDot,
   vecNormalize,
   vecScale,
   vecSub,
@@ -701,6 +703,7 @@ export function updateShipNavigation(
   let maintainingStandoff = false;
   let emergencyBreakout = false;
   let thrustMultiplier = 1;
+  const safeRadius = activeArenaRadius(context.timeElapsed);
   if (ship.hullClass === "tender") {
     const rescueTarget = tenderRescueTarget(ship, aliveShips);
     if (
@@ -710,13 +713,16 @@ export function updateShipNavigation(
     )
       thrustMultiplier = 1.35;
     thrusterVelocity = limitVelocity(
-      vecAdd(supportVelocity(ship, aliveShips, rescueTarget), separation(ship, aliveShips)),
+      vecAdd(
+        supportVelocity(ship, aliveShips, rescueTarget, safeRadius),
+        separation(ship, aliveShips),
+      ),
       ship.maxSpeed * thrustMultiplier,
     );
     targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
   } else if (ship.hullClass === "ew_frigate") {
     thrusterVelocity = limitVelocity(
-      vecAdd(supportVelocity(ship, aliveShips, undefined), separation(ship, aliveShips)),
+      vecAdd(supportVelocity(ship, aliveShips, undefined, safeRadius), separation(ship, aliveShips)),
       ship.maxSpeed,
     );
     targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
@@ -958,7 +964,6 @@ export function updateShipNavigation(
       rangePhase = undefined;
     }
   }
-  const safeRadius = activeArenaRadius(context.timeElapsed);
   if (SHIP_DOCTRINES[ship.hullClass].flight.kind === "skirmish") {
     const breakout = emergencySkirmishBreakout(ship, aliveShips, safeRadius);
     if (breakout) {
@@ -991,7 +996,8 @@ export function updateShipNavigation(
     intendedVelocity = thrusterVelocity;
     targetHeading = Math.atan2(route[1], route[0]);
   }
-  const returningToArena = vecDistance([0, 0], ship.pos) > safeRadius;
+  const distFromCenter = Math.hypot(ship.pos[0], ship.pos[1]);
+  const returningToArena = distFromCenter > safeRadius;
   const cover =
     target &&
     !emergencyBreakout &&
@@ -1026,10 +1032,17 @@ export function updateShipNavigation(
     targetHeading = Math.atan2(flank[1], flank[0]);
   }
   const boundaryVelocity = arenaVelocity(ship, intendedVelocity, aliveShips, safeRadius);
+  const edgeAnticipation = arenaAnticipation(distFromCenter, safeRadius);
+  const boundaryPullingInward =
+    returningToArena ||
+    ((edgeAnticipation > 0.65 || distFromCenter > safeRadius * 0.85) &&
+      vecDot(boundaryVelocity, ship.pos) < 0);
   if (boundaryVelocity !== intendedVelocity) {
     intendedVelocity = boundaryVelocity;
     thrusterVelocity = boundaryVelocity;
-    if (returningToArena) targetHeading = Math.atan2(boundaryVelocity[1], boundaryVelocity[0]);
+    if (boundaryPullingInward) {
+      targetHeading = Math.atan2(boundaryVelocity[1], boundaryVelocity[0]);
+    }
   }
   const allShips = context.ships ?? aliveShips;
   const tacticalTick = fighterTacticalTick(ship, context.timeElapsed, aliveShips);
@@ -1065,9 +1078,34 @@ export function updateShipNavigation(
     thrusterVelocity = debrisVelocity;
     targetHeading = Math.atan2(debrisVelocity[1], debrisVelocity[0]);
   }
+  let postAvoidVelocity = debrisVelocity;
+  if (
+    returningToArena &&
+    distFromCenter > 1e-6 &&
+    (avoidingDebris || Math.abs(obstacleDecision.correction) > 1e-6)
+  ) {
+    const inwardX = -ship.pos[0] / distFromCenter;
+    const inwardY = -ship.pos[1] / distFromCenter;
+    const inwardComp = postAvoidVelocity[0] * inwardX + postAvoidVelocity[1] * inwardY;
+    const minInward = ship.maxSpeed * 0.35;
+    if (inwardComp < minInward) {
+      const tangX = -inwardY;
+      const tangY = inwardX;
+      const tangComp = postAvoidVelocity[0] * tangX + postAvoidVelocity[1] * tangY;
+      const maxTang = Math.sqrt(Math.max(0, ship.maxSpeed * ship.maxSpeed - minInward * minInward));
+      const clampedTang = clamp(tangComp, -maxTang, maxTang);
+      postAvoidVelocity = [
+        inwardX * minInward + tangX * clampedTang,
+        inwardY * minInward + tangY * clampedTang,
+      ];
+      intendedVelocity = postAvoidVelocity;
+      thrusterVelocity = postAvoidVelocity;
+      targetHeading = Math.atan2(postAvoidVelocity[1], postAvoidVelocity[0]);
+    }
+  }
   // Map solids take priority over repair rendezvous, cached ship avoidance and debris steering.
-  const mapVelocity = mapObstacleAvoidanceVelocity(ship, debrisVelocity, context.mapObstacles);
-  if (mapVelocity !== debrisVelocity) {
+  const mapVelocity = mapObstacleAvoidanceVelocity(ship, postAvoidVelocity, context.mapObstacles);
+  if (mapVelocity !== postAvoidVelocity) {
     avoidingObstacle = true;
     thrusterVelocity = mapVelocity;
     targetHeading = Math.atan2(mapVelocity[1], mapVelocity[0]);

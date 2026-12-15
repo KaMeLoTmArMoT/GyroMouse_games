@@ -5,7 +5,12 @@ import type {
   TurretMountState,
   Vector2,
 } from "../types/combat";
-import { activeArenaRadius, arenaAnticipation, arenaVelocity } from "./arenaBoundary";
+import {
+  activeArenaRadius,
+  ARENA_RADIUS,
+  arenaAnticipation,
+  arenaVelocity,
+} from "./arenaBoundary";
 import {
   closeToKillTarget,
   damagedTargetPriority,
@@ -308,7 +313,11 @@ function fleetBearing(
   return Math.atan2(centerY - ship.pos[1], centerX - ship.pos[0]);
 }
 
-export function carrierStandoffVelocity(ship: ShipState, ships: ShipState[]): Vector2 {
+export function carrierStandoffVelocity(
+  ship: ShipState,
+  ships: ShipState[],
+  safeRadius = ARENA_RADIUS,
+): Vector2 {
   const context = navigationContext(ships);
   let enemyCenter: Vector2;
   let anchor: Vector2;
@@ -378,6 +387,11 @@ export function carrierStandoffVelocity(ship: ShipState, ships: ShipState[]): Ve
     const perp: Vector2 = [-direction[1], direction[0]];
     station = vecAdd(vecSub(station, vecScale(direction, echelon)), vecScale(perp, lateral));
   }
+  const maxStationRadius = Math.min(safeRadius * 0.8, Math.max(0, safeRadius - 220));
+  const stationDist = Math.hypot(station[0], station[1]);
+  if (stationDist > maxStationRadius && stationDist > 1e-6) {
+    station = vecScale(station, maxStationRadius / stationDist);
+  }
   let velocity = vecAdd(drift, vecScale(vecSub(station, ship.pos), 0.6));
   for (const enemy of enemies) {
     if (!isCombatAlive(enemy) || enemy.team === ship.team || !isCapitalShip(enemy)) continue;
@@ -389,6 +403,15 @@ export function carrierStandoffVelocity(ship: ShipState, ships: ShipState[]): Ve
     const closing = vecDot(vecSub(velocity, enemy.velocity), toward);
     if (closing > -retreatSpeed)
       velocity = vecSub(velocity, vecScale(toward, closing + retreatSpeed));
+  }
+  const shipDist = Math.hypot(ship.pos[0], ship.pos[1]);
+  if (shipDist > maxStationRadius && shipDist > 1e-6) {
+    const outward: Vector2 = [ship.pos[0] / shipDist, ship.pos[1] / shipDist];
+    const radial = vecDot(velocity, outward);
+    const pullIn = Math.min(ship.maxSpeed * 0.8, (shipDist - maxStationRadius) * 0.6);
+    if (radial > -pullIn) {
+      velocity = vecSub(velocity, vecScale(outward, radial + pullIn));
+    }
   }
   return limitVelocity(vecAdd(velocity, calculateSeparation(ship, ships)), ship.maxSpeed);
 }
@@ -506,7 +529,7 @@ export function capitalIntent(
   if (ship.hullClass === "carrier") {
     return {
       heading: Math.atan2(dy, dx),
-      velocity: carrierStandoffVelocity(ship, ships),
+      velocity: carrierStandoffVelocity(ship, ships, activeArenaRadius(time)),
       rangePhase: "engage",
     };
   }
@@ -597,6 +620,17 @@ export function capitalIntent(
       )
         ship.skirmishCycle.side = -side;
     }
+    const effectiveDesiredDistance = Math.min(
+      Math.max(
+        doctrine.desiredDistance,
+        (gun?.weapon.range ?? doctrine.desiredDistance) * 0.9 * damageStandoffWeight(ship),
+      ),
+      safeRadius * 0.75,
+    );
+    const effectiveStandoffRadius = Math.min(
+      Math.max(doctrine.desiredDistance, (gun?.weapon.range ?? 0) * 0.9),
+      safeRadius * 0.75,
+    );
     let intent = HitAndRunSkirmishBlock(
       ship,
       target,
@@ -605,13 +639,11 @@ export function capitalIntent(
       {
         doctrine: {
           ...doctrine,
-          desiredDistance: Math.max(
-            doctrine.desiredDistance,
-            (gun?.weapon.range ?? doctrine.desiredDistance) * 0.9 * damageStandoffWeight(ship),
-          ),
+          desiredDistance: effectiveDesiredDistance,
         },
         engagementRange: gun?.weapon.range ?? doctrine.desiredDistance,
         ships,
+        safeRadius,
       },
     );
     if (ship.skirmishCycle.phase === "breakoff" && intent.rangePhase !== "approach") {
@@ -633,7 +665,7 @@ export function capitalIntent(
       ship,
       ships,
       vecAdd(vecAdd(intent.velocity, skirmishSpacing(ship, ships)), sep),
-      Math.max(doctrine.desiredDistance, (gun?.weapon.range ?? 0) * 0.9),
+      effectiveStandoffRadius,
     );
     const evasiveVelocity = OrdnanceAvoidanceBlock(
       ship,
@@ -652,7 +684,7 @@ export function capitalIntent(
             ship,
             ships,
             vecDistance([0, 0], sep) > 1e-4 ? combined : evasiveVelocity,
-            Math.max(doctrine.desiredDistance, (gun?.weapon.range ?? 0) * 0.9),
+            effectiveStandoffRadius,
           ),
           ship.maxSpeed,
         ),
@@ -673,7 +705,7 @@ export function capitalIntent(
                 intent.rangePhase,
               )
             : velocity,
-          Math.max(doctrine.desiredDistance, (gun?.weapon.range ?? 0) * 0.9),
+          effectiveStandoffRadius,
         ),
         ship.maxSpeed,
       ),

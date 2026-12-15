@@ -104,8 +104,6 @@ const RETURN_HEADING_OFFSETS = [
   -Math.PI / 6,
   Math.PI / 3,
   -Math.PI / 3,
-  Math.PI / 2,
-  -Math.PI / 2,
 ] as const;
 
 const tickThreatCaches = new WeakMap<NavigationContext, TickThreatCache>();
@@ -285,6 +283,12 @@ function considerReturnThreat(
   }
 }
 
+function activeShrinkRate(safeRadius: number): number {
+  const floor = Math.max(450, ARENA_RADIUS * 0.25);
+  if (ARENA_RADIUS <= floor || safeRadius >= ARENA_RADIUS || safeRadius <= floor) return 0;
+  return (ARENA_RADIUS - floor) / BATTLE_ROYALE_SHRINK_DURATION_S;
+}
+
 /** Compare a skirting leg followed by an inward return, including turning exposure. */
 function returnRouteCost(
   ship: ShipState,
@@ -300,10 +304,12 @@ function returnRouteCost(
   const inwardY = -posY / distance;
   const dirX = Math.cos(heading);
   const dirY = Math.sin(heading);
-  const inwardSpeed = Math.max(
-    ship.maxSpeed * 0.5,
-    (dirX * inwardX + dirY * inwardY) * ship.maxSpeed,
-  );
+  const shrinkRate = activeShrinkRate(safeRadius);
+  const actualInwardSpeed = (dirX * inwardX + dirY * inwardY) * ship.maxSpeed;
+  if (actualInwardSpeed <= shrinkRate + 1) {
+    return { cost: Infinity, damage: Infinity, radiationDamage: Infinity };
+  }
+  const inwardSpeed = actualInwardSpeed - shrinkRate;
   const turnTime = Math.abs(normalizeAngle(heading - ship.heading)) / Math.max(ship.turnRate, 0.01);
   const travelTime = Math.max((distance - safeRadius + ship.size * 2) / inwardSpeed, 1);
   const travelDistance = ship.maxSpeed * travelTime;
@@ -457,6 +463,14 @@ function desperateBreakthrough(ship: ShipState): boolean {
   return (seed >>> 0) % 100 < 5;
 }
 
+function stableEdgeSide(ship: ShipState, tangent: Vector2): number {
+  const velTangent = vecDot(ship.velocity, tangent);
+  if (Math.abs(velTangent) > ship.maxSpeed * 0.05) return Math.sign(velTangent);
+  const angularVel = ship.angularVelocity ?? 0;
+  if (Math.abs(angularVel) > 1e-3) return Math.sign(angularVel);
+  return 1;
+}
+
 /** Desired thrust only. Actual momentum is changed exclusively by ordinary ship thrusters. */
 export function arenaVelocity(
   ship: ShipState,
@@ -475,17 +489,17 @@ export function arenaVelocity(
   const radial = vecDot(desired, outward);
   const outwardMotion = Math.max(0, vecDot(ship.velocity, outward));
   if (distance <= safeRadius) {
-    if (radial <= 0 && outwardMotion === 0) return desired;
+    const shrinkRate = activeShrinkRate(safeRadius);
+    if (shrinkRate === 0 && radial <= 0 && outwardMotion === 0) return desired;
+    const inwardFloor = anticipation * anticipation * (ship.maxSpeed * 0.45 + shrinkRate);
+    if (radial <= -inwardFloor && outwardMotion === 0) return desired;
     const tangent: Vector2 = [-outward[1], outward[0]];
-    const side = Math.sign(vecDot(desired, tangent) || vecDot(ship.velocity, tangent) || 1);
+    const side = stableEdgeSide(ship, tangent);
+    const inwardPull = Math.max(0, inwardFloor + Math.min(0, radial));
+    const outwardCancel = anticipation * (Math.max(0, radial) + outwardMotion * 0.5) + inwardPull;
+    const tangentialSlide = side * anticipation * Math.max(0, radial) * 0.5 * (1 - anticipation * 0.5);
     return limitVelocity(
-      vecAdd(
-        vecSub(
-          desired,
-          vecScale(outward, anticipation * (Math.max(0, radial) + outwardMotion * 0.5)),
-        ),
-        vecScale(tangent, side * anticipation * Math.max(0, radial) * 0.75),
-      ),
+      vecAdd(vecSub(desired, vecScale(outward, outwardCancel)), vecScale(tangent, tangentialSlide)),
       ship.maxSpeed,
     );
   }

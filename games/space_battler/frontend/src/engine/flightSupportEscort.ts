@@ -355,6 +355,7 @@ export function supportVelocity(
   ship: ShipState,
   ships: ShipState[],
   rescueTarget = tenderRescueTarget(ship, ships),
+  safeRadius?: number,
 ): Vector2 {
   const doctrine = SHIP_DOCTRINES[ship.hullClass].flight;
   if (doctrine.kind !== "support") return [0, 0];
@@ -507,23 +508,47 @@ export function supportVelocity(
       cachedRouteRisk > 0)
   ) {
     ship.flagshipId = anchor.id;
-    return formationVelocity(ship, anchor, tenderShieldShadowStation(ship, anchor, ships));
+    let shadowStation = tenderShieldShadowStation(ship, anchor, ships);
+    if (safeRadius !== undefined) {
+      const maxR = safeRadius * 0.84;
+      const dist = Math.hypot(shadowStation[0], shadowStation[1]);
+      if (dist > maxR && dist > 1e-6) shadowStation = vecScale(shadowStation, maxR / dist);
+    }
+    return formationVelocity(ship, anchor, shadowStation);
   }
   if ((isolated || damaged) && threat) {
     const away = vecNormalize(vecSub(ship.pos, threat.pos));
     const retreat = vecScale(away, ship.maxSpeed);
-    return anchor
+    let velocity = anchor
       ? vecAdd(
           vecScale(retreat, 0.75),
           vecScale(vecNormalize(vecSub(anchor.pos, ship.pos)), ship.maxSpeed * 0.25),
         )
       : retreat;
+    if (safeRadius !== undefined) {
+      const maxR = safeRadius * 0.84;
+      const dist = Math.hypot(ship.pos[0], ship.pos[1]);
+      if (dist > maxR && dist > 1e-6) {
+        const outward: Vector2 = [ship.pos[0] / dist, ship.pos[1] / dist];
+        const radial = vecDot(velocity, outward);
+        const pullIn = Math.min(ship.maxSpeed * 0.8, (dist - maxR) * 0.6);
+        if (radial > -pullIn) {
+          velocity = vecSub(velocity, vecScale(outward, radial + pullIn));
+        }
+      }
+    }
+    return velocity;
   }
   if (!anchor) return [0, 0];
   const forward = threat
     ? vecNormalize(vecSub(threat.pos, anchor.pos))
     : ([Math.cos(anchor.heading), Math.sin(anchor.heading)] as Vector2);
-  const station = vecSub(anchor.pos, vecScale(forward, doctrine.desiredDistance));
+  let station = vecSub(anchor.pos, vecScale(forward, doctrine.desiredDistance));
+  if (safeRadius !== undefined) {
+    const maxR = safeRadius * 0.84;
+    const dist = Math.hypot(station[0], station[1]);
+    if (dist > maxR && dist > 1e-6) station = vecScale(station, maxR / dist);
+  }
   return formationVelocity(ship, anchor, station);
 }
 
