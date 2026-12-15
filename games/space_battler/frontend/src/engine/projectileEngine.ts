@@ -1,10 +1,15 @@
 import type { ProjectileState, ShipState, Vector2, WeaponDefinition } from "../types/combat";
+import { ARENA_RADIUS } from "./arenaBoundary";
 import { circleContactFraction, type MapObstacle } from "./battleMaps";
 import { guidedObstacleAvoidanceAngle, sweptHit } from "./fireControl";
-import { clamp, normalizeAngle, vecAdd, vecDot, vecScale, vecSub } from "./math2d";
-import { activeShieldRadius } from "./shieldGeometry";
+import { clamp, normalizeAngle, vecAdd, vecScale, vecSub } from "./math2d";
+import { activeShieldRadius, shieldEnvelopeRadius } from "./shieldGeometry";
 import { isHeavyTorpedo, pointDefenseMode } from "./shipProfiles";
 import { WasmHotLoops } from "./wasmHotLoops";
+
+const GRID_CELL_SIZE = 256;
+const COS_30 = Math.cos(Math.PI / 6);
+const SIN_30 = 0.5;
 
 export type FlakBurstCallback = (pos: Vector2, radius: number, ownerTeam: number) => void;
 
@@ -35,10 +40,160 @@ export class ProjectileEngine {
   private readonly context: ProjectileContext;
   private readonly hotLoops = new WasmHotLoops();
   private readonly activeMissiles: ProjectileState[] = [];
+  private readonly activeProjectiles: ProjectileState[] = [];
   private readonly shipIndices = new Map<string, number>();
+  private readonly shipById = new Map<string, ShipState>();
+  private readonly starts = new Map<string, Vector2>();
+
+  // Spatial grid scratch storage (rebuilt lazily per tick when needed).
+  private gridBuilt = false;
+  private gridWidth = 0;
+  private gridOrigin = 0;
+  private gridHeads = new Int32Array(0);
+  private gridNext = new Int32Array(256);
+  private gridCandidates = new Uint32Array(8);
+  private gridWordCount = 0;
+  private maxShipExtent = 0;
 
   constructor(context: ProjectileContext) {
     this.context = context;
+  }
+
+  private gridCell(coord: number): number {
+    return Math.max(
+      0,
+      Math.min(this.gridWidth - 1, Math.floor((coord + this.gridOrigin) / GRID_CELL_SIZE)),
+    );
+  }
+
+  private ensureGrid(aliveShips: ShipState[], shipSweeps: Float64Array): void {
+    if (this.gridBuilt) return;
+    this.gridBuilt = true;
+    const shipCount = aliveShips.length;
+    const origin = ARENA_RADIUS;
+    const width = Math.max(1, Math.ceil((2 * origin) / GRID_CELL_SIZE));
+    if (width !== this.gridWidth) {
+      this.gridWidth = width;
+      this.gridHeads = new Int32Array(width * width);
+    }
+    this.gridOrigin = origin;
+    if (shipCount > this.gridNext.length) {
+      const capacity = Math.max(shipCount, this.gridNext.length * 2);
+      this.gridNext = new Int32Array(capacity);
+      this.gridCandidates = new Uint32Array(Math.ceil(capacity / 32));
+    }
+    this.gridWordCount = Math.ceil(shipCount / 32);
+    this.gridHeads.fill(-1);
+    let maxExtent = 0;
+    for (let i = 0; i < shipCount; i++) {
+      const ship = aliveShips[i];
+      const cell = this.gridCell(ship.pos[1]) * width + this.gridCell(ship.pos[0]);
+      this.gridNext[i] = this.gridHeads[cell];
+      this.gridHeads[cell] = i;
+      const offset = i * 5;
+      const moveX = Math.abs(shipSweeps[offset + 2]);
+      const moveY = Math.abs(shipSweeps[offset + 3]);
+      const extent =
+        Math.max(shieldEnvelopeRadius(ship), ship.size) + (moveX > moveY ? moveX : moveY);
+      if (extent > maxExtent) maxExtent = extent;
+    }
+    this.maxShipExtent = maxExtent;
+  }
+
+  private reacquireMissileTarget(
+    p: ProjectileState,
+    currentAngle: number,
+    aliveShips: ShipState[],
+    shipSweeps: Float64Array,
+  ): ShipState | undefined {
+    const shipCount = aliveShips.length;
+    if (shipCount === 0) return undefined;
+    this.ensureGrid(aliveShips, shipSweeps);
+
+    const mx = p.pos[0];
+    const my = p.pos[1];
+    const dirX = Math.cos(currentAngle);
+    const dirY = Math.sin(currentAngle);
+    // Inward normals for the +/-30 deg seeker cone boundaries.
+    const n1x = dirX * SIN_30 + dirY * COS_30;
+    const n1y = dirY * SIN_30 - dirX * COS_30;
+    const n2x = dirX * SIN_30 - dirY * COS_30;
+    const n2y = dirY * SIN_30 + dirX * COS_30;
+
+    const width = this.gridWidth;
+    const origin = this.gridOrigin;
+    const cx = this.gridCell(mx);
+    const cy = this.gridCell(my);
+    const maxRing = Math.max(cx, width - 1 - cx, cy, width - 1 - cy);
+
+    let closest = Infinity;
+    let bestIndex = Infinity;
+    let target: ShipState | undefined;
+
+    for (let r = 0; r <= maxRing; r++) {
+      if (r > 0 && closest < Infinity) {
+        const minRingDist = (r - 1) * GRID_CELL_SIZE;
+        if (minRingDist * minRingDist > closest) break;
+      }
+
+      const xStart = Math.max(0, cx - r);
+      const xEnd = Math.min(width - 1, cx + r);
+      const yStart = Math.max(0, cy - r);
+      const yEnd = Math.min(width - 1, cy + r);
+
+      for (let y = yStart; y <= yEnd; y++) {
+        const onYEdge = y === cy - r || y === cy + r;
+        const rowOffset = y * width;
+        const cellMinY = y === 0 ? -Infinity : y * GRID_CELL_SIZE - origin;
+        const cellMaxY = y === width - 1 ? Infinity : (y + 1) * GRID_CELL_SIZE - origin;
+
+        for (let x = xStart; x <= xEnd; x++) {
+          if (r > 0 && !onYEdge && x !== cx - r && x !== cx + r) continue;
+          const head = this.gridHeads[rowOffset + x];
+          if (head === -1) continue;
+
+          const cellMinX = x === 0 ? -Infinity : x * GRID_CELL_SIZE - origin;
+          const cellMaxX = x === width - 1 ? Infinity : (x + 1) * GRID_CELL_SIZE - origin;
+
+          // Distance prune against current best target.
+          if (closest < Infinity) {
+            const dx = mx < cellMinX ? cellMinX - mx : mx > cellMaxX ? mx - cellMaxX : 0;
+            const dy = my < cellMinY ? cellMinY - my : my > cellMaxY ? my - cellMaxY : 0;
+            if (dx * dx + dy * dy > closest) continue;
+          }
+
+          // Cone prune: if the cell AABB lies strictly outside either 30-deg half-plane, skip it.
+          const maxN1 =
+            ((n1x >= 0 ? cellMaxX : cellMinX) - mx) * n1x +
+            ((n1y >= 0 ? cellMaxY : cellMinY) - my) * n1y;
+          if (maxN1 < -1e-6) continue;
+          const maxN2 =
+            ((n2x >= 0 ? cellMaxX : cellMinX) - mx) * n2x +
+            ((n2y >= 0 ? cellMaxY : cellMinY) - my) * n2y;
+          if (maxN2 < -1e-6) continue;
+
+          for (let idx = head; idx !== -1; idx = this.gridNext[idx]) {
+            const candidate = aliveShips[idx];
+            if (!candidate.isAlive || candidate.isDebris || candidate.team === p.ownerTeam)
+              continue;
+            const dx = candidate.pos[0] - mx;
+            const dy = candidate.pos[1] - my;
+            const distance = dx * dx + dy * dy;
+            if (distance > closest) continue;
+            const angle = normalizeAngle(Math.atan2(dy, dx) - currentAngle);
+            if (Math.abs(angle) <= Math.PI / 6) {
+              if (distance < closest || idx < bestIndex) {
+                target = candidate;
+                closest = distance;
+                bestIndex = idx;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return target;
   }
 
   updateProjectiles(
@@ -51,9 +206,11 @@ export class ProjectileEngine {
     const hotLoops = this.hotLoops;
     hotLoops.ensureCapacity(shipCount);
     const shipSweeps = hotLoops.shipSweeps;
-    const shipById = new Map<string, ShipState>();
+    const shipById = this.shipById;
+    shipById.clear();
     const shipIndices = this.shipIndices;
     shipIndices.clear();
+    this.gridBuilt = false;
     for (let i = 0; i < shipCount; i++) {
       const ship = aliveShips[i];
       shipById.set(ship.id, ship);
@@ -67,12 +224,17 @@ export class ProjectileEngine {
       hotLoops.shipFlags[i * 2] = ship.team;
       hotLoops.updateShip(i, activeShieldRadius(ship), ship.isAlive);
     }
-    const active: ProjectileState[] = [];
+    const active = this.activeProjectiles;
+    active.length = 0;
     const activeMissiles = this.activeMissiles;
     activeMissiles.length = 0;
-    for (const p of this.projectiles)
+    const starts = this.starts;
+    starts.clear();
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      starts.set(p.id, p.pos);
       if (p.weaponType === "missile" && p.hp > 0 && p.lifetime > 0) activeMissiles.push(p);
-    const starts = new Map(this.projectiles.map((p) => [p.id, p.pos]));
+    }
     for (const p of this.projectiles) {
       if (p.hp <= 0 || p.lifetime <= 0) continue;
       const step = Math.min(dt, p.lifetime);
@@ -84,18 +246,7 @@ export class ProjectileEngine {
         if (target && (!target.isAlive || target.isDebris || target.team === p.ownerTeam))
           target = undefined;
         if (!target) {
-          let closest = Infinity;
-          for (const candidate of aliveShips) {
-            if (!candidate.isAlive || candidate.isDebris || candidate.team === p.ownerTeam)
-              continue;
-            const delta = vecSub(candidate.pos, p.pos);
-            const angle = normalizeAngle(Math.atan2(delta[1], delta[0]) - currentAngle);
-            const distance = vecDot(delta, delta);
-            if (Math.abs(angle) <= Math.PI / 6 && distance < closest) {
-              target = candidate;
-              closest = distance;
-            }
-          }
+          target = this.reacquireMissileTarget(p, currentAngle, aliveShips, shipSweeps);
           if (target) p.targetId = target.id;
         }
         const curSpeed = Math.hypot(p.velocity[0], p.velocity[1]);
@@ -246,38 +397,65 @@ export class ProjectileEngine {
     const profile = flak.weapon.flak;
     if (!profile) return;
     const ratio = elapsed / dt;
-    for (let i = 0; i < aliveShips.length; i++) {
-      const ship = aliveShips[i];
-      if (!ship.isAlive || ship.team === flak.ownerTeam) continue;
-      const offset = i * 5;
-      const dx = flak.pos[0] - (shipSweeps[offset] + shipSweeps[offset + 2] * ratio);
-      const dy = flak.pos[1] - (shipSweeps[offset + 1] + shipSweeps[offset + 3] * ratio);
-      const shield = activeShieldRadius(ship);
-      const bound = Math.max(shield, ship.size) + profile.blastRadius;
-      if (dx > bound || dx < -bound || dy > bound || dy < -bound) continue;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      const surface = dist >= shield ? dist - shield : Math.max(0, dist - ship.size);
-      const falloff = clamp(
-        (profile.blastRadius - surface) / (profile.blastRadius - profile.triggerRadius),
-        0,
-        1,
-      );
-      if (falloff <= 0) continue;
-      const weapon =
-        ship.hullClass === "strike_craft"
-          ? { ...flak.weapon, shieldMultiplier: 1, armorMultiplier: 1, hullMultiplier: 1 }
-          : flak.weapon;
-      const parentId = ship.havenParentId;
-      this.context.applyShipDamage(
-        ship,
-        flak.damage * falloff,
-        weapon,
-        flak.ownerTeam,
-        flak.ownerId,
-        flak.ownerMountId,
-        flak.pos,
-      );
-      this.refreshDamagedShip(i, aliveShips, parentId);
+    if (aliveShips.length > 0) {
+      this.ensureGrid(aliveShips, shipSweeps);
+      const queryRadius = profile.blastRadius + this.maxShipExtent;
+      const minX = this.gridCell(flak.pos[0] - queryRadius);
+      const maxX = this.gridCell(flak.pos[0] + queryRadius);
+      const minY = this.gridCell(flak.pos[1] - queryRadius);
+      const maxY = this.gridCell(flak.pos[1] + queryRadius);
+      const candidates = this.gridCandidates;
+      const wordCount = this.gridWordCount;
+      candidates.fill(0, 0, wordCount);
+      const width = this.gridWidth;
+      for (let y = minY; y <= maxY; y++) {
+        const rowOffset = y * width;
+        for (let x = minX; x <= maxX; x++) {
+          for (let idx = this.gridHeads[rowOffset + x]; idx !== -1; idx = this.gridNext[idx]) {
+            candidates[idx >>> 5] |= 1 << (idx & 31);
+          }
+        }
+      }
+      for (let word = 0; word < wordCount; word++) {
+        let bits = candidates[word];
+        const base = word << 5;
+        while (bits !== 0) {
+          const lsb = bits & -bits;
+          const i = base + (31 - Math.clz32(lsb));
+          bits ^= lsb;
+          const ship = aliveShips[i];
+          if (!ship.isAlive || ship.team === flak.ownerTeam) continue;
+          const offset = i * 5;
+          const dx = flak.pos[0] - (shipSweeps[offset] + shipSweeps[offset + 2] * ratio);
+          const dy = flak.pos[1] - (shipSweeps[offset + 1] + shipSweeps[offset + 3] * ratio);
+          const shield = activeShieldRadius(ship);
+          const bound = Math.max(shield, ship.size) + profile.blastRadius;
+          if (dx > bound || dx < -bound || dy > bound || dy < -bound) continue;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const surface = dist >= shield ? dist - shield : Math.max(0, dist - ship.size);
+          const falloff = clamp(
+            (profile.blastRadius - surface) / (profile.blastRadius - profile.triggerRadius),
+            0,
+            1,
+          );
+          if (falloff <= 0) continue;
+          const weapon =
+            ship.hullClass === "strike_craft"
+              ? { ...flak.weapon, shieldMultiplier: 1, armorMultiplier: 1, hullMultiplier: 1 }
+              : flak.weapon;
+          const parentId = ship.havenParentId;
+          this.context.applyShipDamage(
+            ship,
+            flak.damage * falloff,
+            weapon,
+            flak.ownerTeam,
+            flak.ownerId,
+            flak.ownerMountId,
+            flak.pos,
+          );
+          this.refreshDamagedShip(i, aliveShips, parentId);
+        }
+      }
     }
 
     for (const other of activeMissiles) {
