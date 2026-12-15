@@ -69,3 +69,8 @@ and visible) and 160 fixed simulation-step durations:
 - **Cloudflare Pages (`COOP`/`COEP`):** Serve `_headers` with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` to unlock `SharedArrayBuffer` for lock-free snapshot ring buffers at `>500+` ships.
 - **Optional `bun` tooling:** Use `bun` for faster installs and direct `.ts` bench/CLI execution (`bench/swarm.ts`, `bench/archetypes.ts`).
 - **Vitest runtime:** Keep Vitest test/profiling suites on Node 24 on Windows.
+
+## Scaling Ceiling & Next-Session Notes
+
+- **`strike_craft` scaling ceiling:** ~180v180–200v200 within the 60 Hz (`16.67 ms`) budget; `400v400` averages ~48.6 ms due to dense furball `FighterMissionSystem` + `nav` queries. `SimulationWorkerProtocol` caps snapshots at `2048` ships / `4096` projectiles.
+- **Next session:** Resolve `aliveEnd` parity drift (`98->99` in A, `64->57` in C) from `3586f2a` spatial-radius cutoffs in `bench:scenarios -- --check`, then refresh `scenarios.baseline.json`.
