@@ -3,7 +3,7 @@
 import { mountPosition } from "../engine/fireControl";
 import type { ProjectileState, ShipState } from "../types/combat";
 import type { LaserBeamEffect } from "./effects";
-import { drawGlowLine } from "./glowSprites";
+import { drawGlowLine, drawRadialGlow, plasmaBoltSprite } from "./glowSprites";
 
 export function renderBeam(
   ctx: CanvasRenderingContext2D,
@@ -44,14 +44,7 @@ export function renderBeam(
     }
   }
   const radius = 8 + 2 * Math.sin(time * 31);
-  const glow = ctx.createRadialGradient(beam.to[0], beam.to[1], 0, beam.to[0], beam.to[1], radius);
-  glow.addColorStop(0, "#ffffff");
-  glow.addColorStop(0.35, beam.color);
-  glow.addColorStop(1, "rgba(0, 0, 0, 0)");
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(beam.to[0], beam.to[1], radius, 0, Math.PI * 2);
-  ctx.fill();
+  drawRadialGlow(ctx, beam.to[0], beam.to[1], radius, beam.color, "#ffffff");
   ctx.restore();
 }
 
@@ -62,6 +55,19 @@ export function renderProjectile(
 ): void {
   const [x, y] = p.pos;
   const isBlue = p.ownerTeam === 0;
+
+  if (p.weaponType === "plasma") {
+    const sprite = plasmaBoltSprite(isBlue);
+    if (sprite) {
+      ctx.drawImage(sprite, x - 8, y - 8, 16, 16);
+      return;
+    }
+    ctx.fillStyle = isBlue ? "#0ea5e9" : "#dc2626";
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
 
   ctx.save();
   ctx.translate(x, y);
@@ -89,20 +95,6 @@ export function renderProjectile(
       ctx.fillStyle = isBlue ? "#ffffff" : "#fdba74";
       ctx.beginPath();
       ctx.arc(12, 0, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    }
-
-    case "plasma": {
-      const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, 8);
-      glow.addColorStop(0, isBlue ? "#e0f2fe" : "#fca5a5");
-      glow.addColorStop(0.3, isBlue ? "#0ea5e9" : "#dc2626");
-      if (!isBlue) glow.addColorStop(0.65, "#a855f7");
-      glow.addColorStop(1, isBlue ? "rgba(14, 165, 233, 0)" : "rgba(168, 85, 247, 0)");
-
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(0, 0, 8, 0, Math.PI * 2);
       ctx.fill();
       break;
     }

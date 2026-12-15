@@ -5,7 +5,8 @@ import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import type { ShipState, TurretMountState, Vector2 } from "../types/combat";
 import { traceHeavyHull } from "./capitalHullDepth";
 import { damageState, engineNozzles, engineSpeed, hasFighterHazard } from "./effects";
-import { shieldGlowSprite } from "./glowSprites";
+import { drawRadialGlow, shieldGlowSprite } from "./glowSprites";
+import { type DetailHullKey, drawHullDetailsFromSpec } from "./hullDetailSpecs";
 import { drawHullArmor } from "./hullArmor";
 import { traceLightHull } from "./lightHullDepth";
 import { deckDetailCenter, drawPreviewDeckDetail, previewDeckDetails } from "./previewDeckDetails";
@@ -53,30 +54,8 @@ function drawCachedHull(ctx: CanvasRenderingContext2D, ship: ShipState): boolean
     deck = new ShipSpriteCache(Math.ceil(extent * 2 * resolution), (offscreen, _, team, pixels) => {
       offscreen.translate(pixels / 2, pixels / 2);
       offscreen.scale(resolution, resolution);
-      // Both 2D contexts expose the same hull drawing operations.
       const hullContext = offscreen as unknown as CanvasRenderingContext2D;
-      if (team === 0)
-        drawTerranHull(
-          hullContext,
-          snapshot,
-          "#38bdf8",
-          "#0f172a",
-          "#0284c7",
-          undefined,
-          true,
-          resolution / cameraScale,
-        );
-      else
-        drawAlienHull(
-          hullContext,
-          snapshot,
-          "#f87171",
-          "#450a0a",
-          "#dc2626",
-          undefined,
-          true,
-          resolution / cameraScale,
-        );
+      drawFactionHull(hullContext, snapshot, team === 0, undefined, true, resolution / cameraScale);
       drawHullArmor(hullContext, snapshot);
     });
     const oldest = hullSprites.keys().next().value;
@@ -224,8 +203,7 @@ export function renderShipPreview(
     if (ship.hullClass === "tender") drawTenderLight(ctx, ship, time);
     if (ship.hullClass === "carrier") drawCarrierRecessLights(ctx, ship, time);
   } else {
-    if (isBlue) drawTerranHull(ctx, ship, "#38bdf8", "#0f172a", "#0284c7", time);
-    else drawAlienHull(ctx, ship, "#f87171", "#450a0a", "#dc2626", time);
+    drawFactionHull(ctx, ship, isBlue, time);
     drawHullArmor(ctx, ship);
   }
   ctx.restore();
@@ -443,11 +421,10 @@ function drawHazardBeacon(ctx: CanvasRenderingContext2D, ship: ShipState, time: 
   const flash = time % 0.4 < 0.12;
   const color = Math.floor(time / 0.4) % 2 === 0 ? "#ff3030" : "#fbbf24";
   ctx.save();
-  ctx.fillStyle = flash ? color : "#7f1d1d";
   if (flash) {
-    ctx.shadowColor = color;
-    ctx.shadowBlur = Math.max(8, ship.size * 0.7);
+    drawRadialGlow(ctx, 0, 0, Math.max(4, ship.size * 0.38), color);
   }
+  ctx.fillStyle = flash ? color : "#7f1d1d";
   ctx.beginPath();
   ctx.arc(0, 0, Math.max(2, ship.size * 0.12), 0, Math.PI * 2);
   ctx.fill();
@@ -488,9 +465,8 @@ function drawHullDamage(ctx: CanvasRenderingContext2D, ship: ShipState, decals: 
   if (burning) {
     const flicker = 0.75 + 0.25 * Math.sin(time / 85 + ship.pos[0]);
     ctx.globalAlpha *= flicker;
-    ctx.shadowColor = "#f97316";
-    ctx.shadowBlur = Math.max(3, s * 0.18);
     for (const side of [-1, 1]) {
+      drawRadialGlow(ctx, s * 0.25, side * s * 0.22, Math.max(3, s * 0.14), "#f97316");
       ctx.fillStyle = "#ef4420";
       ctx.beginPath();
       ctx.moveTo(s * 0.18, side * s * 0.18);
@@ -529,8 +505,7 @@ function drawHullDamage(ctx: CanvasRenderingContext2D, ship: ShipState, decals: 
             carrier: -0.15,
           }[ship.hullClass];
     ctx.globalAlpha = baseAlpha * (0.4 + 0.6 * (0.5 + 0.5 * Math.sin(time / 100)));
-    ctx.shadowColor = "#ff2020";
-    ctx.shadowBlur = Math.max(5, s * 0.3);
+    drawRadialGlow(ctx, s * coreX, 0, Math.max(4, s * 0.22), "#ff2020");
     ctx.fillStyle = "#ff3030";
     ctx.beginPath();
     ctx.ellipse(s * coreX, 0, Math.max(2, s * 0.07), Math.max(2, s * 0.1), 0, 0, Math.PI * 2);
@@ -589,14 +564,14 @@ function drawEngineGlow(ctx: CanvasRenderingContext2D, ship: ShipState): void {
     }
     const gx = ship.size * x - radius * 0.35;
     const gy = ship.size * y;
-    const glow = ctx.createRadialGradient(gx, gy, 0, gx, gy, radius);
-    glow.addColorStop(0, ship.team === 0 ? "#38bdf8" : "#f97316");
-    glow.addColorStop(0.4, ship.team === 0 ? "#0284c7" : "#dc2626");
-    glow.addColorStop(1, "transparent");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(gx, gy, radius, 0, Math.PI * 2);
-    ctx.fill();
+    drawRadialGlow(
+      ctx,
+      gx,
+      gy,
+      radius,
+      ship.team === 0 ? "#0284c7" : "#dc2626",
+      ship.team === 0 ? "#38bdf8" : "#f97316",
+    );
   }
   ctx.restore();
 }
@@ -621,14 +596,16 @@ export function renderCarrierHull(
   armor.addColorStop(0.6, secondaryColor);
   armor.addColorStop(1, "#020617");
   ctx.fillStyle = armor;
+  ctx.fill();
+  ctx.save();
+  ctx.globalAlpha *= 0.25;
+  ctx.strokeStyle = primaryColor;
+  ctx.lineWidth = Math.max(2, s * (0.04 + 0.02 * rasterScale));
+  ctx.stroke();
+  ctx.restore();
   ctx.strokeStyle = primaryColor;
   ctx.lineWidth = Math.max(1, s * 0.018);
-  ctx.shadowColor = primaryColor;
-  // Canvas shadows are bitmap-space effects, unlike the transformed hull geometry.
-  ctx.shadowBlur = s * 0.08 * rasterScale;
-  ctx.fill();
   ctx.stroke();
-  ctx.shadowBlur = 0;
 
   // Eight lateral tractor recesses, distinct from the central medium-ship deck.
   for (const side of [-1, 1]) {
@@ -789,10 +766,16 @@ function drawTenderLight(ctx: CanvasRenderingContext2D, ship: ShipState, time: n
   const alien = ship.team === 1;
   ctx.save();
   const pulse = 0.7 + 0.3 * Math.sin(time * 3);
-  ctx.shadowColor = alien ? "#f43f5e" : "#22d3ee";
-  ctx.shadowBlur = s * (0.12 + pulse * 0.18);
-  ctx.fillStyle = alien ? "#fb7185" : "#67e8f9";
   ctx.globalAlpha *= 0.65 + pulse * 0.35;
+  drawRadialGlow(
+    ctx,
+    s * 0.57,
+    0,
+    s * (0.18 + pulse * 0.14),
+    alien ? "#f43f5e" : "#22d3ee",
+    alien ? "#fb7185" : "#67e8f9",
+  );
+  ctx.fillStyle = alien ? "#fb7185" : "#67e8f9";
   ctx.beginPath();
   ctx.arc(s * 0.57, 0, s * (0.09 + pulse * 0.02), 0, Math.PI * 2);
   ctx.fill();
@@ -858,16 +841,18 @@ function drawPreviewDeckLight(ctx: CanvasRenderingContext2D, ship: ShipState, ti
   ctx.restore();
 }
 
-function drawTerranHull(
+function drawFactionHull(
   ctx: CanvasRenderingContext2D,
   ship: ShipState,
-  primaryColor: string,
-  hullDarkColor: string,
-  accentColor: string,
+  isBlue: boolean,
   previewTime?: number,
   staticOnly = false,
   rasterScale = 1,
 ): void {
+  const primaryColor = isBlue ? "#38bdf8" : "#f87171";
+  const hullDarkColor = isBlue ? "#0f172a" : "#450a0a";
+  const accentColor = isBlue ? "#0284c7" : "#dc2626";
+
   if (ship.hullClass === "tender") {
     drawTenderHull(ctx, ship, primaryColor, hullDarkColor, previewTime, staticOnly);
     return;
@@ -877,143 +862,46 @@ function drawTerranHull(
     return;
   }
   if (ship.hullClass === "dreadnought" || ship.hullClass === "missile_frigate") {
-    drawNewHull(ctx, ship, false, previewTime);
+    drawNewHull(ctx, ship, !isBlue, previewTime);
     return;
   }
-  // Calibrated scale: 100% fits strictly within the 1.40x shield bubble (<= 5% area delta vs Alien)
-  const s = ship.size;
 
+  const s = ship.size;
+  const isLight = ship.hullClass === "strike_craft" || ship.hullClass === "corvette";
   ctx.fillStyle = hullDarkColor;
   ctx.strokeStyle = primaryColor;
   ctx.lineWidth = 2.0;
-
   ctx.beginPath();
-  switch (ship.hullClass) {
-    case "strike_craft":
-    case "corvette":
-      traceLightHull(ctx, ship);
-      break;
-
-    case "cruiser":
-      // Terran Cruiser: heavy armored prow, long spinal trench, flanking engine pods
-      traceHeavyHull(ctx, ship);
-      break;
-
-    default:
-      // Terran Battleship: massive segmented dreadnought with conning tower bridge and prow hangar
-      traceHeavyHull(ctx, ship);
-      break;
-  }
-
+  if (isLight) traceLightHull(ctx, ship);
+  else traceHeavyHull(ctx, ship);
   ctx.fill();
   ctx.stroke();
 
-  if (ship.hullClass === "corvette" || ship.hullClass === "strike_craft") {
-    ctx.save();
-    ctx.clip();
+  ctx.save();
+  ctx.clip();
+  if (isLight) {
     drawLightHullDepth(ctx, ship);
-    if (ship.hullClass === "corvette")
-      drawTerranCorvetteDetails(ctx, ship, accentColor, staticOnly);
-    else drawTerranStrikeDetails(ctx, ship, accentColor, true);
-    ctx.restore();
-    if (ship.hullClass === "strike_craft" && !staticOnly) drawAnimatedHullDetails(ctx, ship);
-    return;
+  } else if (isBlue && previewTime !== undefined) {
+    drawPreviewDeckLight(ctx, ship, previewTime);
   }
-
-  if (ship.hullClass === "cruiser") {
-    ctx.save();
-    ctx.clip();
-    if (previewTime !== undefined) drawPreviewDeckLight(ctx, ship, previewTime);
-    drawTerranCruiserDetails(ctx, ship, accentColor);
-    ctx.restore();
-    return;
-  }
-
-  if (ship.hullClass === "battleship") {
-    ctx.save();
-    ctx.clip();
-    if (previewTime !== undefined) drawPreviewDeckLight(ctx, ship, previewTime);
+  if (isBlue && ship.hullClass === "battleship") {
     ctx.fillStyle = "#0c4a6e";
     ctx.fillRect(-s * 1.18, -s * 0.35, s * 0.32, s * 0.32);
     ctx.fillRect(-s * 1.18, s * 0.03, s * 0.32, s * 0.32);
-    drawTerranBattleshipDetails(ctx, ship, accentColor);
-    ctx.restore();
   }
-}
-
-function drawAlienHull(
-  ctx: CanvasRenderingContext2D,
-  ship: ShipState,
-  primaryColor: string,
-  hullDarkColor: string,
-  accentColor: string,
-  previewTime?: number,
-  staticOnly = false,
-  rasterScale = 1,
-): void {
-  if (ship.hullClass === "tender") {
-    drawTenderHull(ctx, ship, primaryColor, hullDarkColor, previewTime, staticOnly);
-    return;
-  }
-  if (ship.hullClass === "carrier") {
-    renderCarrierHull(ctx, ship, primaryColor, hullDarkColor, previewTime, staticOnly, rasterScale);
-    return;
-  }
-  if (ship.hullClass === "dreadnought" || ship.hullClass === "missile_frigate") {
-    drawNewHull(ctx, ship, true, previewTime);
-    return;
-  }
-  // Lateral coordinates calibrated against Terran filled areas by backend/tests/test_hull_geometry.py.
-  // Endpoints and Bezier controls remain inside the 1.40x shield envelope.
-
-  ctx.fillStyle = hullDarkColor;
-  ctx.strokeStyle = primaryColor;
-  ctx.lineWidth = 2.0;
-
-  ctx.beginPath();
-  switch (ship.hullClass) {
-    case "strike_craft":
-    case "corvette":
-      traceLightHull(ctx, ship);
-      break;
-
-    case "cruiser":
-      // Alien Warship: serpentine curved war-hull with biomorphic mandible prow
-      traceHeavyHull(ctx, ship);
-      break;
-
-    default:
-      // Alien Dreadnought: massive curved crescent basestar with central energy eye
-      traceHeavyHull(ctx, ship);
-      break;
-  }
-
-  ctx.fill();
-  ctx.stroke();
-
-  if (ship.hullClass === "corvette" || ship.hullClass === "strike_craft") {
-    ctx.save();
-    ctx.clip();
-    drawLightHullDepth(ctx, ship);
-    if (ship.hullClass === "corvette") drawAlienCorvetteDetails(ctx, ship, accentColor);
-    else drawAlienStrikeDetails(ctx, ship, accentColor);
-    ctx.restore();
-    return;
-  }
-
-  if (ship.hullClass === "cruiser") {
-    ctx.save();
-    ctx.clip();
-    drawAlienCruiserDetails(ctx, ship, accentColor);
-    ctx.restore();
-    return;
-  }
-
-  if (ship.hullClass === "battleship") {
-    ctx.save();
-    ctx.clip();
-    drawAlienBattleshipDetails(ctx, ship, accentColor, staticOnly);
-    ctx.restore();
+  const detailStatic = isBlue && ship.hullClass === "strike_craft" ? true : staticOnly;
+  drawHullDetailsFromSpec(
+    ctx,
+    ship,
+    ship.hullClass as DetailHullKey,
+    accentColor,
+    detailStatic,
+    drawTerranDetailPlume,
+    drawAlienCommandEye,
+  );
+  ctx.restore();
+  if (isBlue && ship.hullClass === "strike_craft" && !staticOnly) {
+    drawAnimatedHullDetails(ctx, ship);
   }
 }
 
@@ -1140,542 +1028,6 @@ function drawNewHull(
     ctx.fill();
   }
   ctx.restore();
-}
-
-function drawTerranBattleshipDetails(
-  ctx: CanvasRenderingContext2D,
-  ship: ShipState,
-  accentColor: string,
-): void {
-  const s = ship.size;
-
-  // Open accelerator channel, with paired coils outside the railgun mount.
-  ctx.fillStyle = "#020617";
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 1.2;
-  ctx.fillRect(s * 0.04, -s * 0.1, s * 1.08, s * 0.2);
-  ctx.strokeRect(s * 0.04, -s * 0.1, s * 1.08, s * 0.2);
-  for (const side of [-1, 1]) {
-    for (const x of [0.15, 0.36, 0.57, 0.78]) {
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(s * x, side * s * 0.1);
-      ctx.lineTo(s * (x + 0.05), side * s * 0.17);
-      ctx.stroke();
-      ctx.fillStyle = "#facc15";
-      ctx.fillRect(s * (x + 0.025), side * s * 0.15 - s * 0.015, s * 0.05, s * 0.03);
-    }
-  }
-
-  // Armored octagonal casemates follow the actual beam battery mounts.
-  for (const turret of ship.turrets) {
-    if (turret.weapon.weaponType !== "beam_laser") continue;
-    const [x, y] = turret.offset;
-    const r = (turret.baseRadius ?? 4) * 1.8;
-    ctx.fillStyle = "#1e293b";
-    ctx.strokeStyle = "#38bdf8";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const angle = (Math.PI * (i + 0.5)) / 4;
-      const px = x + Math.cos(angle) * r;
-      const py = y + Math.sin(angle) * r;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    const side = Math.sign(y) || 1;
-    ctx.strokeStyle = accentColor;
-    ctx.beginPath();
-    ctx.moveTo(-s * 0.52, side * s * 0.12);
-    ctx.lineTo(-s * 0.38, side * s * 0.22);
-    ctx.lineTo(x - r, y);
-    ctx.moveTo(x - r, y + side * r * 0.8);
-    ctx.lineTo(x, y + side * r * 1.25);
-    ctx.lineTo(x + r, y + side * r * 0.8);
-    ctx.stroke();
-  }
-
-  // Fortress tiers, bridge windows, sensor masts and armored heat sinks.
-  ctx.strokeStyle = accentColor;
-  ctx.fillStyle = "#1e293b";
-  ctx.fillRect(-s * 0.7, -s * 0.22, s * 0.49, s * 0.44);
-  ctx.strokeRect(-s * 0.7, -s * 0.22, s * 0.49, s * 0.44);
-  ctx.fillStyle = "#334155";
-  ctx.fillRect(-s * 0.62, -s * 0.15, s * 0.3, s * 0.3);
-  ctx.strokeRect(-s * 0.62, -s * 0.15, s * 0.3, s * 0.3);
-  ctx.fillStyle = "#bae6fd";
-  for (const y of [-0.09, -0.03, 0.03, 0.09]) {
-    ctx.fillRect(-s * 0.36, s * (y - 0.015), s * 0.025, s * 0.03);
-  }
-  ctx.strokeStyle = "#38bdf8";
-  ctx.beginPath();
-  for (const side of [-1, 1]) {
-    ctx.moveTo(-s * 0.57, side * s * 0.15);
-    ctx.lineTo(-s * 0.57, side * s * 0.27);
-    ctx.lineTo(-s * 0.53, side * s * 0.29);
-    for (const x of [-0.76, -0.69, -0.62]) {
-      ctx.moveTo(s * x, side * s * 0.32);
-      ctx.lineTo(s * (x + 0.04), side * s * 0.42);
-    }
-  }
-  ctx.stroke();
-
-  // Four inset nozzles and side-facing maneuvering ports.
-  for (const y of [-0.27, -0.09, 0.09, 0.27]) {
-    ctx.fillStyle = "#164e63";
-    ctx.fillRect(-s * 1.16, s * (y - 0.065), s * 0.27, s * 0.13);
-    ctx.strokeStyle = accentColor;
-    ctx.strokeRect(-s * 1.16, s * (y - 0.065), s * 0.27, s * 0.13);
-    ctx.fillStyle = "#38bdf8";
-    ctx.fillRect(-s * 1.13, s * (y - 0.045), s * 0.15, s * 0.09);
-    ctx.fillStyle = "#f0f9ff";
-    ctx.fillRect(-s * 1.12, s * (y - 0.018), s * 0.09, s * 0.036);
-  }
-  ctx.fillStyle = "#bae6fd";
-  for (const side of [-1, 1]) {
-    ctx.fillRect(-s * 0.94, side * s * 0.45 - s * 0.025, s * 0.08, s * 0.05);
-  }
-}
-
-function drawAlienBattleshipDetails(
-  ctx: CanvasRenderingContext2D,
-  ship: ShipState,
-  accentColor: string,
-  staticOnly = false,
-): void {
-  const s = ship.size;
-
-  // Wing lattice and vascular branches converging on the command eye.
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (const side of [-1, 1]) {
-    for (const x of [-0.7, -0.42, -0.14, 0.14, 0.42]) {
-      ctx.moveTo(s * (x + 0.18), side * s * 0.12);
-      ctx.quadraticCurveTo(s * (x - 0.1), side * s * 0.32, s * x, side * s * 0.56);
-    }
-    ctx.moveTo(-s * 0.12, 0);
-    ctx.quadraticCurveTo(-s * 0.28, side * s * 0.25, -s * 0.65, side * s * 0.43);
-    ctx.moveTo(-s * 0.3, side * s * 0.25);
-    ctx.quadraticCurveTo(0, side * s * 0.42, s * 0.35, side * s * 0.44);
-  }
-  ctx.stroke();
-
-  for (const turret of ship.turrets) {
-    if (turret.weapon.weaponType !== "beam_laser") continue;
-    const [x, y] = turret.offset;
-    ctx.fillStyle = "#7f1d1d";
-    ctx.strokeStyle = "#fb923c";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.ellipse(x, y, s * 0.19, s * 0.15, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = "#ef4444";
-    ctx.beginPath();
-    ctx.moveTo(-s * 0.12, 0);
-    ctx.quadraticCurveTo(x - s * 0.2, y * 0.5, x, y);
-    ctx.stroke();
-  }
-
-  // Singularity canal and curved accelerator arcs toward the focal lens.
-  ctx.fillStyle = "#200606";
-  ctx.fillRect(s * 0.08, -s * 0.085, s * 1.02, s * 0.17);
-  for (const x of [0.25, 0.43, 0.61, 0.79]) {
-    ctx.strokeStyle = "#dc2626";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(s * x, -s * 0.1);
-    ctx.quadraticCurveTo(s * (x + 0.1), 0, s * x, s * 0.1);
-    ctx.stroke();
-    ctx.strokeStyle = "#fbbf24";
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-  }
-  ctx.fillStyle = "#fb923c";
-  ctx.beginPath();
-  ctx.arc(s * 1.06, 0, s * 0.065, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Segmented orbital rings surround a softly pulsing command eye.
-  ctx.fillStyle = "#450a0a";
-  ctx.beginPath();
-  ctx.arc(-s * 0.16, 0, s * 0.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#fb923c";
-  ctx.lineWidth = 1.3;
-  for (const radius of [0.15, 0.21]) {
-    for (let i = 0; i < 4; i++) {
-      ctx.beginPath();
-      ctx.arc(-s * 0.16, 0, s * radius, i * Math.PI * 0.5 + 0.15, (i + 1) * Math.PI * 0.5 - 0.15);
-      ctx.stroke();
-    }
-  }
-  if (!staticOnly) drawAlienCommandEye(ctx, ship);
-
-  // The concave stern places the outer vents farther aft than the inner pair.
-  for (const y of [-0.42, -0.24, 0.24, 0.42]) {
-    const x = Math.abs(y) > 0.3 ? -0.69 : -0.45;
-    ctx.fillStyle = "#991b1b";
-    ctx.beginPath();
-    ctx.ellipse(s * x, s * y, s * 0.1, s * 0.055, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#fb923c";
-    ctx.beginPath();
-    ctx.ellipse(s * x, s * y, s * 0.055, s * 0.025, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawTerranCruiserDetails(
-  ctx: CanvasRenderingContext2D,
-  ship: ShipState,
-  accentColor: string,
-): void {
-  const s = ship.size;
-
-  // Recessed loading trench and armored launch doors.
-  ctx.fillStyle = "#020617";
-  ctx.fillRect(s * 0.43, -s * 0.07, s * 0.53, s * 0.14);
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(s * 0.43, -s * 0.07, s * 0.53, s * 0.14);
-  for (const side of [-1, 1]) {
-    ctx.fillStyle = "#164e63";
-    ctx.beginPath();
-    ctx.moveTo(s * 0.46, side * s * 0.1);
-    ctx.lineTo(s * 0.78, side * s * 0.1);
-    ctx.lineTo(s * 0.68, side * s * 0.23);
-    ctx.lineTo(s * 0.46, side * s * 0.25);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = "#f59e0b";
-    ctx.beginPath();
-    ctx.moveTo(s * 0.49, side * s * 0.15);
-    ctx.lineTo(s * 0.54, side * s * 0.2);
-    ctx.lineTo(s * 0.59, side * s * 0.15);
-    ctx.stroke();
-    ctx.strokeStyle = accentColor;
-  }
-
-  // Stepped terraces and transverse armor ribs.
-  ctx.fillStyle = "#1e293b";
-  ctx.fillRect(-s * 0.48, -s * 0.25, s * 0.85, s * 0.5);
-  ctx.strokeRect(-s * 0.48, -s * 0.25, s * 0.85, s * 0.5);
-  ctx.fillStyle = "#334155";
-  ctx.fillRect(-s * 0.36, -s * 0.18, s * 0.65, s * 0.36);
-  ctx.strokeRect(-s * 0.36, -s * 0.18, s * 0.65, s * 0.36);
-  ctx.beginPath();
-  for (const side of [-1, 1]) {
-    for (const x of [-0.48, -0.22, 0.04, 0.3]) {
-      ctx.moveTo(s * x, side * s * 0.26);
-      ctx.lineTo(s * (x - 0.08), side * s * 0.4);
-    }
-    // Radiator fins flank the propulsion block.
-    for (const x of [-0.91, -0.82, -0.73]) {
-      ctx.moveTo(s * x, side * s * 0.23);
-      ctx.lineTo(s * (x + 0.06), side * s * 0.34);
-    }
-  }
-  ctx.stroke();
-
-  for (const turret of ship.turrets) {
-    if (turret.weapon.weaponType !== "beam_laser") continue;
-    ctx.fillStyle = "#0f172a";
-    ctx.beginPath();
-    ctx.arc(turret.offset[0], turret.offset[1], (turret.baseRadius ?? 4) * 1.65, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Aft bridge tiers and viewport.
-  ctx.fillStyle = "#0f172a";
-  ctx.fillRect(-s * 0.68, -s * 0.16, s * 0.22, s * 0.32);
-  ctx.strokeRect(-s * 0.68, -s * 0.16, s * 0.22, s * 0.32);
-  ctx.fillStyle = "#334155";
-  ctx.fillRect(-s * 0.62, -s * 0.11, s * 0.12, s * 0.22);
-  ctx.fillStyle = "#bae6fd";
-  ctx.fillRect(-s * 0.53, -s * 0.08, s * 0.025, s * 0.16);
-
-  for (const y of [-0.2, 0, 0.2]) {
-    const radius = y === 0 ? 0.09 : 0.055;
-    ctx.fillStyle = "#0284c7";
-    ctx.beginPath();
-    ctx.ellipse(-s * 0.96, s * y, s * 0.1, s * radius, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#bae6fd";
-    ctx.beginPath();
-    ctx.ellipse(-s * 0.98, s * y, s * 0.045, s * radius * 0.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawAlienCruiserDetails(
-  ctx: CanvasRenderingContext2D,
-  ship: ShipState,
-  accentColor: string,
-): void {
-  const s = ship.size;
-
-  // Converging channels and paired skeletal ribs.
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  for (const side of [-1, 1]) {
-    ctx.moveTo(s * 0.25, side * s * 0.11);
-    ctx.quadraticCurveTo(s * 0.65, side * s * 0.3, s * 1.08, side * s * 0.21);
-    for (const x of [-0.58, -0.3, -0.02, 0.26]) {
-      ctx.moveTo(s * x, side * s * 0.1);
-      ctx.quadraticCurveTo(s * (x - 0.12), side * s * 0.23, s * (x - 0.08), side * s * 0.39);
-    }
-  }
-  ctx.stroke();
-  ctx.strokeStyle = "#fb923c";
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  for (const side of [-1, 1]) {
-    ctx.moveTo(s * 0.35, side * s * 0.08);
-    ctx.quadraticCurveTo(s * 0.7, side * s * 0.21, s * 0.99, side * s * 0.18);
-  }
-  ctx.stroke();
-
-  // Armored, luminous nexus follows the independently rendered beam mount.
-  for (const turret of ship.turrets) {
-    if (turret.weapon.weaponType !== "beam_laser") continue;
-    ctx.fillStyle = "#7f1d1d";
-    ctx.strokeStyle = "#fb923c";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(turret.offset[0], turret.offset[1], (turret.baseRadius ?? 4) * 1.7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Three recessed plasma vents trace the trailing crescent.
-  for (const y of [-0.24, 0, 0.24]) {
-    ctx.beginPath();
-    ctx.moveTo(-s * 0.81, s * (y - 0.07));
-    ctx.quadraticCurveTo(-s * 0.9, s * y, -s * 0.81, s * (y + 0.07));
-    ctx.strokeStyle = "#991b1b";
-    ctx.lineWidth = 3.5;
-    ctx.stroke();
-    ctx.strokeStyle = "#fb923c";
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-  }
-}
-
-function drawTerranCorvetteDetails(
-  ctx: CanvasRenderingContext2D,
-  ship: ShipState,
-  accentColor: string,
-  staticOnly = false,
-): void {
-  const s = ship.size;
-
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  for (const side of [-1, 1]) {
-    ctx.moveTo(s * 0.95, 0);
-    ctx.lineTo(s * 0.45, side * s * 0.25);
-    ctx.lineTo(s * 0.25, side * s * 0.4);
-    ctx.moveTo(s * 0.45, side * s * 0.25);
-    ctx.lineTo(s * 0.1, side * s * 0.24);
-    ctx.lineTo(-s * 0.35, side * s * 0.44);
-    ctx.lineTo(-s * 0.62, side * s * 0.4);
-  }
-  ctx.stroke();
-
-  // Aft crossbar and forward armored bridge slit.
-  ctx.strokeStyle = "#38bdf8";
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(-s * 0.53, -s * 0.18);
-  ctx.lineTo(-s * 0.53, s * 0.18);
-  ctx.moveTo(-s * 0.61, 0);
-  ctx.lineTo(-s * 0.45, 0);
-  ctx.stroke();
-  ctx.fillStyle = "#bae6fd";
-  ctx.fillRect(s * 0.39, -s * 0.055, s * 0.22, s * 0.11);
-
-  for (const side of [-1, 1]) {
-    const y = side * s * 0.32;
-    if (!staticOnly) drawTerranDetailPlume(ctx, ship, side);
-    ctx.fillStyle = "#0284c7";
-    ctx.beginPath();
-    ctx.ellipse(-s * 0.61, y, s * 0.14, s * 0.09, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#bae6fd";
-    ctx.beginPath();
-    ctx.ellipse(-s * 0.65, y, s * 0.07, s * 0.04, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawAlienCorvetteDetails(
-  ctx: CanvasRenderingContext2D,
-  ship: ShipState,
-  accentColor: string,
-): void {
-  const s = ship.size;
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  for (const side of [-1, 1]) {
-    ctx.moveTo(s * 0.88, 0);
-    ctx.quadraticCurveTo(s * 0.35, side * s * 0.44, -s * 0.55, side * s * 0.42);
-    ctx.moveTo(s * 0.55, side * s * 0.17);
-    ctx.quadraticCurveTo(s * 0.1, side * s * 0.3, -s * 0.44, side * s * 0.3);
-  }
-  ctx.stroke();
-
-  ctx.strokeStyle = "#ef4444";
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  for (const turret of ship.turrets) {
-    if (turret.weapon.weaponType !== "point_defense") continue;
-    ctx.moveTo(s * 0.3, 0);
-    ctx.quadraticCurveTo(0, turret.offset[1] * 0.5, turret.offset[0], turret.offset[1]);
-  }
-  ctx.stroke();
-
-  // Concentric containment and a three-lobed nucleus, forward of the PD deck.
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 0.8;
-  for (const radius of [0.2, 0.15]) {
-    ctx.beginPath();
-    ctx.arc(s * 0.3, 0, s * radius, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  ctx.fillStyle = "#ef4444";
-  for (const angle of [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3]) {
-    ctx.beginPath();
-    ctx.arc(
-      s * (0.3 + Math.cos(angle) * 0.055),
-      s * Math.sin(angle) * 0.055,
-      s * 0.065,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-  }
-
-  for (const side of [-1, 1]) {
-    ctx.strokeStyle = "#dc2626";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(-s * 0.56, side * s * 0.2);
-    ctx.quadraticCurveTo(-s * 0.39, side * s * 0.3, -s * 0.59, side * s * 0.4);
-    ctx.stroke();
-    ctx.fillStyle = "#fb923c";
-    ctx.beginPath();
-    ctx.arc(-s * 0.51, side * s * 0.3, s * 0.045, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawTerranStrikeDetails(
-  ctx: CanvasRenderingContext2D,
-  ship: ShipState,
-  accentColor: string,
-  staticOnly = false,
-): void {
-  const s = ship.size;
-
-  ctx.lineWidth = 0.7;
-  ctx.strokeStyle = accentColor;
-  ctx.beginPath();
-  for (const side of [-1, 1]) {
-    ctx.moveTo(s * 0.25, side * s * 0.1);
-    ctx.lineTo(-s * 0.35, side * s * 0.3);
-    ctx.lineTo(-s * 0.5, side * s * 0.4);
-  }
-  ctx.stroke();
-
-  ctx.fillStyle = "#0ea5e9";
-  ctx.beginPath();
-  ctx.moveTo(s * 0.2, 0);
-  ctx.lineTo(-s * 0.08, -s * 0.1);
-  ctx.lineTo(-s * 0.3, 0);
-  ctx.lineTo(-s * 0.08, s * 0.1);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = "#e0f2fe";
-  ctx.lineWidth = 0.5;
-  ctx.beginPath();
-  ctx.moveTo(-s * 0.24, -s * 0.02);
-  ctx.lineTo(-s * 0.08, -s * 0.06);
-  ctx.lineTo(s * 0.12, 0);
-  ctx.stroke();
-
-  for (const side of [-1, 1]) {
-    ctx.fillStyle = "#020617";
-    ctx.beginPath();
-    ctx.arc(s * 0.15, side * s * 0.18, s * 0.055, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#38bdf8";
-    ctx.beginPath();
-    ctx.arc(s * 0.17, side * s * 0.18, s * 0.025, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (!staticOnly) drawTerranDetailPlume(ctx, ship, side);
-    ctx.fillStyle = "#0ea5e9";
-    ctx.beginPath();
-    ctx.arc(-s * 0.59, side * s * 0.32, s * 0.055, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawAlienStrikeDetails(
-  ctx: CanvasRenderingContext2D,
-  ship: ShipState,
-  accentColor: string,
-): void {
-  const s = ship.size;
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 0.7;
-  ctx.beginPath();
-  for (const side of [-1, 1]) {
-    ctx.moveTo(-s * 0.36, side * s * 0.23);
-    ctx.quadraticCurveTo(s * 0.12, side * s * 0.19, s * 0.61, side * s * 0.49);
-    ctx.moveTo(-s * 0.14, side * s * 0.16);
-    ctx.quadraticCurveTo(s * 0.15, side * s * 0.18, s * 0.34, side * s * 0.3);
-  }
-  ctx.stroke();
-
-  // The command lens sits aft of the forward gun, where its reflection remains visible.
-  ctx.fillStyle = "#7f1d1d";
-  ctx.beginPath();
-  ctx.ellipse(-s * 0.05, 0, s * 0.21, s * 0.1, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#fecdd3";
-  ctx.lineWidth = 0.5;
-  ctx.beginPath();
-  ctx.ellipse(-s * 0.05, 0, s * 0.16, s * 0.07, 0, Math.PI * 1.1, Math.PI * 1.8);
-  ctx.stroke();
-
-  ctx.strokeStyle = "#ef4444";
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.moveTo(s * 0.57, -s * 0.18);
-  ctx.quadraticCurveTo(s * 0.63, 0, s * 0.57, s * 0.18);
-  ctx.stroke();
-  ctx.strokeStyle = "#f87171";
-  ctx.lineWidth = 0.6;
-  ctx.stroke();
-
-  ctx.fillStyle = "#f87171";
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.arc(-s * 0.43, side * s * 0.27, s * 0.06, 0, Math.PI * 2);
-    ctx.fill();
-  }
 }
 
 function drawTurretArcCone(
