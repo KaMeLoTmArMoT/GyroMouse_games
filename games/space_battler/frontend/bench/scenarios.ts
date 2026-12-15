@@ -1,5 +1,7 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { cpus } from "node:os";
+import { dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 import type { BattleMapId } from "../src/engine/battleMaps";
 import type { FleetSlot } from "../src/engine/fleetBuilder";
@@ -26,6 +28,44 @@ interface ScenarioSpec {
 const STEP = 1 / 60;
 const TICKS = 900;
 const MID_FIGHT_TICK = 60;
+const PASSES = 3;
+const DEFAULT_BASELINE_PATH = "games/space_battler/frontend/bench/scenarios.baseline.json";
+const DEFAULT_THRESHOLD_PCT = 10;
+const MIN_REGRESSION_FLOOR_MS = 0.05;
+
+const TRACKED_SUBPHASES = [
+  "nav.prepCtx",
+  "nav.shipNav",
+  "FighterSys",
+  "fc.acquire",
+  "col",
+  "proj",
+] as const;
+type TrackedSubPhaseKey = (typeof TRACKED_SUBPHASES)[number];
+type SubPhaseMetrics = Record<TrackedSubPhaseKey, number>;
+
+interface ScenarioBaseline {
+  key: ScenarioKey;
+  name: string;
+  initialShips: number;
+  aliveEnd: number;
+  maxProj: number;
+  avg: number;
+  p50: number;
+  p95: number;
+  max: number;
+  subPhasesMsPerTick: SubPhaseMetrics;
+}
+
+interface BaselineFile {
+  version: 1;
+  ticks: number;
+  passes: number;
+  generatedAt: string;
+  node: string;
+  cpu: string;
+  scenarios: Partial<Record<ScenarioKey, ScenarioBaseline>>;
+}
 
 type AnyFn = (...args: unknown[]) => unknown;
 type BenchSetter = (wrapped: AnyFn | null) => void;
@@ -332,6 +372,226 @@ function profileScenario(spec: ScenarioSpec, engines: EngineModules) {
   };
 }
 
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function extractSubPhasesMsPerTick(inst: ReturnType<typeof runInstrumentedPass>): SubPhaseMetrics {
+  const sub = (k: string) => inst.subPhases.get(k)?.selfMs ?? 0;
+  return {
+    "nav.prepCtx": sub("nav.prepCtx") / TICKS,
+    "nav.shipNav": sub("nav.shipNav") / TICKS,
+    FighterSys: (sub("nav.wings") + sub("nav.cycle")) / TICKS,
+    "fc.acquire": sub("fc.acquire") / TICKS,
+    col: inst.phases.col / TICKS,
+    proj: inst.phases.proj / TICKS,
+  };
+}
+
+function profileScenarioMedian(spec: ScenarioSpec, engines: EngineModules) {
+  const passes = Array.from({ length: PASSES }, () => profileScenario(spec, engines));
+  const first = passes[0];
+  for (let i = 0; i < passes.length; i++) {
+    const p = passes[i];
+    if (p.inst.aliveEnd !== p.aliveEnd) {
+      throw new Error(
+        `Scenario ${spec.key} pass ${i + 1}: instrumented aliveEnd (${p.inst.aliveEnd}) != uninstrumented aliveEnd (${p.aliveEnd})`,
+      );
+    }
+    if (p.aliveEnd !== first.aliveEnd || p.maxProj !== first.maxProj) {
+      throw new Error(
+        `Scenario ${spec.key} non-deterministic across passes: pass 1 (aliveEnd=${first.aliveEnd}, maxProj=${first.maxProj}) vs pass ${i + 1} (aliveEnd=${p.aliveEnd}, maxProj=${p.maxProj})`,
+      );
+    }
+  }
+
+  const avg = median(passes.map((p) => p.avg));
+  const p50 = median(passes.map((p) => p.p50));
+  const p95 = median(passes.map((p) => p.p95));
+  const p99 = median(passes.map((p) => p.p99));
+  const max = median(passes.map((p) => p.max));
+  const passSubs = passes.map((p) => extractSubPhasesMsPerTick(p.inst));
+  const subPhasesMsPerTick = Object.fromEntries(
+    TRACKED_SUBPHASES.map((k) => [k, median(passSubs.map((s) => s[k]))]),
+  ) as SubPhaseMetrics;
+
+  const repPass = [...passes].sort((a, b) => a.avg - b.avg)[Math.floor(passes.length / 2)];
+
+  return {
+    spec,
+    initialShips: first.initialShips,
+    aliveEnd: first.aliveEnd,
+    maxProj: first.maxProj,
+    avg,
+    p50,
+    p95,
+    p99,
+    max,
+    subPhasesMsPerTick,
+    spikes: repPass.spikes,
+    inst: repPass.inst,
+  };
+}
+
+type MedianScenarioResult = ReturnType<typeof profileScenarioMedian>;
+
+function round4(n: number): number {
+  return Number(n.toFixed(4));
+}
+
+function saveBaseline(filePath: string, results: MedianScenarioResult[]): void {
+  const scenarios: Partial<Record<ScenarioKey, ScenarioBaseline>> = {};
+  for (const r of results) {
+    scenarios[r.spec.key] = {
+      key: r.spec.key,
+      name: r.spec.name,
+      initialShips: r.initialShips,
+      aliveEnd: r.aliveEnd,
+      maxProj: r.maxProj,
+      avg: round4(r.avg),
+      p50: round4(r.p50),
+      p95: round4(r.p95),
+      max: round4(r.max),
+      subPhasesMsPerTick: Object.fromEntries(
+        TRACKED_SUBPHASES.map((k) => [k, round4(r.subPhasesMsPerTick[k])]),
+      ) as SubPhaseMetrics,
+    };
+  }
+  const payload: BaselineFile = {
+    version: 1,
+    ticks: TICKS,
+    passes: PASSES,
+    generatedAt: new Date().toISOString(),
+    node: process.version,
+    cpu: cpus()[0].model,
+    scenarios,
+  };
+  mkdirSync(dirname(filePath), { recursive: true });
+  writeFileSync(filePath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  console.log(`\nSaved baseline (${results.length} scenarios, median of ${PASSES}) to ${filePath}`);
+}
+
+interface CheckRow {
+  scenario: string;
+  metric: string;
+  baseline: string;
+  current: string;
+  limit: string;
+  delta: string;
+  status: "PASS" | "FAIL";
+}
+
+function checkBaseline(
+  filePath: string,
+  thresholdPct: number,
+  results: MedianScenarioResult[],
+): boolean {
+  const raw = readFileSync(filePath, "utf8");
+  const baselineFile = JSON.parse(raw) as BaselineFile;
+  const threshold = thresholdPct / 100;
+  const rows: CheckRow[] = [];
+  let failed = false;
+
+  const checkMetric = (
+    scenario: ScenarioKey,
+    metric: string,
+    baseVal: number,
+    curVal: number,
+  ): void => {
+    const limitVal = Math.max(baseVal * (1 + threshold), baseVal + MIN_REGRESSION_FLOOR_MS);
+    const diff = curVal - baseVal;
+    const pct = baseVal > 0 ? (diff / baseVal) * 100 : 0;
+    const ok = curVal <= limitVal;
+    if (!ok) failed = true;
+    rows.push({
+      scenario,
+      metric,
+      baseline: `${baseVal.toFixed(4)}ms`,
+      current: `${curVal.toFixed(4)}ms`,
+      limit: `${limitVal.toFixed(4)}ms`,
+      delta: `${diff >= 0 ? "+" : ""}${diff.toFixed(4)}ms (${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%)`,
+      status: ok ? "PASS" : "FAIL",
+    });
+  };
+
+  for (const r of results) {
+    const base = baselineFile.scenarios[r.spec.key];
+    if (!base) {
+      failed = true;
+      rows.push({
+        scenario: r.spec.key,
+        metric: "baseline",
+        baseline: "MISSING",
+        current: "present",
+        limit: "present",
+        delta: "missing",
+        status: "FAIL",
+      });
+      continue;
+    }
+
+    const aliveOk = r.aliveEnd === base.aliveEnd;
+    if (!aliveOk) failed = true;
+    rows.push({
+      scenario: r.spec.key,
+      metric: "aliveEnd",
+      baseline: String(base.aliveEnd),
+      current: String(r.aliveEnd),
+      limit: String(base.aliveEnd),
+      delta: String(r.aliveEnd - base.aliveEnd),
+      status: aliveOk ? "PASS" : "FAIL",
+    });
+
+    const projOk = r.maxProj === base.maxProj;
+    if (!projOk) failed = true;
+    rows.push({
+      scenario: r.spec.key,
+      metric: "maxProj",
+      baseline: String(base.maxProj),
+      current: String(r.maxProj),
+      limit: String(base.maxProj),
+      delta: String(r.maxProj - base.maxProj),
+      status: projOk ? "PASS" : "FAIL",
+    });
+
+    checkMetric(r.spec.key, "avg", base.avg, r.avg);
+    checkMetric(r.spec.key, "p95", base.p95, r.p95);
+    for (const subKey of TRACKED_SUBPHASES) {
+      checkMetric(
+        r.spec.key,
+        subKey,
+        base.subPhasesMsPerTick[subKey],
+        r.subPhasesMsPerTick[subKey],
+      );
+    }
+  }
+
+  console.log(
+    `\nAnti-Regression Gate Check (baseline=${filePath}, threshold=${thresholdPct}%, floor=+${MIN_REGRESSION_FLOOR_MS}ms):`,
+  );
+  const header =
+    "Scen | Metric      | Baseline   | Current    | Limit      | Delta                 | Status";
+  console.log(header);
+  console.log("-".repeat(header.length));
+  for (const row of rows) {
+    console.log(
+      [
+        ` ${row.scenario}  `,
+        row.metric.padEnd(11),
+        row.baseline.padStart(10),
+        row.current.padStart(10),
+        row.limit.padStart(10),
+        row.delta.padStart(21),
+        row.status,
+      ].join(" | "),
+    );
+  }
+  console.log(`\nGate result: ${failed ? "FAIL" : "PASS"}`);
+  return !failed;
+}
+
 function formatBreakdownCell(ms: number, totalMs: number, width: number): string {
   const perTick = (ms / TICKS).toFixed(2);
   const pct = ((ms / totalMs) * 100).toFixed(1).padStart(4);
@@ -343,6 +603,10 @@ async function main(): Promise<void> {
   let verbose = false;
   let breakdown = false;
   let filter: ScenarioKey | null = null;
+  let saveBaselinePath: string | null = null;
+  let checkBaselinePath: string | null = null;
+  let thresholdPct = DEFAULT_THRESHOLD_PCT;
+
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--verbose") {
       verbose = true;
@@ -353,6 +617,28 @@ async function main(): Promise<void> {
       const val = args[++i]?.toUpperCase();
       if (val === "A" || val === "B" || val === "C" || val === "D") filter = val;
       else throw new Error(`Invalid --scenario value: ${val ?? "missing"} (expected A|B|C|D)`);
+    } else if (args[i] === "--save-baseline") {
+      const next = args[i + 1];
+      if (next && !next.startsWith("--")) {
+        saveBaselinePath = next;
+        i++;
+      } else {
+        saveBaselinePath = DEFAULT_BASELINE_PATH;
+      }
+    } else if (args[i] === "--check") {
+      const next = args[i + 1];
+      if (next && !next.startsWith("--")) {
+        checkBaselinePath = next;
+        i++;
+      } else {
+        checkBaselinePath = DEFAULT_BASELINE_PATH;
+      }
+    } else if (args[i] === "--threshold") {
+      const val = Number(args[++i]);
+      if (!Number.isFinite(val) || val < 0) {
+        throw new Error(`Invalid --threshold value (expected non-negative number)`);
+      }
+      thresholdPct = val;
     } else throw new Error(`Unknown option: ${args[i]}`);
   }
 
@@ -364,10 +650,10 @@ async function main(): Promise<void> {
   for (let i = 0; i < 30; i++) warmup.update(STEP);
 
   const selected = filter ? SCENARIOS.filter((s) => s.key === filter) : SCENARIOS;
-  const results = selected.map((spec) => profileScenario(spec, engines));
+  const results = selected.map((spec) => profileScenarioMedian(spec, engines));
 
   console.log(
-    `Space Battler Scenario Profiler | ${TICKS} ticks @ 1/60s | Node ${process.version} | ${cpus()[0].model}`,
+    `Space Battler Scenario Profiler | ${TICKS} ticks @ 1/60s | median of ${PASSES} passes | Node ${process.version} | ${cpus()[0].model}`,
   );
   console.log("");
   const header =
@@ -462,6 +748,14 @@ async function main(): Promise<void> {
         );
       }
     }
+  }
+  if (saveBaselinePath) {
+    saveBaseline(saveBaselinePath, results);
+  }
+
+  if (checkBaselinePath) {
+    const passed = checkBaseline(checkBaselinePath, thresholdPct, results);
+    if (!passed) process.exitCode = 1;
   }
 }
 
