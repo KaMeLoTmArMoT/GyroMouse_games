@@ -11,6 +11,7 @@ import {
   INTEL_SPOTTED,
   INTEL_UNSEEN,
   isProjectileVisibleInIntel,
+  SENSOR_PROFILES,
   shipIntelStatus,
 } from "../engine/teamIntel";
 import type { IntelView, ShipState, Vector2 } from "../types/combat";
@@ -173,24 +174,64 @@ export function renderTacticalFrame(
 
   const safeRadius = activeArenaRadius(sim.timeElapsed);
   drawTacticalGrid(ctx, sim.timeElapsed, camera.pitchDeg, safeRadius);
-  const selectedTender = sim.ships.find(
-    (ship) =>
-      ship.id === selectedShipId &&
-      ship.isAlive &&
-      !ship.isDebris &&
-      ship.hullClass === "tender" &&
-      shipIntelStatus(ship, intelView, fogOfWarEnabled) === INTEL_SPOTTED,
-  );
-  if (selectedTender) {
+  const selectedSpottedShip = selectedShipId
+    ? sim.ships.find(
+        (ship) =>
+          ship.id === selectedShipId &&
+          ship.isAlive &&
+          !ship.isDocked &&
+          !ship.isDebris &&
+          shipIntelStatus(ship, intelView, fogOfWarEnabled) === INTEL_SPOTTED,
+      )
+    : undefined;
+  if (selectedSpottedShip) {
+    const profile = SENSOR_PROFILES[selectedSpottedShip.hullClass];
+    const halfAngle = Math.acos(profile.opticsCosHalfAngle);
+    const startAngle = selectedSpottedShip.heading - halfAngle;
+    const endAngle = selectedSpottedShip.heading + halfAngle;
+
     ctx.save();
-    ctx.strokeStyle = selectedTender.team === 0 ? "#22d3ee" : "#f43f5e";
-    ctx.globalAlpha = 0.2;
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([8, 8]);
+    // Radar omnidirectional detection circle
+    ctx.strokeStyle = "#2dd4bf";
+    ctx.globalAlpha = 0.22;
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([4, 6]);
     ctx.beginPath();
-    ctx.arc(...selectedTender.pos, HARMONIC_RANGE, 0, Math.PI * 2);
+    ctx.arc(selectedSpottedShip.pos[0], selectedSpottedShip.pos[1], profile.radarRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Optics directional sight cone
+    ctx.beginPath();
+    ctx.moveTo(selectedSpottedShip.pos[0], selectedSpottedShip.pos[1]);
+    ctx.arc(
+      selectedSpottedShip.pos[0],
+      selectedSpottedShip.pos[1],
+      profile.opticsRadius,
+      startAngle,
+      endAngle,
+    );
+    ctx.closePath();
+    ctx.fillStyle = "#38bdf8";
+    ctx.globalAlpha = 0.045;
+    ctx.fill();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "#7dd3fc";
+    ctx.globalAlpha = 0.18;
+    ctx.lineWidth = 1.25;
     ctx.stroke();
     ctx.restore();
+
+    if (selectedSpottedShip.hullClass === "tender") {
+      ctx.save();
+      ctx.strokeStyle = selectedSpottedShip.team === 0 ? "#22d3ee" : "#f43f5e";
+      ctx.globalAlpha = 0.2;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.arc(...selectedSpottedShip.pos, HARMONIC_RANGE, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   visibleShipsScratch.length = 0;

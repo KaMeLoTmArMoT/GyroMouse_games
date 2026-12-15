@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { traceHeavyHull } from "../src/canvas/capitalHullDepth";
+import { VisualEffectsManager } from "../src/canvas/effects";
 import { engineNozzles, hasFighterHazard } from "../src/canvas/effects";
 import { drawPreviewDeckDetail, previewDeckDetails } from "../src/canvas/previewDeckDetails";
 import * as previewDepth from "../src/canvas/previewDepth";
@@ -23,11 +24,13 @@ import {
   worldToMinimapPoint,
 } from "../src/canvas/tacticalMinimap";
 import * as turretRenderer from "../src/canvas/turretRenderer";
+import { renderTacticalFrame } from "../src/canvas/tacticalFrameRenderer";
 import { discVisible, segmentVisible, worldViewport } from "../src/canvas/viewport";
 import { inspectorFeatures } from "../src/components/inspectorFeatures";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
 import { rotatePoint } from "../src/engine/math2d";
 import { ClientCombatSimulation } from "../src/engine/simulation";
+import { SENSOR_PROFILES } from "../src/engine/teamIntel";
 import type { ProjectileState, ShipState } from "../src/types/combat";
 
 function context() {
@@ -917,5 +920,129 @@ describe("tactical minimap", () => {
     expect(arcs[3][0]).toBeCloseTo(ghostX);
     expect(arcs[3][1]).toBeCloseTo(ghostY);
     expect(calls.get("strokeRect")).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("selected ship vision zones", () => {
+  const frameContext = () => {
+    const { ctx, calls } = context();
+    (ctx as unknown as { measureText: () => { width: number } }).measureText = () => ({ width: 40 });
+    return { ctx, calls };
+  };
+
+  it("renders radar circle and optics cone for a selected spotted ship", () => {
+    vi.stubGlobal("window", { devicePixelRatio: 1 });
+    const { ctx, calls } = frameContext();
+    const fakeCanvas = {
+      clientWidth: 800,
+      clientHeight: 600,
+      width: 800,
+      height: 600,
+      getContext: () => ctx,
+    } as unknown as HTMLCanvasElement;
+
+    const sim = new ClientCombatSimulation();
+    const [ship] = buildFleetFromSlots(
+      [{ id: "b1", hullClass: "corvette", groupId: 1 }],
+      0,
+      100,
+      Math.PI / 4,
+    );
+    ship.pos = [100, -50];
+    ship.heading = Math.PI / 4;
+    sim.addShip(ship);
+
+    renderTacticalFrame(
+      fakeCanvas,
+      sim,
+      new VisualEffectsManager(),
+      { x: 0, y: 0, zoom: 1, pitchDeg: 90 },
+      ship.id,
+      null,
+      "blue",
+      true,
+    );
+
+    const profile = SENSOR_PROFILES.corvette;
+    const halfAngle = Math.acos(profile.opticsCosHalfAngle);
+    const arcs = calls.get("arc")?.mock.calls ?? [];
+    const radarArc = arcs.find(
+      (args) =>
+        Math.abs(args[2] - profile.radarRadius) < 1e-6 &&
+        Math.abs(args[3] - 0) < 1e-6 &&
+        Math.abs(args[4] - Math.PI * 2) < 1e-6,
+    );
+    const opticsArc = arcs.find(
+      (args) =>
+        Math.abs(args[2] - profile.opticsRadius) < 1e-6 &&
+        Math.abs(args[3] - (ship.heading - halfAngle)) < 1e-6 &&
+        Math.abs(args[4] - (ship.heading + halfAngle)) < 1e-6,
+    );
+    expect(radarArc).toBeDefined();
+    expect(radarArc?.[0]).toBeCloseTo(100);
+    expect(radarArc?.[1]).toBeCloseTo(-50);
+    expect(opticsArc).toBeDefined();
+    expect(opticsArc?.[0]).toBeCloseTo(100);
+    expect(opticsArc?.[1]).toBeCloseTo(-50);
+  });
+
+  it("skips vision zones when selected ship is unseen or debris", () => {
+    vi.stubGlobal("window", { devicePixelRatio: 1 });
+    const sim = new ClientCombatSimulation();
+    const [ship] = buildFleetFromSlots(
+      [{ id: "r1", hullClass: "cruiser", groupId: 1 }],
+      1,
+      0,
+      0,
+    );
+    sim.addShip(ship);
+    ship.intelBlueStatus = 0; // INTEL_UNSEEN
+    const profile = SENSOR_PROFILES.cruiser;
+
+    const { ctx: unseenCtx, calls: unseenCalls } = frameContext();
+    const unseenCanvas = {
+      clientWidth: 800,
+      clientHeight: 600,
+      width: 800,
+      height: 600,
+      getContext: () => unseenCtx,
+    } as unknown as HTMLCanvasElement;
+    renderTacticalFrame(
+      unseenCanvas,
+      sim,
+      new VisualEffectsManager(),
+      { x: 0, y: 0, zoom: 1, pitchDeg: 90 },
+      ship.id,
+      null,
+      "blue",
+      true,
+    );
+    const unseenArcs = unseenCalls.get("arc")?.mock.calls ?? [];
+    expect(unseenArcs.some((args) => Math.abs(args[2] - profile.radarRadius) < 1e-6)).toBe(false);
+    expect(unseenArcs.some((args) => Math.abs(args[2] - profile.opticsRadius) < 1e-6)).toBe(false);
+
+    ship.intelBlueStatus = 2; // INTEL_SPOTTED
+    ship.isDebris = true;
+    const { ctx: debrisCtx, calls: debrisCalls } = frameContext();
+    const debrisCanvas = {
+      clientWidth: 800,
+      clientHeight: 600,
+      width: 800,
+      height: 600,
+      getContext: () => debrisCtx,
+    } as unknown as HTMLCanvasElement;
+    renderTacticalFrame(
+      debrisCanvas,
+      sim,
+      new VisualEffectsManager(),
+      { x: 0, y: 0, zoom: 1, pitchDeg: 90 },
+      ship.id,
+      null,
+      "blue",
+      true,
+    );
+    const debrisArcs = debrisCalls.get("arc")?.mock.calls ?? [];
+    expect(debrisArcs.some((args) => Math.abs(args[2] - profile.radarRadius) < 1e-6)).toBe(false);
+    expect(debrisArcs.some((args) => Math.abs(args[2] - profile.opticsRadius) < 1e-6)).toBe(false);
   });
 });
