@@ -742,4 +742,44 @@ describe("dual-mode simulation presenter", () => {
     expect(metadata.shipState[0]).not.toHaveProperty("turrets");
     expect(packer.pack(sim).newShips).toEqual([]);
   });
+
+  it("advances drifting_field mapObstacles positions and rotations in frame()", async () => {
+    vi.stubGlobal("Worker", PresentationWorker);
+    const mapConfig: SimulationWorkerConfig = { ...config, selectedMap: "drifting_field" };
+    const client = new SimulationWorkerClient(mapConfig);
+    await client.ready;
+    const hostSim = PresentationWorker.instances[0].host.simulation;
+    if (!hostSim) throw new Error("Missing host simulation");
+    const sim = new ClientCombatSimulation("drifting_field");
+    for (const fleet of mapConfig.fleets) {
+      for (const ship of buildFleetFromSlots(fleet.slots, fleet.team, fleet.baseX, fleet.heading))
+        sim.addShip(ship);
+    }
+    const presenter = new SimulationPresenter(sim, client);
+    const initialPos = presenter.state.mapObstacles.map((o) => [...o.pos]);
+    const initialRot = presenter.state.mapObstacles.map((o) => o.rotation);
+
+    await client.step(10);
+    presenter.frame(1000, 0, 0);
+
+    expect(presenter.state.timeElapsed).toBeCloseTo(hostSim.timeElapsed, 6);
+    expect(presenter.state.mapObstacles.length).toBeGreaterThan(0);
+    presenter.state.mapObstacles.forEach((obstacle, index) => {
+      const hostObstacle = hostSim.mapObstacles[index];
+      const simObstacle = sim.mapObstacles[index];
+      expect(obstacle.pos[0]).toBeCloseTo(hostObstacle.pos[0], 5);
+      expect(obstacle.pos[1]).toBeCloseTo(hostObstacle.pos[1], 5);
+      expect(obstacle.rotation).toBeCloseTo(hostObstacle.rotation, 5);
+      expect(simObstacle.pos[0]).toBeCloseTo(hostObstacle.pos[0], 5);
+      expect(simObstacle.pos[1]).toBeCloseTo(hostObstacle.pos[1], 5);
+      expect(simObstacle.rotation).toBeCloseTo(hostObstacle.rotation, 5);
+      if (obstacle.orbitSpeed !== 0) {
+        expect(obstacle.pos).not.toEqual(initialPos[index]);
+      }
+      if (obstacle.rotationSpeed !== 0) {
+        expect(obstacle.rotation).not.toBe(initialRot[index]);
+      }
+    });
+    await client.dispose();
+  });
 });

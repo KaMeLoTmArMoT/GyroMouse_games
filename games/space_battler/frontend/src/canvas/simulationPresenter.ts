@@ -1,4 +1,5 @@
 import type { PerformanceSamples } from "../components/PerformanceHud";
+import { updateMapObstacles } from "../engine/battleMaps";
 import { carrierFabricationProgress } from "../engine/carrierHangar";
 import { FleetBreakdown } from "../engine/fleetBreakdown";
 import type { ShieldHavenSystem } from "../engine/shieldHaven";
@@ -170,6 +171,8 @@ export class SimulationPresenter {
           ? client.previousSnapshot.timeElapsed +
             (latest.timeElapsed - client.previousSnapshot.timeElapsed) * alpha
           : latest.timeElapsed;
+      updateMapObstacles(this.state.mapObstacles, this.state.timeElapsed);
+      updateMapObstacles(this.simulation.mapObstacles, this.state.timeElapsed);
       this.simulation.ships = this.state.ships;
       this.simulation.projectiles = this.state.projectiles;
       this.simulation.activeBeams = this.state.activeBeams;
