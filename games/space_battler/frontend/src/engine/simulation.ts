@@ -35,7 +35,9 @@ import { redeployFleetRemnants } from "./fleetBuilder";
 import { HarmonicShieldSystem } from "./harmonicShieldSystem";
 import { compareById, normalizeAngle, vecAdd, vecAddScaledInto, vecScale } from "./math2d";
 import {
+  isJammedByEnemyEw,
   type NavigationContext,
+  navigationContext,
   NavigationNeighborhoodCache,
   prepareNavigationContext,
 } from "./navigationContext";
@@ -43,6 +45,7 @@ import { type FlakBurstCallback, ProjectileEngine } from "./projectileEngine";
 import { isCapitalShip } from "./shieldGeometry";
 import { ShieldHavenSystem } from "./shieldHaven";
 import { findNavigationTarget, updateShipNavigation } from "./shipNavigationSystem";
+import { isDecisiveHull } from "./shipProfiles";
 import { ShipWeaponSystem } from "./shipWeaponSystem";
 import { MAX_WORKER_SHIPS } from "./simulationWorkerProtocol";
 import { TeamIntel } from "./teamIntel";
@@ -59,6 +62,7 @@ interface PendingShot {
   aim: Vector2;
   targetShip: ShipState | null;
   targetMissile: ProjectileState | null;
+  ewJammed: boolean;
 }
 
 const FIXED_STEP = 1 / 60;
@@ -665,6 +669,7 @@ export class ClientCombatSimulation {
         aim: [0, 0],
         targetShip: null,
         targetMissile: null,
+        ewJammed: false,
       }
     );
   }
@@ -678,8 +683,12 @@ export class ClientCombatSimulation {
     prepareFireControlContext(aliveShips, this.projectiles, true, true);
     const missileLocks = this.missileLocks;
     missileLocks.length = 0;
+    const navCtx = navigationContext(aliveShips);
     for (const ship of aliveShips) {
       if (!ship.isAlive) continue;
+      const ewJammed =
+        ship.hullClass === "strike_craft" &&
+        isJammedByEnemyEw(ship.pos[0], ship.pos[1], ship.team, navCtx);
       for (const turret of ship.turrets) {
         const channel = this.beamChannels.get(turret);
         if (channel) {
@@ -710,6 +719,7 @@ export class ClientCombatSimulation {
           dt,
           ship,
           solution?.aim ?? trackingTarget?.pos ?? null,
+          ewJammed,
         );
         if (this.observer && (turret.id.endsWith("_port") || turret.id.endsWith("_stbd")))
           this.observer.onMountDecision(ship, turret, Boolean(solution), aimed, dt);
@@ -727,6 +737,7 @@ export class ClientCombatSimulation {
         shot.aim[1] = solution.aim[1];
         shot.targetShip = targetShip;
         shot.targetMissile = targetMissile;
+        shot.ewJammed = ewJammed;
         pendingShots.push(shot);
       }
     }
@@ -741,6 +752,7 @@ export class ClientCombatSimulation {
           shot.aim,
           shot.targetShip,
           shot.targetMissile,
+          shot.ewJammed,
         );
       }
       shot.channel = null;
@@ -812,16 +824,50 @@ export class ClientCombatSimulation {
 
   private updateWinnerState(): void {
     if (this.winner === null && this.timeElapsed > 1.0) {
-      const blueAlive = this.ships.some((s) => s.team === 0 && s.isAlive);
-      const redAlive = this.ships.some((s) => s.team === 1 && s.isAlive);
-      if (!blueAlive && redAlive) {
+      let blueAlive = false;
+      let redAlive = false;
+      let blueDecisive = 0;
+      let redDecisive = 0;
+      for (const s of this.ships) {
+        if (!s.isAlive) continue;
+        if (s.team === 0) {
+          blueAlive = true;
+          if (isDecisiveHull(s.hullClass)) blueDecisive++;
+        } else if (s.team === 1) {
+          redAlive = true;
+          if (isDecisiveHull(s.hullClass)) redDecisive++;
+        }
+      }
+      if (blueDecisive === 0 && redDecisive > 0) {
         this.winner = 1;
         this.winnerDeclaredTime = this.timeElapsed;
-        this.addCombatLog("Alien fleet destroyed all Terran vessels!", 1, "critical");
-      } else if (!redAlive && blueAlive) {
+        this.addCombatLog(
+          blueAlive
+            ? "Alien fleet neutralized all Terran combat vessels!"
+            : "Alien fleet destroyed all Terran vessels!",
+          1,
+          "critical",
+        );
+      } else if (redDecisive === 0 && blueDecisive > 0) {
         this.winner = 0;
         this.winnerDeclaredTime = this.timeElapsed;
-        this.addCombatLog("Terran fleet achieved complete tactical victory!", 0, "critical");
+        this.addCombatLog(
+          redAlive
+            ? "Terran fleet neutralized all Alien combat vessels!"
+            : "Terran fleet achieved complete tactical victory!",
+          0,
+          "critical",
+        );
+      } else if (blueDecisive === 0 && redDecisive === 0) {
+        if (!blueAlive && redAlive) {
+          this.winner = 1;
+          this.winnerDeclaredTime = this.timeElapsed;
+          this.addCombatLog("Alien fleet destroyed all Terran vessels!", 1, "critical");
+        } else if (!redAlive && blueAlive) {
+          this.winner = 0;
+          this.winnerDeclaredTime = this.timeElapsed;
+          this.addCombatLog("Terran fleet achieved complete tactical victory!", 0, "critical");
+        }
       }
       if (this.timeElapsed >= 300.0 && this.winner === null) {
         this.winner = -1;
@@ -879,8 +925,9 @@ export class ClientCombatSimulation {
     targetPos: Vector2,
     targetShip: ShipState | null,
     targetMissile: ProjectileState | null = null,
+    ewJammed = false,
   ): void {
-    this.weapons.fireWeapon(ship, turret, targetPos, targetShip, targetMissile);
+    this.weapons.fireWeapon(ship, turret, targetPos, targetShip, targetMissile, ewJammed);
   }
 
   private updateBeam(channel: BeamChannel, aimed: boolean): void {

@@ -20,7 +20,7 @@ import {
 } from "../src/engine/flightControl";
 import { normalizeAngle, vecDistance, vecDot, vecSub } from "../src/engine/math2d";
 import { shieldEnvelopeRadius } from "../src/engine/shieldGeometry";
-import { HULL_PROFILES, projectileMaxHp } from "../src/engine/shipProfiles";
+import { HULL_PROFILES, isDecisiveHull, projectileMaxHp } from "../src/engine/shipProfiles";
 import { ClientCombatSimulation } from "../src/engine/simulation";
 import type { HullClass, ProjectileState, ShipState, Vector2 } from "../src/types/combat";
 
@@ -2098,5 +2098,47 @@ describe("capital wreck kinetic impact", () => {
     expect(sim.ships.filter((s) => s.isDebris)).toHaveLength(wreckCount);
     expect(sim.stats[0].shipsLost).toBe(1);
     expect(sim.stats[1].damageDealt).toBe(0);
+  });
+});
+
+describe("decisive-ship win condition", () => {
+  it("marks tender and scout as non-decisive support hulls", () => {
+    expect(isDecisiveHull("tender")).toBe(false);
+    expect(isDecisiveHull("scout")).toBe(false);
+    expect(isDecisiveHull("corvette")).toBe(true);
+    expect(isDecisiveHull("missile_frigate")).toBe(true);
+    expect(isDecisiveHull("cruiser")).toBe(true);
+  });
+
+  it("declares victory when only enemy non-decisive support ships remain", () => {
+    const blueTender = stationary(ship("tender", 0, [-600, 0]));
+    const redCorvette = stationary(ship("corvette", 1, [600, 0]));
+    const sim1 = simulate([blueTender, redCorvette]);
+    advance(sim1, 1.2);
+    expect(sim1.winner).toBe(1);
+
+    const blueCorvette = stationary(ship("corvette", 0, [-600, 0]));
+    const redTender = stationary(ship("tender", 1, [600, 0]));
+    const sim2 = simulate([blueCorvette, redTender]);
+    advance(sim2, 1.2);
+    expect(sim2.winner).toBe(0);
+
+    const blueScout = stationary(ship("scout", 0, [-600, 0]));
+    const redFrigate = stationary(ship("missile_frigate", 1, [600, 0]));
+    const sim3 = simulate([blueScout, redFrigate]);
+    advance(sim3, 1.2);
+    expect(sim3.winner).toBe(1);
+  });
+
+  it("falls back to alive check for support-only mirror fights", () => {
+    const blueTender = stationary(ship("tender", 0, [-600, 0]));
+    const redTender = stationary(ship("tender", 1, [600, 0]));
+    const sim = simulate([blueTender, redTender]);
+    advance(sim, 1.2);
+    expect(sim.winner).toBeNull();
+
+    redTender.isAlive = false;
+    advance(sim, 0.1);
+    expect(sim.winner).toBe(0);
   });
 });
