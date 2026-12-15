@@ -83,6 +83,8 @@ export interface FighterWingVisual {
 type MissionContext = Pick<ClientCombatSimulation, "timeElapsed" | "orders" | "projectiles"> &
   CrewContext;
 
+const EMPTY_FLAK: ShipState[] = [];
+
 export class FighterMissionSystem {
   private wings: FighterWing[] = [];
   private readonly wingsByTeam = new Map<number, FighterWing[]>();
@@ -406,14 +408,20 @@ export class FighterMissionSystem {
     this.flakContext = navigation;
     this.flakTime = timeElapsed;
     this.flakByShip.clear();
+    const hasCorvettes = navigation.corvettes.length > 0;
     const strikeCraft = navigation.hulls.get("strike_craft") ?? aliveShips;
     for (let i = 0; i < strikeCraft.length; i++) {
       const ship = strikeCraft[i];
       if (ship.hullClass !== "strike_craft") continue;
       const wing = this.wingFor(ship);
       if (wing) wing.membersScratch.push(ship);
-      const threats = hostileFlakThreats(ship, aliveShips);
-      this.flakByShip.set(ship, threats);
+      let threats: ShipState[];
+      if (hasCorvettes) {
+        threats = hostileFlakThreats(ship, aliveShips);
+        this.flakByShip.set(ship, threats);
+      } else {
+        threats = EMPTY_FLAK;
+      }
       const tick = fighterTacticalTick(
         ship,
         timeElapsed,
@@ -680,9 +688,11 @@ export class FighterMissionSystem {
     const navigation =
       navContext ?? navigationContext(aliveShips) ?? prepareNavigationContext(aliveShips);
     const threats =
-      this.flakContext === navigation && this.flakTime === timeElapsed
-        ? (this.flakByShip.get(ship) ?? hostileFlakThreats(ship, aliveShips))
-        : hostileFlakThreats(ship, aliveShips);
+      navigation.corvettes.length === 0
+        ? EMPTY_FLAK
+        : this.flakContext === navigation && this.flakTime === timeElapsed
+          ? (this.flakByShip.get(ship) ?? hostileFlakThreats(ship, aliveShips))
+          : hostileFlakThreats(ship, aliveShips);
     if (threats.length >= 2 || (threats.length && ship.fighterPhase === "intercept")) {
       ship.dogfightTargetId = undefined;
       this.setPhase(ship, "egress");

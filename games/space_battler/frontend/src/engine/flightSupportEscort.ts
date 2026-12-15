@@ -710,6 +710,9 @@ export function fleetDefenseAnchor(ship: ShipState, ships: ShipState[]): ShipSta
   return best;
 }
 
+const PURSUED_TARGETS = Symbol("pursuedTargets");
+type ShipWithPursuits = ShipState & { [PURSUED_TARGETS]?: Set<string> };
+
 export function withinPursuitTheater(
   ship: ShipState,
   target: ShipState,
@@ -721,27 +724,33 @@ export function withinPursuitTheater(
     const dx = ship.pos[0] - target.pos[0];
     const dy = ship.pos[1] - target.pos[1];
     if (dx * dx + dy * dy <= 360000) {
-      let pursued = fighterPursuits.get(ship);
+      const tracked = ship as ShipWithPursuits;
+      let pursued = tracked[PURSUED_TARGETS];
       if (!pursued) {
         pursued = new Set<string>();
-        fighterPursuits.set(ship, pursued);
+        tracked[PURSUED_TARGETS] = pursued;
       }
       pursued.add(target.id);
       return true;
     }
     if (ship.dogfightTargetId) return false;
-    const pursued = fighterPursuits.get(ship);
+    const pursued = (ship as ShipWithPursuits)[PURSUED_TARGETS];
     return !pursued || !pursued.has(target.id);
   }
   if (ship.hullClass !== "corvette") {
     // Only an all-fighter enemy remnant warrants leaving the tactical battle area.
+    const ctx = hasNonFighterEnemy === undefined ? navigationContext(ships) : undefined;
     const otherHulls =
       hasNonFighterEnemy ??
-      (navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships).some(
-        (enemy) =>
-          isCombatAlive(enemy) && enemy.team !== ship.team && enemy.hullClass !== "strike_craft",
-      );
-    return !otherHulls || distanceSquared(ship, target) <= antiKitePursuitLimit(ship) ** 2;
+      (ctx
+        ? ctx.hasNonFighterEnemy(ship.team)
+        : ships.some(
+            (enemy) =>
+              isCombatAlive(enemy) && enemy.team !== ship.team && enemy.hullClass !== "strike_craft",
+          ));
+    if (!otherHulls) return true;
+    const limit = antiKitePursuitLimit(ship);
+    return distanceSquared(ship, target) <= limit * limit;
   }
   const anchor = fleetDefenseAnchor(ship, ships);
   if (!anchor) return true;
@@ -753,8 +762,6 @@ export function withinPursuitTheater(
   const limit = antiKitePursuitLimit(anchor);
   return adx * adx + ady * ady <= limit * limit;
 }
-
-const fighterPursuits = new WeakMap<ShipState, Set<string>>();
 
 export function corvetteWolfpack(ship: ShipState, ships: ShipState[]): ShipState[] {
   if (ship.hullClass !== "corvette") return [];

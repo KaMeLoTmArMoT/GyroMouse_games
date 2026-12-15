@@ -179,15 +179,21 @@ export function obstacleCourseCorrection(
 ): number {
   const speed = Math.hypot(vx, vy);
   if (speed < 1) return 0;
+  const context = ships.length > 0 ? navigationContext(ships) : undefined;
+  const sizeLimit = isCapitalShip(ship) ? 80 : 30;
+  const skipShipObstacles =
+    ships.length === 0 ||
+    (context !== undefined &&
+      !context.hasCapitalObstacles &&
+      context.maxNonCapitalObstacleSize < sizeLimit);
+  if (skipShipObstacles && (!mapObstacles || mapObstacles.length === 0)) return 0;
   const horizon = 750 / speed;
   const heading = Math.atan2(vy, vx);
   const state: CourseCorrectionState = { firstContact: Infinity, correction: 0 };
-  if (ships.length > 0) {
-    const context = navigationContext(ships);
+  if (!skipShipObstacles) {
     const grid = context?.separationGrid;
     const gridShips = grid?.ships;
     const shipShield = activeShieldRadius(ship);
-    const sizeLimit = isCapitalShip(ship) ? 80 : 30;
     const shipX = ship.pos[0];
     const shipY = ship.pos[1];
 

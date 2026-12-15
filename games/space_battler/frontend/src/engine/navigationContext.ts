@@ -275,8 +275,11 @@ export class NavigationContext {
   tick!: number;
   fleetSignature!: number;
   hasCapitals = false;
+  hasCapitalObstacles = false;
+  maxNonCapitalObstacleSize = 0;
   cache!: NavigationNeighborhoodCache;
   persistentCache!: boolean;
+  private readonly nonFighterTeams = new Set<number>();
   private readonly wreckClusters = new Map<number, WreckCluster[]>();
   private readonly activeWrecksScratch: ShipState[] = [];
   private readonly activeShipsScratch: ShipState[] = [];
@@ -359,6 +362,9 @@ export class NavigationContext {
 
     this.persistentCache = cache !== undefined;
     this.hasCapitals = false;
+    this.hasCapitalObstacles = false;
+    this.maxNonCapitalObstacleSize = 0;
+    this.nonFighterTeams.clear();
     const resolvedCache = cache ?? new NavigationNeighborhoodCache();
     this.cache = resolvedCache;
     this.separationGrid = resolvedCache.separationGrid;
@@ -367,6 +373,15 @@ export class NavigationContext {
     this.projectileGrid.clear();
     if (activeWrecks) {
       this.activeWrecks = activeWrecks;
+      for (let i = 0; i < activeWrecks.length; i++) {
+        const wreck = activeWrecks[i];
+        if (!wreck.isDocked && (wreck.isAlive || wreck.isDebris)) {
+          if (isCapitalShip(wreck)) this.hasCapitalObstacles = true;
+          else if (wreck.size > this.maxNonCapitalObstacleSize) {
+            this.maxNonCapitalObstacleSize = wreck.size;
+          }
+        }
+      }
     } else {
       this.activeWrecksScratch.length = 0;
       this.activeWrecks = this.activeWrecksScratch;
@@ -375,6 +390,12 @@ export class NavigationContext {
     activeShips.length = 0;
     for (const ship of ships) {
       this.byId.set(ship.id, ship);
+      if (!ship.isDocked && (ship.isAlive || ship.isDebris)) {
+        if (isCapitalShip(ship)) this.hasCapitalObstacles = true;
+        else if (ship.size > this.maxNonCapitalObstacleSize) {
+          this.maxNonCapitalObstacleSize = ship.size;
+        }
+      }
       if (!ship.isAlive) continue;
       if (isCapitalShip(ship)) this.hasCapitals = true;
       if (ship.isDebris && !activeWrecks) this.activeWrecks.push(ship);
@@ -399,6 +420,7 @@ export class NavigationContext {
       }
       this.adjust(this.dogfightAssignments, ship, ship.dogfightTargetId, 1);
       if (ship.isDocked || ship.isDebris) continue;
+      if (ship.hullClass !== "strike_craft") this.nonFighterTeams.add(ship.team);
       activeShips.push(ship);
       let team = this.teams.get(ship.team);
       if (!team) {
@@ -527,8 +549,9 @@ export class NavigationContext {
         }
         this.safe.set(ship, threats < 2);
         const density = countTacticalDensity(ship, ships, this.separationGrid);
+        const iso = (density.get(ship.team) ?? 0) <= 2;
         this.localDensity.set(ship, density);
-        this.isolated.set(ship, (density.get(ship.team) ?? 0) <= 2);
+        this.isolated.set(ship, iso);
         resolvedCache.neighborhoods.set(ship, {
           tick: resolvedCache.tick,
           posX: ship.pos[0],
@@ -537,10 +560,17 @@ export class NavigationContext {
           anchor,
           safe: threats < 2,
           density,
-          isolated: (density.get(ship.team) ?? 0) <= 2,
+          isolated: iso,
         });
       }
     }
+  }
+
+  hasNonFighterEnemy(team: number): boolean {
+    const count = this.nonFighterTeams.size;
+    if (count === 0) return false;
+    if (count > 1) return true;
+    return !this.nonFighterTeams.has(team);
   }
 
   /** Snapshot once per wing update, including the legacy dispersal's docked/debris members. */
