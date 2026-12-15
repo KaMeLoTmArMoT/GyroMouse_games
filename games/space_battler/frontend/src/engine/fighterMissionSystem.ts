@@ -253,8 +253,9 @@ export class FighterMissionSystem {
     return limitVelocity(repulsion, ship.maxSpeed);
   }
 
-  updateWings(aliveShips: ShipState[]): void {
-    const navigation = navigationContext(aliveShips) ?? prepareNavigationContext(aliveShips);
+  updateWings(aliveShips: ShipState[], navContext?: NavigationContext): void {
+    const navigation =
+      navContext ?? navigationContext(aliveShips) ?? prepareNavigationContext(aliveShips);
     navigation.updateWingCenters(aliveShips);
     const wingMembers = new Map<string, ShipState[]>();
     const wingsByGroup = new Map<string, FighterWing[]>();
@@ -454,9 +455,11 @@ export class FighterMissionSystem {
     target: ShipState,
     dt: number,
     aliveShips: ShipState[],
+    navContext?: NavigationContext,
   ): { heading: number; speed: number } {
     const { timeElapsed, projectiles } = this.context;
-    const navigation = navigationContext(aliveShips) ?? prepareNavigationContext(aliveShips);
+    const navigation =
+      navContext ?? navigationContext(aliveShips) ?? prepareNavigationContext(aliveShips);
     const threats =
       this.flakContext === navigation && this.flakTime === timeElapsed
         ? (this.flakByShip.get(ship) ?? hostileFlakThreats(ship, aliveShips))

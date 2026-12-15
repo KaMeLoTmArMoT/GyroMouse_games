@@ -34,7 +34,11 @@ import { acquireMountTarget, prepareFireControlContext } from "./fireControl";
 import { redeployFleetRemnants } from "./fleetBuilder";
 import { HarmonicShieldSystem } from "./harmonicShieldSystem";
 import { compareById, normalizeAngle, vecAdd, vecAddScaledInto, vecScale } from "./math2d";
-import { NavigationNeighborhoodCache, prepareNavigationContext } from "./navigationContext";
+import {
+  type NavigationContext,
+  NavigationNeighborhoodCache,
+  prepareNavigationContext,
+} from "./navigationContext";
 import { type FlakBurstCallback, ProjectileEngine } from "./projectileEngine";
 import { isCapitalShip } from "./shieldGeometry";
 import { ShieldHavenSystem } from "./shieldHaven";
@@ -44,6 +48,16 @@ import { ShipWeaponSystem } from "./shipWeaponSystem";
 export type { ActiveBeam, BeamFireCallback } from "./beamLaserSystem";
 export { type FighterWingVisual, WING_WAVE_DELAY } from "./fighterMissionSystem";
 export type { FlakBurstCallback } from "./projectileEngine";
+
+interface PendingShot {
+  kind: "beam" | "weapon";
+  channel: BeamChannel | null;
+  ship: ShipState | null;
+  turret: TurretMountState | null;
+  aim: Vector2;
+  targetShip: ShipState | null;
+  targetMissile: ProjectileState | null;
+}
 
 const FIXED_STEP = 1 / 60;
 
@@ -92,7 +106,8 @@ export class ClientCombatSimulation {
     heading: number;
     angularVelocity: number;
   }> = [];
-  private readonly shots: Array<() => void> = [];
+  private readonly pendingShots: PendingShot[] = [];
+  private readonly pendingShotPool: PendingShot[] = [];
   private readonly missileLocks: Array<{ targetId: string; weapon: TurretMountState["weapon"] }> =
     [];
   private readonly repulsorSteps = new Map<string, number>();
@@ -320,7 +335,8 @@ export class ClientCombatSimulation {
     this.previousTargets.clear();
     for (const entry of this.movements.values()) this.movementPool.push(entry);
     this.movements.clear();
-    this.shots.length = 0;
+    this.pendingShots.length = 0;
+    this.pendingShotPool.length = 0;
     this.missileLocks.length = 0;
     this.repulsorSteps.clear();
     this.neighborhoodCache = new NavigationNeighborhoodCache();
@@ -363,6 +379,16 @@ export class ClientCombatSimulation {
   }
 
   private tick(dt: number): void {
+    this.stepLifecycle(dt);
+    const navContext = this.buildBroadphase();
+    this.solveNavigation(dt, navContext);
+    this.resolveCollisions(dt);
+    this.resolveFireControl(dt);
+    this.stepProjectilesAndHazards(dt);
+    this.emitTelemetryAndOutcome(dt);
+  }
+
+  private stepLifecycle(dt: number): void {
     this.timeElapsed += dt;
     updateMapObstacles(this.mapObstacles, this.timeElapsed);
     let write = 0;
@@ -427,14 +453,23 @@ export class ClientCombatSimulation {
     }
     // Reaching full shields ends support before subsequent impacts can reopen the deficit.
     this.harmonicShields.cleanup(combatShips, this.timeElapsed - dt);
+  }
+
+  private buildBroadphase(): NavigationContext {
+    const aliveShips = this.aliveShipsBuffer;
     this.ensureFighterWings(aliveShips);
-    const navigation = prepareNavigationContext(
+    const navContext = prepareNavigationContext(
       aliveShips,
       this.neighborhoodCache,
-      activeWrecks,
+      this.activeWrecksBuffer,
       this.ships,
     );
-    this.fighterMissions.updateWings(aliveShips);
+    this.fighterMissions.updateWings(aliveShips, navContext);
+    return navContext;
+  }
+
+  private solveNavigation(dt: number, navContext: NavigationContext): void {
+    const aliveShips = this.aliveShipsBuffer;
     const navigationTargets = this.navigationTargets;
     const movements = this.movements;
     const previousTargets = this.previousTargets;
@@ -450,8 +485,8 @@ export class ClientCombatSimulation {
       ship.navigationTargetId = undefined;
       sortedAliveShips.push(ship);
     }
-    navigation.navigationAssignments.clear();
-    navigation.capitalAssignments.clear();
+    navContext.navigationAssignments.clear();
+    navContext.capitalAssignments.clear();
     sortedAliveShips.sort(compareById);
     for (const ship of sortedAliveShips) {
       const order = this.orders.get(ship.groupId) ?? {
@@ -465,9 +500,10 @@ export class ClientCombatSimulation {
         aliveShips,
         previousTargets.get(ship.id),
         this.fighterMissions.targetId(ship),
+        navContext,
       );
       ship.navigationTargetId = target?.id;
-      navigation.adjust(navigation.navigationAssignments, ship, target?.id, 1);
+      navContext.adjust(navContext.navigationAssignments, ship, target?.id, 1);
       navigationTargets.set(ship.id, target);
     }
     for (const ship of aliveShips) {
@@ -476,7 +512,7 @@ export class ClientCombatSimulation {
       const prevVel = ship.velocity;
       const prevHeading = ship.heading;
       if (!moveCarrierRecovery(ship, aliveShips, dt, this.timeElapsed, this.projectiles))
-        this.updateShipMovement(ship, target, aliveShips, dt);
+        this.updateShipMovement(ship, target, aliveShips, dt, navContext);
       let move = this.movementPool.pop();
       if (move) {
         move.pos = ship.pos;
@@ -505,6 +541,12 @@ export class ClientCombatSimulation {
         ship.angularVelocity = move.angularVelocity;
       }
     }
+  }
+
+  private resolveCollisions(dt: number): void {
+    const combatShips = this.combatShipsBuffer;
+    const aliveShips = this.aliveShipsBuffer;
+    const activeWrecks = this.activeWrecksBuffer;
     this.shieldHaven.refreshAmplification(combatShips);
     const repulsorSteps = this.repulsorSteps;
     repulsorSteps.clear();
@@ -524,9 +566,28 @@ export class ClientCombatSimulation {
       this.releaseMapGuest,
     );
     this.shieldHaven.refreshAmplification(combatShips);
+  }
+
+  private acquirePendingShot(): PendingShot {
+    return (
+      this.pendingShotPool.pop() ?? {
+        kind: "weapon",
+        channel: null,
+        ship: null,
+        turret: null,
+        aim: [0, 0],
+        targetShip: null,
+        targetMissile: null,
+      }
+    );
+  }
+
+  private resolveFireControl(dt: number): void {
+    const aliveShips = this.aliveShipsBuffer;
+    const navigationTargets = this.navigationTargets;
     // All mounts decide at one common firing instant, before simultaneous shots resolve.
-    const shots = this.shots;
-    shots.length = 0;
+    const pendingShots = this.pendingShots;
+    pendingShots.length = 0;
     prepareFireControlContext(aliveShips, this.projectiles, true, true);
     const missileLocks = this.missileLocks;
     missileLocks.length = 0;
@@ -535,8 +596,12 @@ export class ClientCombatSimulation {
       for (const turret of ship.turrets) {
         const channel = this.beamChannels.get(turret);
         if (channel) {
-          if (this.beamLaserSystem.prepareBeam(channel, dt))
-            shots.push(() => this.updateBeam(channel, true));
+          if (this.beamLaserSystem.prepareBeam(channel, dt)) {
+            const shot = this.acquirePendingShot();
+            shot.kind = "beam";
+            shot.channel = channel;
+            pendingShots.push(shot);
+          }
           continue;
         }
         const solution = acquireMountTarget(
@@ -565,11 +630,43 @@ export class ClientCombatSimulation {
           solution.kind === "missile" ? (solution.target as ProjectileState) : null;
         if (targetShip && turret.weapon.weaponType === "missile")
           missileLocks.push({ targetId: targetShip.id, weapon: turret.weapon });
-        shots.push(() => this.fireWeapon(ship, turret, solution.aim, targetShip, targetMissile));
+        const shot = this.acquirePendingShot();
+        shot.kind = "weapon";
+        shot.ship = ship;
+        shot.turret = turret;
+        shot.aim[0] = solution.aim[0];
+        shot.aim[1] = solution.aim[1];
+        shot.targetShip = targetShip;
+        shot.targetMissile = targetMissile;
+        pendingShots.push(shot);
       }
     }
-    for (const fire of shots) fire();
-    shots.length = 0;
+    for (let i = 0; i < pendingShots.length; i++) {
+      const shot = pendingShots[i];
+      if (shot.kind === "beam") {
+        this.updateBeam(shot.channel!, true);
+      } else {
+        this.fireWeapon(
+          shot.ship!,
+          shot.turret!,
+          shot.aim,
+          shot.targetShip,
+          shot.targetMissile,
+        );
+      }
+      shot.channel = null;
+      shot.ship = null;
+      shot.turret = null;
+      shot.targetShip = null;
+      shot.targetMissile = null;
+      this.pendingShotPool.push(shot);
+    }
+    pendingShots.length = 0;
+  }
+
+  private stepProjectilesAndHazards(dt: number): void {
+    const combatShips = this.combatShipsBuffer;
+    const aliveShips = this.aliveShipsBuffer;
     const projectileShips = this.projectileShipsBuffer;
     projectileShips.length = 0;
     for (const ship of this.ships) {
@@ -599,6 +696,9 @@ export class ClientCombatSimulation {
       if (ship.hullCurrent <= 0) this.weapons.destroyShip(ship);
     }
     this.shieldHaven.cleanup(combatShips);
+  }
+
+  private emitTelemetryAndOutcome(dt: number): void {
     const activeBeams = this.activeBeams;
     activeBeams.length = 0;
     const laserBeams = this.beamLaserSystem.collectActiveBeams();
@@ -649,8 +749,9 @@ export class ClientCombatSimulation {
     target: ShipState,
     dt: number,
     aliveShips: ShipState[],
+    navContext?: NavigationContext,
   ): { heading: number; speed: number } {
-    return this.fighterMissions.updateCycle(ship, target, dt, aliveShips);
+    return this.fighterMissions.updateCycle(ship, target, dt, aliveShips, navContext);
   }
 
   private updateShipMovement(
@@ -658,9 +759,16 @@ export class ClientCombatSimulation {
     target: ShipState | null,
     aliveShips: ShipState[],
     dt: number,
+    navContext?: NavigationContext,
   ): void {
-    updateShipNavigation(ship, target, aliveShips, dt, this, (...args) =>
-      this.updateFighterCycle(...args),
+    updateShipNavigation(
+      ship,
+      target,
+      aliveShips,
+      dt,
+      this,
+      (...args) => this.updateFighterCycle(...args),
+      navContext,
     );
   }
 

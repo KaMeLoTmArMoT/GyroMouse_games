@@ -171,6 +171,7 @@ export function findNavigationTarget(
   aliveShips: ShipState[],
   previousTargetId?: string,
   wingTargetId?: string | null,
+  navContext?: NavigationContext,
 ): ShipState | null {
   if (ship.hullClass === "strike_craft") {
     const decision = fighterDecisions.get(ship);
@@ -184,7 +185,14 @@ export function findNavigationTarget(
       withinPursuitTheater(ship, decision.target, aliveShips)
     )
       return decision.target;
-    const target = selectNavigationTarget(ship, order, aliveShips, previousTargetId, wingTargetId);
+    const target = selectNavigationTarget(
+      ship,
+      order,
+      aliveShips,
+      previousTargetId,
+      wingTargetId,
+      navContext,
+    );
     if (decision) {
       decision.target = target;
       decision.targetTick = decision.tick;
@@ -192,7 +200,7 @@ export function findNavigationTarget(
     }
     return target;
   }
-  const context = navigationContext(aliveShips);
+  const context = navContext ?? navigationContext(aliveShips);
   if (context?.persistentCache) {
     const cached = context.cache.nonFighterTargets.get(ship);
     const refreshTick =
@@ -213,7 +221,14 @@ export function findNavigationTarget(
     ) {
       return cached.target;
     }
-    const target = selectNavigationTarget(ship, order, aliveShips, previousTargetId, wingTargetId);
+    const target = selectNavigationTarget(
+      ship,
+      order,
+      aliveShips,
+      previousTargetId,
+      wingTargetId,
+      context,
+    );
     context.cache.nonFighterTargets.set(ship, {
       tick: context.tick,
       fleetSignature: context.fleetSignature,
@@ -223,7 +238,14 @@ export function findNavigationTarget(
     });
     return target;
   }
-  return selectNavigationTarget(ship, order, aliveShips, previousTargetId, wingTargetId);
+  return selectNavigationTarget(
+    ship,
+    order,
+    aliveShips,
+    previousTargetId,
+    wingTargetId,
+    navContext,
+  );
 }
 
 function selectNavigationTarget(
@@ -232,9 +254,10 @@ function selectNavigationTarget(
   aliveShips: ShipState[],
   previousTargetId?: string,
   wingTargetId?: string | null,
+  navContext?: NavigationContext,
 ): ShipState | null {
   const fighter = ship.hullClass === "strike_craft";
-  const context = navigationContext(aliveShips);
+  const context = navContext ?? navigationContext(aliveShips);
   const enemies = context?.teamEnemies.get(ship.team) ?? aliveShips;
   // Only corvette pursuit needs allied defense anchors; other hulls only inspect enemies.
   const pursuitShips = ship.hullClass === "corvette" ? aliveShips : enemies;
@@ -499,6 +522,7 @@ export function updateShipNavigation(
   > &
     Partial<Pick<ClientCombatSimulation, "mapObstacles">>,
   fighterCycle: FighterMissionSystem["updateCycle"],
+  navContext?: NavigationContext,
 ): void {
   if (moveCarrierLaunch(ship, aliveShips, dt, context.timeElapsed)) return;
   const brokePursuit = target !== null && !withinPursuitTheater(ship, target, aliveShips);
@@ -539,7 +563,7 @@ export function updateShipNavigation(
     thrusterVelocity = limitVelocity(vecAdd(orbit, avoid), ship.maxSpeed);
     targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
   } else if (target && ship.hullClass === "strike_craft") {
-    const maneuver = fighterCycle(ship, target, dt, aliveShips);
+    const maneuver = fighterCycle(ship, target, dt, aliveShips, navContext);
     targetHeading = maneuver.heading;
     desiredSpeed = maneuver.speed;
     if (
@@ -833,7 +857,7 @@ export function updateShipNavigation(
   // Wings can cross another capital's shield while intercepting or rejoining.
   // Preserve tangential flight, but bound closing speed by the remaining clearance.
   if (ship.hullClass === "strike_craft") {
-    const preparedGrid = navigationContext(aliveShips)?.separationGrid;
+    const preparedGrid = (navContext ?? navigationContext(aliveShips))?.separationGrid;
     const grid = preparedGrid?.ships === aliveShips ? preparedGrid : undefined;
     const neighborhoodRadius = grid
       ? grid.maxObstacleBound() +
