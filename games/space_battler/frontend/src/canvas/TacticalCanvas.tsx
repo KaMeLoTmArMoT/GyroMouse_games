@@ -119,18 +119,24 @@ export function TacticalCanvas({
 
     let animId: number;
     let lastTime: number | null = null;
+    let skipPerfFrames = 0;
     let focused = document.hasFocus();
     const handleBlur = () => {
       focused = false;
+      lastTime = null;
       presenter.frame(performance.now(), 0, 0);
     };
     const handleFocus = () => {
       focused = true;
       lastTime = null;
+      skipPerfFrames = 2;
       performanceSamples?.resetSimulationClock();
     };
     const handleVisibilityChange = () => {
       lastTime = null;
+      if (!document.hidden) {
+        skipPerfFrames = 2;
+      }
       performanceSamples?.resetSimulationClock();
       if (document.hidden) presenter.frame(performance.now(), 0, 0);
     };
@@ -144,7 +150,11 @@ export function TacticalCanvas({
       lastTime = now;
       const dt = Math.max(0, Math.min(rawDt, 0.033));
       if (performanceSamples && focused && !document.hidden && rawDt > 0) {
-        performanceSamples.addFrame(rawDt * 1000);
+        if (skipPerfFrames > 0) {
+          skipPerfFrames--;
+        } else {
+          performanceSamples.addFrame(rawDt * 1000);
+        }
       }
 
       const previousProjectiles = presenter.state.projectiles.slice();

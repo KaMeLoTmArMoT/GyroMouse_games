@@ -148,33 +148,39 @@ export function BattleHeader({
           >
             {fogOfWar ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} Fog
           </button>
-          {fogOfWar && (
-            <div
-              className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-0.5"
-              role="group"
-              aria-label="Intel View"
-            >
-              {(
-                [
-                  { id: "god", label: "God", active: "bg-zinc-200 text-zinc-950" },
-                  { id: "blue", label: "Blue", active: "bg-cyan-500 text-zinc-950" },
-                  { id: "red", label: "Red", active: "bg-rose-500 text-zinc-950" },
-                ] as const
-              ).map((opt) => (
+          <div
+            className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-0.5"
+            role="group"
+            aria-label="Intel View"
+          >
+            {(
+              [
+                { id: "god", label: "God", active: "bg-zinc-200 text-zinc-950" },
+                { id: "blue", label: "Blue", active: "bg-cyan-500 text-zinc-950" },
+                { id: "red", label: "Red", active: "bg-rose-500 text-zinc-950" },
+              ] as const
+            ).map((opt) => {
+              const effectiveView = fogOfWar ? intelView : "god";
+              const disabled = !fogOfWar && opt.id !== "god";
+              const isActive = effectiveView === opt.id;
+              return (
                 <button
                   key={opt.id}
                   type="button"
+                  disabled={disabled}
                   onClick={() => onSelectIntelView(opt.id)}
-                  aria-pressed={intelView === opt.id}
-                  className={`px-2 py-1 text-[11px] rounded font-medium transition-colors cursor-pointer ${
-                    intelView === opt.id ? `${opt.active} font-semibold` : "text-zinc-400 hover:text-zinc-200"
+                  aria-pressed={isActive}
+                  className={`px-2 py-1 text-[11px] rounded font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                    isActive
+                      ? `${opt.active} font-semibold cursor-pointer`
+                      : `text-zinc-400 ${disabled ? "" : "hover:text-zinc-200 cursor-pointer"}`
                   }`}
                 >
                   {opt.label}
                 </button>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
           {winner !== null && !showVictoryModal && (
             <button
               type="button"

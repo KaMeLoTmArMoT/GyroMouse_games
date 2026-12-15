@@ -6,7 +6,7 @@ import { type FleetComposition, SCENARIOS } from "../../engine/scenarios";
 import { HULL_PROFILES } from "../../engine/shipProfiles";
 import type { IntelView } from "../../types/combat";
 
-export const SPEED_LEVELS = [0, 0.5, 1, 2, 5];
+export const SPEED_LEVELS = [0, 0.25, 0.5, 1, 2, 5];
 
 export const STORAGE_KEYS = {
   activeTab: "gyromouse_sb_active_tab",

@@ -236,6 +236,7 @@ export class TeamIntel {
   private readonly sectorSumX = new Float64Array(SECTOR_COUNT);
   private readonly sectorSumY = new Float64Array(SECTOR_COUNT);
   private readonly clusterBucket = new Int32Array([-1, -1]);
+  private readonly clusterSector = new Int32Array([-1, -1]);
   private readonly clusterValid = new Uint8Array(2);
   private readonly clusterX = new Float64Array(2);
   private readonly clusterY = new Float64Array(2);
@@ -245,6 +246,7 @@ export class TeamIntel {
     clearTeamStore(this.teams[1]);
     this.knownEnemyCounts.fill(0);
     this.clusterBucket.fill(-1);
+    this.clusterSector.fill(-1);
     this.clusterValid.fill(0);
   }
 
@@ -411,11 +413,20 @@ export class TeamIntel {
           bestSector = s;
         }
       }
-      if (bestSector >= 0) {
-        this.clusterX[team] = this.sectorSumX[bestSector] / bestWeight;
-        this.clusterY[team] = this.sectorSumY[bestSector] / bestWeight;
+      const prevSector = this.clusterValid[team] ? this.clusterSector[team] : -1;
+      const prevWeight = prevSector >= 0 ? this.sectorWeight[prevSector] : 0;
+      let chosenSector = bestSector;
+      if (prevSector >= 0 && prevWeight > 0 && bestWeight <= prevWeight * 1.25) {
+        chosenSector = prevSector;
+      }
+      if (chosenSector >= 0) {
+        const chosenWeight = this.sectorWeight[chosenSector];
+        this.clusterSector[team] = chosenSector;
+        this.clusterX[team] = this.sectorSumX[chosenSector] / chosenWeight;
+        this.clusterY[team] = this.sectorSumY[chosenSector] / chosenWeight;
         this.clusterValid[team] = 1;
       } else {
+        this.clusterSector[team] = -1;
         this.clusterValid[team] = 0;
       }
       this.clusterBucket[team] = bucket;

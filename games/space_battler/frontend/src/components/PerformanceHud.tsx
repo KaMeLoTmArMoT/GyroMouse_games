@@ -163,7 +163,7 @@ export function PerformanceHud({ samples, speed }: { samples: PerformanceSamples
           RTF{" "}
           <span className="text-zinc-100">
             {snapshot.realTimeFactor === null ? "—" : `${snapshot.realTimeFactor.toFixed(1)}x`} /{" "}
-            {speed.toFixed(1)}x
+            {Math.round(speed * 10) === speed * 10 ? speed.toFixed(1) : speed}x
           </span>
         </span>
         <span className="whitespace-nowrap">

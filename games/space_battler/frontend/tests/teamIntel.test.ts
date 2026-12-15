@@ -331,4 +331,28 @@ describe("TeamIntel & shipSlot", () => {
     }
     expect(missile.targetId).toBe(newTarget.id);
   });
+
+  it("retains the previous coarse cluster sector until a rival sector exceeds it by >25% weight", () => {
+    const intel = new TeamIntel();
+    const out: Vector2 = [0, 0];
+    const eastHeavy = makeShip("r_east", "battleship", 1, [2000, 0], Math.PI, 0);
+    const northHeavy = makeShip("r_north", "battleship", 1, [0, 2000], Math.PI, 1);
+    const northEscort1 = makeShip("r_n1", "corvette", 1, [0, 2050], Math.PI, 2);
+    const northEscort2 = makeShip("r_n2", "corvette", 1, [0, 2100], Math.PI, 3);
+
+    // Tick 0: eastHeavy (weight 4) vs northHeavy (weight 4) -> picks one sector.
+    // Let's seed eastHeavy alone first so east sector is chosen.
+    expect(intel.getCoarseClusterPos(0, 0, [eastHeavy], out)).toBe(true);
+    expect(out[0]).toBeGreaterThan(1500);
+
+    // Tick 20 (next bucket): north has weight 4 + 1 = 5 (25% more than east's 4, not > 25%) -> keeps east!
+    expect(intel.getCoarseClusterPos(0, 20, [eastHeavy, northHeavy, northEscort1], out)).toBe(true);
+    expect(out[0]).toBeGreaterThan(1500);
+
+    // Tick 40 (next bucket): north has weight 4 + 2 = 6 (> 4 * 1.25 = 5) -> switches to north!
+    expect(
+      intel.getCoarseClusterPos(0, 40, [eastHeavy, northHeavy, northEscort1, northEscort2], out),
+    ).toBe(true);
+    expect(out[1]).toBeGreaterThan(1500);
+  });
 });
