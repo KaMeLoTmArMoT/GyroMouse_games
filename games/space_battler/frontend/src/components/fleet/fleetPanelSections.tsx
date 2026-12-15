@@ -479,6 +479,8 @@ export function renderFleetBuilderFooter({
   activeTeam,
   blueSlotsCount,
   redSlotsCount,
+  budgetLimit = 30000,
+  isOverBudget = false,
   enemyPresetId,
   selectedMap,
   onSelectEnemyPreset,
@@ -488,6 +490,8 @@ export function renderFleetBuilderFooter({
   activeTeam: "blue" | "red";
   blueSlotsCount: number;
   redSlotsCount: number;
+  budgetLimit?: number;
+  isOverBudget?: boolean;
   enemyPresetId: string;
   selectedMap: BattleMapId;
   onSelectEnemyPreset: (presetId: string) => void;
@@ -496,7 +500,7 @@ export function renderFleetBuilderFooter({
 }) {
   const selectedScenario = SCENARIOS.find((s) => `scenario:${s.id}` === enemyPresetId);
   const selectedPreset = FLEET_PRESETS.find((p) => p.id === enemyPresetId);
-  const canStart = blueSlotsCount > 0 && redSlotsCount > 0;
+  const canStart = blueSlotsCount > 0 && redSlotsCount > 0 && !isOverBudget;
 
   return (
     <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 shrink-0 select-text">
@@ -549,6 +553,11 @@ export function renderFleetBuilderFooter({
           type="button"
           disabled={!canStart}
           onClick={onStartBattle}
+          title={
+            isOverBudget
+              ? `Reduce fleet cost to ${budgetLimit.toLocaleString("en-US")} CR or less to engage`
+              : undefined
+          }
           className={`w-full py-3 rounded-xl font-semibold text-xs tracking-wide uppercase flex items-center justify-center gap-2 transition-all ${
             canStart
               ? activeTeam === "red"
@@ -557,7 +566,8 @@ export function renderFleetBuilderFooter({
               : "bg-zinc-800 text-zinc-600 cursor-not-allowed"
           }`}
         >
-          <Swords className="w-4 h-4" /> Engage Fleet Simulator
+          <Swords className="w-4 h-4" />{" "}
+          {isOverBudget ? "Fleet Over Budget" : "Engage Fleet Simulator"}
         </button>
       </div>
       <p className="text-[11px] text-zinc-500 italic mt-1 select-text">

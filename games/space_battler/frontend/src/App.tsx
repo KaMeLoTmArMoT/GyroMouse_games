@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { TacticalCanvas } from "./canvas/TacticalCanvas";
 import { type CrewVeterancy, FleetBuilder } from "./components/FleetBuilder";
+import { clampBudgetLimit } from "./components/fleet/fleetBuilderHelpers";
 import { BattleHeader } from "./components/hud/BattleHeader";
 import { BattleSidebar } from "./components/hud/BattleSidebar";
 import {
@@ -63,7 +64,7 @@ export default function App() {
   const [, setTick] = useState<number>(0);
 
   const [blueSlots, setBlueSlots] = useState<FleetSlot[]>(loadInitialBlueSlots);
-  const [budgetLimit] = useState<number>(30000);
+  const [budgetLimit, setBudgetLimit] = useState<number>(30000);
   const [selectedMap, setSelectedMap] = useState<BattleMapId>(loadInitialSelectedMap);
   const [crewVeterancy, setCrewVeterancy] =
     useState<Record<"blue" | "red", CrewVeterancy>>(loadInitialCrewVeterancy);
@@ -297,6 +298,7 @@ export default function App() {
             setCrewVeterancy((current) => ({ ...current, [team]: tier }))
           }
           budgetLimit={budgetLimit}
+          onUpdateBudgetLimit={(next) => setBudgetLimit(clampBudgetLimit(next))}
           enemyPresetId={enemyPresetId}
           onSelectEnemyPreset={selectEnemyPreset}
           selectedMap={selectedMap}

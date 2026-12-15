@@ -24,6 +24,16 @@ export interface HullSpecData {
   weapons: HullWeaponSpec[];
 }
 
+export const MIN_FLEET_BUDGET = 1000;
+export const MAX_FLEET_BUDGET = 100000;
+export const DEFAULT_FLEET_BUDGET = 30000;
+export const BUDGET_PRESETS = [30000, 60000, 100000] as const;
+
+export function clampBudgetLimit(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_FLEET_BUDGET;
+  return Math.max(MIN_FLEET_BUDGET, Math.min(MAX_FLEET_BUDGET, Math.round(value)));
+}
+
 export const GROUP_THEMES: Record<
   number,
   {

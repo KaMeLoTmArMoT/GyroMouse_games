@@ -9,12 +9,16 @@ import type { HullClass } from "../types/combat";
 import { DoctrineDialog } from "./DoctrineDialog";
 import { GroupPreview, useDelayedPreview } from "./FleetPreviews";
 import {
+  BUDGET_PRESETS,
   calculateMaxAffordable,
+  clampBudgetLimit,
   clampTargetCount,
   computeFleetCounts,
   GROUP_THEMES,
   HULL_CATALOG,
   HULL_SPECS,
+  MAX_FLEET_BUDGET,
+  MIN_FLEET_BUDGET,
   updateSlotsForStackCount,
 } from "./fleet/fleetBuilderHelpers";
 import {
@@ -30,6 +34,7 @@ import { ShipInspectorModal } from "./ShipInspectorModal";
 export type { CrewVeterancy } from "../engine/crewVeterancy";
 export {
   calculateMaxAffordable,
+  clampBudgetLimit,
   clampTargetCount,
   GROUP_THEMES,
   HULL_SPECS,
@@ -49,6 +54,7 @@ interface FleetBuilderProps {
   crewVeterancy: Record<"blue" | "red", CrewVeterancy>;
   onUpdateCrewVeterancy: (team: "blue" | "red", tier: CrewVeterancy) => void;
   budgetLimit: number;
+  onUpdateBudgetLimit?: (limit: number) => void;
   enemyPresetId: string;
   onSelectEnemyPreset: (presetId: string) => void;
   selectedMap: BattleMapId;
@@ -60,6 +66,9 @@ export function FleetBuilder(props: FleetBuilderProps) {
   const [fallbackTeam, setFallbackTeam] = useState<"blue" | "red">("blue");
   const activeTeam = props.activeTeam ?? fallbackTeam;
   const setActiveTeam = props.setActiveTeam ?? setFallbackTeam;
+  const blueCost = props.blueSlots.reduce((total, slot) => total + fleetSlotCost(slot), 0);
+  const redCost = props.redSlots.reduce((total, slot) => total + fleetSlotCost(slot), 0);
+  const isOverBudget = blueCost > props.budgetLimit || redCost > props.budgetLimit;
   return (
     <div className="flex-1 min-w-0 max-w-full box-border flex flex-col gap-2 p-3 overflow-hidden bg-zinc-950 text-zinc-100 select-text">
       <div className="flex-1 min-w-0 min-h-0 flex gap-2 overflow-hidden">
@@ -80,6 +89,8 @@ export function FleetBuilder(props: FleetBuilderProps) {
         activeTeam,
         blueSlotsCount: props.blueSlots.length,
         redSlotsCount: props.redSlots.length,
+        budgetLimit: props.budgetLimit,
+        isOverBudget,
         enemyPresetId: props.enemyPresetId,
         selectedMap: props.selectedMap,
         onSelectEnemyPreset: props.onSelectEnemyPreset,
@@ -98,6 +109,7 @@ export function FleetBuilderPanel({
   crewVeterancy,
   onUpdateCrewVeterancy,
   budgetLimit,
+  onUpdateBudgetLimit,
   team,
   activeTeam,
   setActiveTeam,
@@ -186,11 +198,65 @@ export function FleetBuilderPanel({
     >
       {/* Left: Ship Catalog & Group Selection */}
       <div className={isActive ? "flex-1 min-w-0 space-y-2 overflow-y-auto pr-1" : "hidden"}>
-        <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold tracking-wide flex items-center gap-2 select-text">
             <Shield className={`w-5 h-5 ${redTeam ? "text-red-400" : "text-cyan-400"}`} /> Fleet
             Assembly Hangar
           </h2>
+          {onUpdateBudgetLimit && (
+            <div className="flex flex-wrap items-center gap-1" aria-label="Fleet budget limit">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mr-1">
+                Budget
+              </span>
+              {BUDGET_PRESETS.map((preset) => {
+                const selected = budgetLimit === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => onUpdateBudgetLimit(preset)}
+                    aria-pressed={selected}
+                    className={`px-2 py-1 rounded-md text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
+                      selected
+                        ? redTeam
+                          ? "bg-red-950/60 border-red-500 text-red-300"
+                          : "bg-cyan-950/60 border-cyan-500 text-cyan-300"
+                        : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700"
+                    }`}
+                  >
+                    {preset / 1000}k
+                  </button>
+                );
+              })}
+              <input
+                key={budgetLimit}
+                type="number"
+                min={MIN_FLEET_BUDGET}
+                max={MAX_FLEET_BUDGET}
+                step={1000}
+                defaultValue={budgetLimit}
+                onBlur={(event) => {
+                  const parsed = Number(event.target.value);
+                  const clamped = clampBudgetLimit(
+                    Number.isNaN(parsed) || event.target.value.trim() === "" ? budgetLimit : parsed,
+                  );
+                  event.currentTarget.value = String(clamped);
+                  if (clamped !== budgetLimit) onUpdateBudgetLimit(clamped);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.currentTarget.blur();
+                  } else if (event.key === "Escape") {
+                    event.currentTarget.value = String(budgetLimit);
+                    event.currentTarget.blur();
+                  }
+                }}
+                aria-label="Custom fleet budget in CR"
+                title="Fleet budget limit (1,000 – 100,000 CR)"
+                className={`w-20 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-mono text-zinc-200 text-right focus:outline-none ${redTeam ? "focus:border-red-500" : "focus:border-cyan-500"}`}
+              />
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" aria-label="Fleet to edit">
@@ -306,7 +372,12 @@ export function FleetBuilderPanel({
         <div className="p-4 rounded-xl bg-zinc-900 border border-zinc-800 select-text">
           <div className="space-y-1">
             <div className="flex justify-between items-center text-xs font-mono">
-              <span className="text-zinc-400">{redTeam ? "Red" : "Blue"} Budget</span>
+              <span className="text-zinc-400">
+                {redTeam ? "Red" : "Blue"} Budget
+                {currentCost > budgetLimit && (
+                  <span className="ml-1.5 text-[10px] uppercase text-red-400 font-bold">(Over)</span>
+                )}
+              </span>
               <span
                 className={`font-bold ${currentCost > budgetLimit || redTeam ? "text-red-400" : "text-cyan-400"}`}
               >

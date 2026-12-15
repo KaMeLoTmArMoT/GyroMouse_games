@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
   calculateMaxAffordable,
+  clampBudgetLimit,
   clampTargetCount,
   FleetBuilder,
   FleetBuilderPanel,
@@ -725,4 +726,70 @@ describe("activated expansion hulls", () => {
       );
     },
   );
+});
+
+describe("configurable fleet budget", () => {
+  it("clamps budget limits to [1000, 100000] CR", () => {
+    expect(clampBudgetLimit(0)).toBe(1000);
+    expect(clampBudgetLimit(500)).toBe(1000);
+    expect(clampBudgetLimit(30000)).toBe(30000);
+    expect(clampBudgetLimit(60400.4)).toBe(60400);
+    expect(clampBudgetLimit(250000)).toBe(100000);
+    expect(clampBudgetLimit(Number.NaN)).toBe(30000);
+  });
+
+  it("renders budget presets up to 100k and disables engage when over budget", () => {
+    hooks.value = "";
+    hooks.refs = [];
+    hooks.refIndex = 0;
+    const withinBudget = renderToStaticMarkup(
+      React.createElement(FleetBuilder, {
+        blueSlots: [{ id: "b1", hullClass: "dreadnought", groupId: 1 }],
+        redSlots: [{ id: "r1", hullClass: "corvette", groupId: 1 }],
+        onUpdateBlueSlots: vi.fn(),
+        onUpdateRedSlots: vi.fn(),
+        crewVeterancy: { blue: "pilot", red: "pilot" },
+        onUpdateCrewVeterancy: vi.fn(),
+        budgetLimit: 60000,
+        onUpdateBudgetLimit: vi.fn(),
+        enemyPresetId: "custom",
+        onSelectEnemyPreset: vi.fn(),
+        selectedMap: "empty_void",
+        onSelectMap: vi.fn(),
+        onStartBattle: vi.fn(),
+      }),
+    );
+    expect(withinBudget).toContain("30k");
+    expect(withinBudget).toContain("60k");
+    expect(withinBudget).toContain("100k");
+    expect(withinBudget).toContain("Engage Fleet Simulator");
+
+    hooks.value = "";
+    hooks.refs = [];
+    hooks.refIndex = 0;
+    const overBudget = renderToStaticMarkup(
+      React.createElement(FleetBuilder, {
+        blueSlots: Array.from({ length: 10 }, (_, i) => ({
+          id: `b${i}`,
+          hullClass: "dreadnought" as const,
+          groupId: 1,
+        })),
+        redSlots: [{ id: "r1", hullClass: "corvette", groupId: 1 }],
+        onUpdateBlueSlots: vi.fn(),
+        onUpdateRedSlots: vi.fn(),
+        crewVeterancy: { blue: "pilot", red: "pilot" },
+        onUpdateCrewVeterancy: vi.fn(),
+        budgetLimit: 30000,
+        onUpdateBudgetLimit: vi.fn(),
+        enemyPresetId: "custom",
+        onSelectEnemyPreset: vi.fn(),
+        selectedMap: "empty_void",
+        onSelectMap: vi.fn(),
+        onStartBattle: vi.fn(),
+      }),
+    );
+    expect(overBudget).toContain("(Over)");
+    expect(overBudget).toContain("Fleet Over Budget");
+    expect(overBudget).toContain("disabled=\"\"");
+  });
 });
