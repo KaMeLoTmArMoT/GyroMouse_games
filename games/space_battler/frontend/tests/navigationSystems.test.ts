@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ARENA_RADIUS } from "../src/engine/arenaBoundary";
+import {
+  ARENA_RADIUS,
+  configureArena,
+  DEFAULT_ARENA_RADIUS,
+} from "../src/engine/arenaBoundary";
 import {
   circleContactFraction,
   createMapObstacles,
@@ -12,7 +16,7 @@ import {
   wingSlotOffset,
 } from "../src/engine/fighterMissionSystem";
 import { acquireMountTarget, capitalFinishPriority, mountPosition } from "../src/engine/fireControl";
-import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
+import { buildFleetFromSlots, computeDynamicArenaRadius } from "../src/engine/fleetBuilder";
 import { calculateSeparation } from "../src/engine/flightBehaviors";
 import {
   capitalIntent,
@@ -1111,5 +1115,57 @@ describe("scout recon navigation", () => {
     );
     const mapCollisionSpeed = Math.hypot(scout.velocity[0], scout.velocity[1]);
     expect(mapCollisionSpeed).toBeLessThanOrEqual(scout.maxSpeed + 1e-3);
+  });
+
+  it("assigns unique IDs and keeps scout within maxSpeed and ARENA_RADIUS in 15 strike_craft + 1 scout vs 15 strike_craft + 1 ew_frigate", () => {
+    const blueSlots = [
+      ...Array.from({ length: 15 }, (_, i) => ({
+        id: `b_sc_${i}`,
+        hullClass: "strike_craft" as const,
+        groupId: 1,
+      })),
+      { id: "b_scout", hullClass: "scout" as const, groupId: 1 },
+    ];
+    const redSlots = [
+      ...Array.from({ length: 15 }, (_, i) => ({
+        id: `r_sc_${i}`,
+        hullClass: "strike_craft" as const,
+        groupId: 1,
+      })),
+      { id: "r_ew", hullClass: "ew_frigate" as const, groupId: 1 },
+    ];
+    const arenaRadius = computeDynamicArenaRadius(blueSlots, redSlots);
+    configureArena(arenaRadius);
+    try {
+      const baseX = Math.round(1100 * (arenaRadius / DEFAULT_ARENA_RADIUS));
+      for (const intelEnabled of [false, true]) {
+        const sim = new ClientCombatSimulation("empty_void", { intelEnabled });
+        for (const ship of buildFleetFromSlots(blueSlots, 0, -baseX, 0)) sim.addShip(ship);
+        for (const ship of buildFleetFromSlots(redSlots, 1, baseX, Math.PI)) sim.addShip(ship);
+
+        const ids = new Set(sim.ships.map((s) => s.id));
+        expect(ids.size).toBe(sim.ships.length);
+
+        const scout = sim.ships.find((s) => s.hullClass === "scout");
+        expect(scout).toBeDefined();
+        if (!scout) throw new Error("Missing scout");
+
+        let maxObservedSpeed = 0;
+        let maxObservedRadius = 0;
+        for (let tick = 0; tick < 3600; tick++) {
+          sim.update(1 / 60);
+          if (!scout.isAlive) break;
+          const speed = Math.hypot(scout.velocity[0], scout.velocity[1]);
+          const radius = Math.hypot(scout.pos[0], scout.pos[1]);
+          if (speed > maxObservedSpeed) maxObservedSpeed = speed;
+          if (radius > maxObservedRadius) maxObservedRadius = radius;
+        }
+
+        expect(maxObservedSpeed).toBeLessThanOrEqual(scout.maxSpeed + 1e-3);
+        expect(maxObservedRadius).toBeLessThan(ARENA_RADIUS);
+      }
+    } finally {
+      configureArena(DEFAULT_ARENA_RADIUS);
+    }
   });
 });

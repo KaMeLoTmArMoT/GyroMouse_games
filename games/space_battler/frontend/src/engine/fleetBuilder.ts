@@ -439,7 +439,7 @@ function buildGroup(
     );
   });
   scouts.forEach((slot, idx) => {
-    addShip(slot, idx, "sc", `Pathfinder SC-${counts.scout + idx + 1}`, [
+    addShip(slot, idx, "sct", `Pathfinder SC-${counts.scout + idx + 1}`, [
       forward * 140,
       (idx - (scouts.length - 1) / 2) * 140,
     ]);
@@ -464,6 +464,7 @@ function buildGroup(
   counts.tender += tenders.length;
   counts.cruiser += cruisers.length;
   counts.corvette += corvettes.length;
+  counts.scout += scouts.length;
   counts.strike_craft += fighters.length;
   return ships;
 }
