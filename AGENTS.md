@@ -26,6 +26,7 @@
 - No nested full-population scans in 60 Hz loops; share phase-local blackboards, team worklists, or spatial grids with current indexes and conservative bounds.
 - Preserve deterministic tie-breaking and floating-point accumulation order (stable IDs, ascending source indices); verify equivalent combat state.
 - Use targeted benchmarks or bisection/golden-section search for balance exploration (`games/space_battler/docs/profiling_and_optimization.md`), avoiding long brute-force sweeps.
+- **Gamedev Best-Practices First:** Before writing or rewriting complex spatial, pathfinding, steering, or rendering logic, research proven gamedev algorithms/libraries (evaluate 2–3 options on determinism, complexity, and ROI) rather than inventing ad-hoc heuristics; always benchmark before/after with `npm run bench:scenarios`.
 
 ### Cyber Air Hockey Controls (STRICT)
 - **Player 1 (Left Paddle / Blue):** `W` / `S` or `Up` / `Down`
