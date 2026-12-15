@@ -39,7 +39,7 @@ import {
   vecScale,
   vecSub,
 } from "./math2d";
-import { distanceSquared, navigationContext } from "./navigationContext";
+import { distanceSquared, type NavigationContext, navigationContext } from "./navigationContext";
 import { isCapitalShip } from "./shieldGeometry";
 import { type CapitalFlightDoctrine, SHIP_DOCTRINES } from "./shipDoctrines";
 
@@ -91,7 +91,15 @@ function damageStandoffWeight(ship: ShipState): number {
 // Predict shared corridors before hull separation must brake a head-on encounter.
 function skirmishSpacing(ship: ShipState, ships: ShipState[]): Vector2 {
   let spacing: Vector2 = [0, 0];
-  for (const peer of ships) {
+  const preparedGrid = navigationContext(ships)?.separationGrid;
+  const grid = preparedGrid?.ships === ships ? preparedGrid : undefined;
+  grid?.query(ship, 600);
+  for (
+    let index = grid ? grid.nextIndex(0) : 0;
+    index < ships.length;
+    index = grid ? grid.nextIndex(index + 1) : index + 1
+  ) {
+    const peer = ships[index];
     if (!peer.isAlive || peer.id === ship.id || peer.hullClass === "strike_craft") continue;
     const delta = vecSub(peer.pos, ship.pos);
     const distance = vecDistance([0, 0], delta);
@@ -342,6 +350,73 @@ export function carrierStandoffVelocity(ship: ShipState, ships: ShipState[]): Ve
   return limitVelocity(vecAdd(velocity, calculateSeparation(ship, ships)), ship.maxSpeed);
 }
 
+interface TeamCapitalStats {
+  enemySumX: number;
+  enemySumY: number;
+  enemyCount: number;
+  hasHostileDreadnought: boolean;
+  hasNonFighterEnemy: boolean;
+  weaveCount: number;
+  skirmishLeaders: Map<ShipState["hullClass"], ShipState>;
+}
+
+const teamCapitalStatsCache = new WeakMap<NavigationContext, Map<number, TeamCapitalStats>>();
+const missileTubesScratch: TurretMountState[] = [];
+
+function getTeamCapitalStats(context: NavigationContext, team: number): TeamCapitalStats {
+  let byTeam = teamCapitalStatsCache.get(context);
+  if (!byTeam) {
+    byTeam = new Map<number, TeamCapitalStats>();
+    teamCapitalStatsCache.set(context, byTeam);
+  }
+  let stats = byTeam.get(team);
+  if (stats) return stats;
+  let enemySumX = 0;
+  let enemySumY = 0;
+  let enemyCount = 0;
+  let hasHostileDreadnought = false;
+  let hasNonFighterEnemy = false;
+  const enemies = context.teamEnemies.get(team);
+  if (enemies) {
+    for (let i = 0; i < enemies.length; i++) {
+      const peer = enemies[i];
+      if (!peer.isAlive) continue;
+      enemySumX += peer.pos[0];
+      enemySumY += peer.pos[1];
+      enemyCount++;
+      hasHostileDreadnought ||= peer.hullClass === "dreadnought";
+      hasNonFighterEnemy ||= !peer.isDocked && !peer.isDebris && peer.hullClass !== "strike_craft";
+    }
+  }
+  let weaveCount = 0;
+  const skirmishLeaders = new Map<ShipState["hullClass"], ShipState>();
+  const allies = context.teams.get(team);
+  if (allies) {
+    for (let i = 0; i < allies.length; i++) {
+      const peer = allies[i];
+      if (!peer.isAlive) continue;
+      const peerDoctrine = SHIP_DOCTRINES[peer.hullClass].flight;
+      if (peerDoctrine.kind === "skirmish" && !skirmishLeaders.has(peer.hullClass)) {
+        skirmishLeaders.set(peer.hullClass, peer);
+      }
+      if (peerDoctrine.kind === "capital" && peerDoctrine.formationWeave) {
+        weaveCount++;
+      }
+    }
+  }
+  stats = {
+    enemySumX,
+    enemySumY,
+    enemyCount,
+    hasHostileDreadnought,
+    hasNonFighterEnemy,
+    weaveCount,
+    skirmishLeaders,
+  };
+  byTeam.set(team, stats);
+  return stats;
+}
+
 export function capitalIntent(
   ship: ShipState,
   target: ShipState,
@@ -351,6 +426,7 @@ export function capitalIntent(
   projectiles: ProjectileState[] = [],
 ): FlightIntent {
   const flight = SHIP_DOCTRINES[ship.hullClass].flight;
+  const context = navigationContext(ships);
   let hasHostileDreadnought = false;
   let hasNonFighterEnemy = false;
   let formationWeaveCount = 0;
@@ -358,26 +434,38 @@ export function capitalIntent(
   let enemySumX = 0;
   let enemySumY = 0;
   let enemyCount = 0;
-  for (const peer of ships) {
-    if (!peer.isAlive) continue;
-    if (peer.team !== ship.team) {
-      // Bearing includes docked/debris enemies; pursuit's presence predicate does not.
-      enemySumX += peer.pos[0];
-      enemySumY += peer.pos[1];
-      enemyCount++;
-      hasHostileDreadnought ||= peer.hullClass === "dreadnought";
-      hasNonFighterEnemy ||= !peer.isDocked && !peer.isDebris && peer.hullClass !== "strike_craft";
-      continue;
+  if (context) {
+    const stats = getTeamCapitalStats(context, ship.team);
+    enemySumX = stats.enemySumX;
+    enemySumY = stats.enemySumY;
+    enemyCount = stats.enemyCount;
+    hasHostileDreadnought = stats.hasHostileDreadnought;
+    hasNonFighterEnemy = stats.hasNonFighterEnemy;
+    leader = flight.kind === "skirmish" ? stats.skirmishLeaders.get(ship.hullClass) : undefined;
+    formationWeaveCount =
+      stats.weaveCount - Number(flight.kind === "capital" && flight.formationWeave);
+  } else {
+    for (const peer of ships) {
+      if (!peer.isAlive) continue;
+      if (peer.team !== ship.team) {
+        // Bearing includes docked/debris enemies; pursuit's presence predicate does not.
+        enemySumX += peer.pos[0];
+        enemySumY += peer.pos[1];
+        enemyCount++;
+        hasHostileDreadnought ||= peer.hullClass === "dreadnought";
+        hasNonFighterEnemy ||= !peer.isDocked && !peer.isDebris && peer.hullClass !== "strike_craft";
+        continue;
+      }
+      if (
+        flight.kind === "skirmish" &&
+        peer.hullClass === ship.hullClass &&
+        (!leader || compareById(peer, leader) < 0)
+      )
+        leader = peer;
+      const peerDoctrine = SHIP_DOCTRINES[peer.hullClass].flight;
+      if (peer.id !== ship.id && peerDoctrine.kind === "capital" && peerDoctrine.formationWeave)
+        formationWeaveCount++;
     }
-    if (
-      flight.kind === "skirmish" &&
-      peer.hullClass === ship.hullClass &&
-      (!leader || compareById(peer, leader) < 0)
-    )
-      leader = peer;
-    const peerDoctrine = SHIP_DOCTRINES[peer.hullClass].flight;
-    if (peer.id !== ship.id && peerDoctrine.kind === "capital" && peerDoctrine.formationWeave)
-      formationWeaveCount++;
   }
   if (!withinPursuitTheater(ship, target, ships, hasNonFighterEnemy)) {
     ship.navigationTargetId = undefined;
@@ -427,8 +515,12 @@ export function capitalIntent(
     };
   }
   if (doctrine.kind === "skirmish") {
-    const tubes = ship.turrets.filter((t) => t.weapon.weaponType === "missile");
-    const salvo = salvoReload(tubes, ship.skirmishCycle?.lastSalvoShot);
+    missileTubesScratch.length = 0;
+    for (let i = 0; i < ship.turrets.length; i++) {
+      const turret = ship.turrets[i];
+      if (turret.weapon.weaponType === "missile") missileTubesScratch.push(turret);
+    }
+    const salvo = salvoReload(missileTubesScratch, ship.skirmishCycle?.lastSalvoShot);
     const slot = Number(ship.id.split("_").at(-1)) || 0;
     const leaderSlot = leader ? Number(leader.id.split("_").at(-1)) || 0 : slot;
     const cooperativeSide = leaderSlot % 2 === 0 ? 1 : -1;

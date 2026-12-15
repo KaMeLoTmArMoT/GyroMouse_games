@@ -27,7 +27,7 @@ import {
   vecScale,
   vecSub,
 } from "./math2d";
-import { navigationContext, prepareNavigationContext } from "./navigationContext";
+import { type NavigationContext, navigationContext, prepareNavigationContext } from "./navigationContext";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { fighterShieldWaypoint, fighterTacticalTick, findNavigationTarget } from "./shipNavigationSystem";
 import { flakThreatRadius } from "./shipProfiles";
@@ -91,6 +91,31 @@ export class FighterMissionSystem {
     }
   >();
 
+  private flakContext: NavigationContext | undefined;
+  private flakTime = -1;
+  private readonly flakByShip = new Map<ShipState, ShipState[]>();
+  private readonly projectileThreatPool: Array<{
+    vx: number;
+    vy: number;
+    rx: number;
+    ry: number;
+    horizon: number;
+  }> = [];
+  private readonly obstaclePool: Array<{
+    obstacle: ShipState;
+    capital: boolean;
+    relX: number;
+    relY: number;
+    distance: number;
+    clearance: number;
+    horizon: number;
+    flak: boolean;
+    flakDenialRadius: number;
+    flakFear: number;
+    pdRange: number;
+  }> = [];
+  private readonly peerPool: Array<{ dirX: number; dirY: number; distance: number }> = [];
+
   constructor(context: MissionContext, onEgress: (ship: ShipState) => void) {
     this.context = context;
     this.onEgress = onEgress;
@@ -101,6 +126,9 @@ export class FighterMissionSystem {
     this.wingsByTeam.clear();
     this.decisions = new WeakMap();
     this.steering = new WeakMap();
+    this.flakContext = undefined;
+    this.flakTime = -1;
+    this.flakByShip.clear();
   }
 
   getVisuals(): FighterWingVisual[] {
@@ -248,11 +276,13 @@ export class FighterMissionSystem {
     }
     const { timeElapsed, orders } = this.context;
     const reassess = new Set<ShipState>();
-    const flak = new Map<ShipState, ShipState[]>();
+    this.flakContext = navigation;
+    this.flakTime = timeElapsed;
+    this.flakByShip.clear();
     for (const ship of navigation.hulls.get("strike_craft") ?? aliveShips) {
       if (ship.hullClass !== "strike_craft") continue;
       const threats = hostileFlakThreats(ship, aliveShips);
-      flak.set(ship, threats);
+      this.flakByShip.set(ship, threats);
       const tick = fighterTacticalTick(
         ship,
         timeElapsed,
@@ -324,7 +354,9 @@ export class FighterMissionSystem {
       );
       const healthy = members.filter(
         (ship) =>
-          !this.needsCover(ship) && !ship.dogfightTargetId && (flak.get(ship)?.length ?? 0) < 2,
+          !this.needsCover(ship) &&
+          !ship.dogfightTargetId &&
+          (this.flakByShip.get(ship)?.length ?? 0) < 2,
       );
       const ready = healthy.filter(
         (ship) => vecDistance(ship.pos, this.rallySlot(wing, ship)) <= WING_RALLY_TOLERANCE,
@@ -354,7 +386,7 @@ export class FighterMissionSystem {
               (distance <= shieldEnvelopeRadius(target) + 75 ||
                 timeElapsed - (wing.engagementStarted ?? timeElapsed) >= 6)) ||
             (ship.maxSpeed > 0 &&
-              (flak.get(ship)?.length ?? 0) > 0 &&
+              (this.flakByShip.get(ship)?.length ?? 0) > 0 &&
               target.hullClass === "corvette" &&
               (timeElapsed - (wing.engagementStarted ?? timeElapsed) >= 1.5 ||
                 vecDot(vecSub(target.pos, ship.pos), rotatePoint([1, 0], ship.heading)) < 0))
@@ -406,7 +438,7 @@ export class FighterMissionSystem {
           ship,
           this.needsCover(ship)
             ? "recover"
-            : (flak.get(ship)?.length ?? 0) >= 2
+            : (this.flakByShip.get(ship)?.length ?? 0) >= 2
               ? "egress"
               : ship.dogfightTargetId
                 ? "intercept"
@@ -424,7 +456,11 @@ export class FighterMissionSystem {
     aliveShips: ShipState[],
   ): { heading: number; speed: number } {
     const { timeElapsed, projectiles } = this.context;
-    const threats = hostileFlakThreats(ship, aliveShips);
+    const navigation = navigationContext(aliveShips) ?? prepareNavigationContext(aliveShips);
+    const threats =
+      this.flakContext === navigation && this.flakTime === timeElapsed
+        ? (this.flakByShip.get(ship) ?? hostileFlakThreats(ship, aliveShips))
+        : hostileFlakThreats(ship, aliveShips);
     if (threats.length >= 2 || (threats.length && ship.fighterPhase === "intercept")) {
       ship.dogfightTargetId = undefined;
       this.setPhase(ship, "egress");
@@ -438,7 +474,6 @@ export class FighterMissionSystem {
     const previous = this.steering.get(ship);
     if (previous && previous.tick === tick && previous.phase === phase) return previous;
     // Safe haven management retains shield health, distance, and occupancy scoring.
-    const navigation = navigationContext(aliveShips) ?? prepareNavigationContext(aliveShips);
     let safeHaven =
       ship.safeHavenId !== undefined && ship.safeHavenId !== null
         ? navigation.byId.get(ship.safeHavenId)
@@ -568,63 +603,110 @@ export class FighterMissionSystem {
     // Score reachable trajectories rather than hypothetical instant maximum-speed turns.
     const SECTORS = 16;
     const candidateSpeed = Math.min(attackSpeed, vecDistance([0, 0], ship.velocity) + 120);
-    const projectileThreats = projectiles
-      .filter(
-        (p) =>
-          p.ownerTeam !== ship.team &&
-          (p.weaponType === "missile" || p.weaponType === "railgun") &&
-          p.hp > 0 &&
-          p.lifetime > 0 &&
-          vecDistance(ship.pos, p.pos) <= 650,
+    let projectileThreatCount = 0;
+    for (let i = 0; i < projectiles.length; i++) {
+      const p = projectiles[i];
+      if (
+        p.ownerTeam === ship.team ||
+        (p.weaponType !== "missile" && p.weaponType !== "railgun") ||
+        p.hp <= 0 ||
+        p.lifetime <= 0
       )
-      .map((p) => ({
-        velocity: p.velocity,
-        relative: vecSub(ship.pos, p.pos),
-        horizon: Math.min(2, p.lifetime),
-      }));
+        continue;
+      const rx = ship.pos[0] - p.pos[0];
+      const ry = ship.pos[1] - p.pos[1];
+      if (Math.abs(rx) > 650 || Math.abs(ry) > 650 || Math.hypot(rx, ry) > 650) continue;
+      let entry = this.projectileThreatPool[projectileThreatCount];
+      if (!entry) {
+        entry = { vx: 0, vy: 0, rx: 0, ry: 0, horizon: 0 };
+        this.projectileThreatPool.push(entry);
+      }
+      entry.vx = p.velocity[0];
+      entry.vy = p.velocity[1];
+      entry.rx = rx;
+      entry.ry = ry;
+      entry.horizon = Math.min(2, p.lifetime);
+      projectileThreatCount++;
+    }
     const craftRadius = shieldEnvelopeRadius(ship);
     const projectileMargin = 75 * tactics.margin;
-    const obstacles = aliveShips
-      .filter(
-        (s) =>
-          isCombatAlive(s) &&
-          s.id !== ship.id &&
-          !(s.team === ship.team && s.hullClass === "strike_craft") &&
-          (s.pos[0] - ship.pos[0]) ** 2 + (s.pos[1] - ship.pos[1]) ** 2 <=
-            Math.max(800, flakThreatRadius(s)) ** 2,
-      )
-      .map((obstacle) => {
-        const capital = isCapitalShip(obstacle);
-        const missionTarget = liningUp && obstacle.id === target.id;
-        return {
-          obstacle,
-          capital,
-          relative: vecSub(obstacle.pos, ship.pos),
-          distance: vecDistance(ship.pos, obstacle.pos),
-          clearance:
-            craftRadius + shieldEnvelopeRadius(obstacle) + (missionTarget ? 20 : capital ? 95 : 40),
-          horizon: missionTarget ? 0.25 : 1,
-          flak: obstacle.team !== ship.team && obstacle.hullClass === "corvette",
-          flakDenialRadius: Math.max(0, flakThreatRadius(obstacle) - obstacle.size * 3),
-          flakFear:
-            obstacle.team !== ship.team && obstacle.hullClass === "corvette"
-              ? swarmFlakFear(ship, obstacle, aliveShips)
-              : 1,
-          pdRange:
-            obstacle.team !== ship.team &&
-            (phase === "staging" || phase === "rejoin" || phase === "recover")
-              ? Math.max(
-                  0,
-                  ...obstacle.turrets
-                    .filter((t) => t.weapon.weaponType === "point_defense")
-                    .map((t) => t.weapon.range + 80),
-                )
-              : 0,
-        };
-      });
-    const peers: Array<{ direction: Vector2; distance: number }> = [];
     const preparedGrid = navigation.separationGrid;
     const grid = preparedGrid.ships === aliveShips ? preparedGrid : undefined;
+    let maxObstacleRadius = 800;
+    if (grid) {
+      const corvettes = navigation.hulls.get("corvette");
+      if (corvettes) {
+        for (let i = 0; i < corvettes.length; i++) {
+          const r = flakThreatRadius(corvettes[i]);
+          if (r > maxObstacleRadius) maxObstacleRadius = r;
+        }
+      }
+      grid.query(ship, maxObstacleRadius);
+    }
+    const checkPd = phase === "staging" || phase === "rejoin" || phase === "recover";
+    let obstacleCount = 0;
+    for (
+      let index = grid ? grid.nextIndex(0) : 0;
+      index < aliveShips.length;
+      index = grid ? grid.nextIndex(index + 1) : index + 1
+    ) {
+      const obstacle = aliveShips[index];
+      if (
+        !isCombatAlive(obstacle) ||
+        obstacle.id === ship.id ||
+        (obstacle.team === ship.team && obstacle.hullClass === "strike_craft")
+      )
+        continue;
+      const relX = obstacle.pos[0] - ship.pos[0];
+      const relY = obstacle.pos[1] - ship.pos[1];
+      const flakRadius = flakThreatRadius(obstacle);
+      const limit = Math.max(800, flakRadius);
+      if (relX * relX + relY * relY > limit * limit) continue;
+      const capital = isCapitalShip(obstacle);
+      const missionTarget = liningUp && obstacle.id === target.id;
+      const isFlakCorvette = obstacle.team !== ship.team && obstacle.hullClass === "corvette";
+      let pdRange = 0;
+      if (checkPd && obstacle.team !== ship.team) {
+        for (let tIdx = 0; tIdx < obstacle.turrets.length; tIdx++) {
+          const t = obstacle.turrets[tIdx];
+          if (t.weapon.weaponType === "point_defense") {
+            const range = t.weapon.range + 80;
+            if (range > pdRange) pdRange = range;
+          }
+        }
+      }
+      let entry = this.obstaclePool[obstacleCount];
+      if (!entry) {
+        entry = {
+          obstacle,
+          capital: false,
+          relX: 0,
+          relY: 0,
+          distance: 0,
+          clearance: 0,
+          horizon: 1,
+          flak: false,
+          flakDenialRadius: 0,
+          flakFear: 1,
+          pdRange: 0,
+        };
+        this.obstaclePool.push(entry);
+      }
+      entry.obstacle = obstacle;
+      entry.capital = capital;
+      entry.relX = relX;
+      entry.relY = relY;
+      entry.distance = Math.hypot(relX, relY);
+      entry.clearance =
+        craftRadius + shieldEnvelopeRadius(obstacle) + (missionTarget ? 20 : capital ? 95 : 40);
+      entry.horizon = missionTarget ? 0.25 : 1;
+      entry.flak = isFlakCorvette;
+      entry.flakDenialRadius = Math.max(0, flakRadius - obstacle.size * 3);
+      entry.flakFear = isFlakCorvette ? swarmFlakFear(ship, obstacle, aliveShips) : 1;
+      entry.pdRange = pdRange;
+      obstacleCount++;
+    }
+    let peerCount = 0;
     grid?.query(ship, FIGHTER_CLEARANCE);
     for (
       let index = grid ? grid.nextIndex(0) : 0;
@@ -640,9 +722,24 @@ export class FighterMissionSystem {
         peer.hullClass !== "strike_craft"
       )
         continue;
-      const distance = vecDistance(peer.pos, ship.pos);
+      const dx = peer.pos[0] - ship.pos[0];
+      const dy = peer.pos[1] - ship.pos[1];
+      const distance = Math.hypot(dx, dy);
       if (distance >= FIGHTER_CLEARANCE) continue;
-      peers.push({ direction: vecNormalize(vecSub(peer.pos, ship.pos)), distance });
+      let entry = this.peerPool[peerCount];
+      if (!entry) {
+        entry = { dirX: 0, dirY: 0, distance: 0 };
+        this.peerPool.push(entry);
+      }
+      if (distance < 1e-6) {
+        entry.dirX = 0;
+        entry.dirY = 0;
+      } else {
+        entry.dirX = dx / distance;
+        entry.dirY = dy / distance;
+      }
+      entry.distance = distance;
+      peerCount++;
     }
     let bestSector = ship.lastSelectedSector ?? 0;
     let maxScore = -Infinity;
@@ -666,15 +763,15 @@ export class FighterMissionSystem {
           ? Math.cos(sectorAngle) * intentDir[0] + Math.sin(sectorAngle) * intentDir[1]
           : candidateX * intentDir[0] + candidateY * intentDir[1];
       let dangerScore = 0;
-      for (const p of projectileThreats) {
-        const r = p.relative;
-        const ux = velocityX - p.velocity[0];
-        const uy = velocityY - p.velocity[1];
+      for (let i = 0; i < projectileThreatCount; i++) {
+        const p = this.projectileThreatPool[i];
+        const ux = velocityX - p.vx;
+        const uy = velocityY - p.vy;
         const uSq = ux * ux + uy * uy + 1e-4;
         const horizon = p.horizon;
-        const tStar = clamp(-(r[0] * ux + r[1] * uy) / uSq, 0, horizon);
-        const rx = r[0] + ux * tStar;
-        const ry = r[1] + uy * tStar;
+        const tStar = clamp(-(p.rx * ux + p.ry * uy) / uSq, 0, horizon);
+        const rx = p.rx + ux * tStar;
+        const ry = p.ry + uy * tStar;
         const dStar = Math.sqrt(rx * rx + ry * ry);
         if (tStar > 0.04 && dStar < projectileMargin) {
           const missileDanger =
@@ -682,17 +779,18 @@ export class FighterMissionSystem {
           dangerScore += missileDanger;
         }
       }
-      for (const entry of obstacles) {
-        const { obstacle, relative, capital, clearance, horizon, pdRange } = entry;
+      for (let i = 0; i < obstacleCount; i++) {
+        const entry = this.obstaclePool[i];
+        const { obstacle, relX, relY, capital, clearance, horizon, pdRange } = entry;
         const vx = obstacle.velocity[0] - velocityX;
         const vy = obstacle.velocity[1] - velocityY;
         const t = clamp(
-          -(relative[0] * vx + relative[1] * vy) / Math.max(1, vx * vx + vy * vy),
+          -(relX * vx + relY * vy) / Math.max(1, vx * vx + vy * vy),
           0,
           horizon,
         );
-        const dx = relative[0] + vx * t;
-        const dy = relative[1] + vy * t;
+        const dx = relX + vx * t;
+        const dy = relY + vy * t;
         const distance = t === 0 ? entry.distance : Math.sqrt(dx * dx + dy * dy);
         if (distance < clearance) dangerScore += (capital ? 14 : 6) * (1 - distance / clearance);
         if (distance < pdRange) dangerScore += 3 * (1 - distance / pdRange);
@@ -704,9 +802,10 @@ export class FighterMissionSystem {
       }
       if (dangerScore > maxDangerObserved) maxDangerObserved = dangerScore;
       let congestionScore = 0;
-      for (const peer of peers) {
+      for (let i = 0; i < peerCount; i++) {
+        const peer = this.peerPool[i];
         const peerDist = peer.distance;
-        const headingTowardPeer = candidateX * peer.direction[0] + candidateY * peer.direction[1];
+        const headingTowardPeer = candidateX * peer.dirX + candidateY * peer.dirY;
         if (headingTowardPeer > 0)
           congestionScore += headingTowardPeer * (1 - peerDist / FIGHTER_CLEARANCE) * 1.8;
       }

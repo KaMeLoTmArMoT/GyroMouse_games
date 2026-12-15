@@ -130,6 +130,9 @@ export function rescueRouteRisk(ship: ShipState, target: ShipState, ships: ShipS
   return risk;
 }
 
+const flagshipCountsScratch = new Map<string, number>();
+const escortScratch: ShipState[] = [];
+
 export function supportVelocity(
   ship: ShipState,
   ships: ShipState[],
@@ -138,34 +141,60 @@ export function supportVelocity(
   const doctrine = SHIP_DOCTRINES[ship.hullClass].flight;
   if (doctrine.kind !== "support") return [0, 0];
   const context = navigationContext(ships);
-  const allies = rescueTarget
-    ? []
-    : (context?.teams.get(ship.team) ?? ships).filter(
-        (peer) =>
-          isCombatAlive(peer) &&
-          peer.team === ship.team &&
-          peer.id !== ship.id &&
-          peer.hullClass !== "tender" &&
-          (isCapitalShip(peer) || rescueRouteRisk(ship, peer, ships) < 1.5) &&
-          (peer.hullClass !== "strike_craft" || peer.shieldCurrent < peer.shieldMax),
-      );
-  const anchor =
-    rescueTarget ??
-    allies.sort(
-      (a, b) =>
-        Number(isCapitalShip(b)) - Number(isCapitalShip(a)) ||
-        Number(b.id === ship.flagshipId) - Number(a.id === ship.flagshipId) ||
-        Number(b.shieldCurrent < b.shieldMax) - Number(a.shieldCurrent < a.shieldMax) ||
-        vecDistance(ship.pos, a.pos) - vecDistance(ship.pos, b.pos) ||
-        compareById(a, b),
-    )[0];
-  const enemies = (context?.teamEnemies.get(ship.team) ?? ships)
-    .filter((peer) => peer.isAlive && peer.team !== ship.team)
-    .sort(
-      (a, b) =>
-        vecDistance(ship.pos, a.pos) - vecDistance(ship.pos, b.pos) || compareById(a, b),
-    );
-  const threat = enemies[0];
+  let anchor: ShipState | undefined = rescueTarget;
+  if (!anchor) {
+    const teamAllies = context?.teams.get(ship.team) ?? ships;
+    let bestIsCapital = false;
+    let bestIsFlagship = false;
+    let bestShieldDamaged = false;
+    let bestDist = Infinity;
+    for (let i = 0; i < teamAllies.length; i++) {
+      const peer = teamAllies[i];
+      if (
+        !isCombatAlive(peer) ||
+        peer.team !== ship.team ||
+        peer.id === ship.id ||
+        peer.hullClass === "tender" ||
+        (peer.hullClass === "strike_craft" && peer.shieldCurrent >= peer.shieldMax)
+      )
+        continue;
+      const peerIsCapital = isCapitalShip(peer);
+      if (!peerIsCapital) {
+        if (bestIsCapital) continue;
+        if (rescueRouteRisk(ship, peer, ships) >= 1.5) continue;
+      }
+      const peerIsFlagship = peer.id === ship.flagshipId;
+      const peerShieldDamaged = peer.shieldCurrent < peer.shieldMax;
+      const peerDist = vecDistance(ship.pos, peer.pos);
+      let better = !anchor;
+      if (!better && anchor) {
+        if (peerIsCapital !== bestIsCapital) better = peerIsCapital;
+        else if (peerIsFlagship !== bestIsFlagship) better = peerIsFlagship;
+        else if (peerShieldDamaged !== bestShieldDamaged) better = peerShieldDamaged;
+        else if (peerDist !== bestDist) better = peerDist < bestDist;
+        else better = compareById(peer, anchor) < 0;
+      }
+      if (better) {
+        anchor = peer;
+        bestIsCapital = peerIsCapital;
+        bestIsFlagship = peerIsFlagship;
+        bestShieldDamaged = peerShieldDamaged;
+        bestDist = peerDist;
+      }
+    }
+  }
+  const teamEnemies = context?.teamEnemies.get(ship.team) ?? ships;
+  let threat: ShipState | undefined;
+  let threatDist = Infinity;
+  for (let i = 0; i < teamEnemies.length; i++) {
+    const peer = teamEnemies[i];
+    if (!peer.isAlive || peer.team === ship.team) continue;
+    const dist = vecDistance(ship.pos, peer.pos);
+    if (!threat || dist < threatDist || (dist === threatDist && compareById(peer, threat) < 0)) {
+      threat = peer;
+      threatDist = dist;
+    }
+  }
   const isolated = !anchor;
   const damaged = ship.hullCurrent / ship.hullMax < (doctrine.retreat.hullRatio ?? 0);
   if (
@@ -336,25 +365,27 @@ export function escortVelocity(
     (s) => isCombatAlive(s) && s.team === ship.team && s.id === ship.flagshipId && isCapitalShip(s),
   );
   if (!anchor) {
-    const flagshipCounts = new Map<string, number>();
-    for (const peer of allies) {
-      if (peer.flagshipId !== undefined)
-        flagshipCounts.set(peer.flagshipId, (flagshipCounts.get(peer.flagshipId) ?? 0) + 1);
+    flagshipCountsScratch.clear();
+    for (let i = 0; i < allies.length; i++) {
+      const peer = allies[i];
+      if (peer.flagshipId !== undefined) {
+        flagshipCountsScratch.set(
+          peer.flagshipId,
+          (flagshipCountsScratch.get(peer.flagshipId) ?? 0) + 1,
+        );
+      }
     }
-    const capitals = allies.filter(
-      (s) =>
-        isCombatAlive(s) &&
-        s.team === ship.team &&
-        (s.hullClass === "carrier" ||
-          s.hullClass === "battleship" ||
-          s.hullClass === "dreadnought" ||
-          s.hullClass === "cruiser"),
-    );
-    capitals.sort(
-      (a, b) =>
-        (flagshipCounts.get(a.id) ?? 0) - (flagshipCounts.get(b.id) ?? 0) || compareById(a, b),
-    );
-    anchor = capitals[0];
+    const candidateCapitals = context?.anchorsByTeam.get(ship.team) ?? allies;
+    let bestCount = Infinity;
+    for (let i = 0; i < candidateCapitals.length; i++) {
+      const s = candidateCapitals[i];
+      if (!isCombatAlive(s) || s.team !== ship.team || !isCapitalShip(s)) continue;
+      const count = flagshipCountsScratch.get(s.id) ?? 0;
+      if (!anchor || count < bestCount || (count === bestCount && compareById(s, anchor) < 0)) {
+        anchor = s;
+        bestCount = count;
+      }
+    }
     ship.flagshipId = anchor?.id;
   }
   const pack = corvetteWolfpack(ship, ships);
@@ -443,17 +474,28 @@ export function escortVelocity(
 export function fleetDefenseAnchor(ship: ShipState, ships: ShipState[]): ShipState | undefined {
   const context = navigationContext(ships);
   if (context) return context.anchors.get(ship);
-  return ships
-    .filter(
-      (peer) =>
-        isCombatAlive(peer) && peer.team === ship.team && peer.id !== ship.id && isCapitalShip(peer),
-    )
-    .sort(
-      (a, b) =>
-        Number(b.id === ship.flagshipId) - Number(a.id === ship.flagshipId) ||
-        vecDistance(ship.pos, a.pos) - vecDistance(ship.pos, b.pos) ||
-        compareById(a, b),
-    )[0];
+  let best: ShipState | undefined;
+  let bestIsFlagship = false;
+  let bestDist = Infinity;
+  for (let i = 0; i < ships.length; i++) {
+    const peer = ships[i];
+    if (!isCombatAlive(peer) || peer.team !== ship.team || peer.id === ship.id || !isCapitalShip(peer))
+      continue;
+    const isFlagship = peer.id === ship.flagshipId;
+    const dist = vecDistance(ship.pos, peer.pos);
+    let better = !best;
+    if (!better && best) {
+      if (isFlagship !== bestIsFlagship) better = isFlagship;
+      else if (dist !== bestDist) better = dist < bestDist;
+      else better = compareById(peer, best) < 0;
+    }
+    if (better) {
+      best = peer;
+      bestIsFlagship = isFlagship;
+      bestDist = dist;
+    }
+  }
+  return best;
 }
 
 export function withinPursuitTheater(
@@ -500,27 +542,34 @@ export function corvetteWolfpack(ship: ShipState, ships: ShipState[]): ShipState
   const cached = context?.packs.get(ship);
   if (cached) return cached;
   const anchor = fleetDefenseAnchor(ship, ships);
-  const escorts = (context?.teams.get(ship.team) ?? ships)
-    .filter(
-      (peer) =>
-        isCombatAlive(peer) &&
-        peer.team === ship.team &&
-        peer.hullClass === "corvette" &&
-        (!anchor ||
-          (fleetDefenseAnchor(peer, ships)?.id === anchor.id &&
-            vecDistance(peer.pos, anchor.pos) <= 900)),
-    )
-    .sort(compareById);
+  const teamAllies = context?.teams.get(ship.team) ?? ships;
+  escortScratch.length = 0;
+  for (let i = 0; i < teamAllies.length; i++) {
+    const peer = teamAllies[i];
+    if (
+      isCombatAlive(peer) &&
+      peer.team === ship.team &&
+      peer.hullClass === "corvette" &&
+      (!anchor ||
+        (fleetDefenseAnchor(peer, ships)?.id === anchor.id &&
+          vecDistance(peer.pos, anchor.pos) <= 900))
+    ) {
+      escortScratch.push(peer);
+    }
+  }
+  if (!context) escortScratch.sort(compareById);
   // Reserve one local picket per capital; split remaining pilots into balanced pairs/triples.
-  const hunters = anchor ? escorts.slice(1) : escorts;
-  const index = hunters.indexOf(ship);
-  if (index < 0 || hunters.length < 2) return [];
-  const groups = Math.ceil(hunters.length / 3);
+  const start = anchor ? 1 : 0;
+  const hunterCount = escortScratch.length - start;
+  const index = escortScratch.indexOf(ship, start);
+  if (index < start || hunterCount < 2) return [];
+  const relativeIndex = index - start;
+  const groups = Math.ceil(hunterCount / 3);
   let offset = 0;
   for (let group = 0; group < groups; group++) {
-    const size = Math.ceil((hunters.length - offset) / (groups - group));
-    if (index < offset + size) {
-      const pack = hunters.slice(offset, offset + size);
+    const size = Math.ceil((hunterCount - offset) / (groups - group));
+    if (relativeIndex < offset + size) {
+      const pack = escortScratch.slice(start + offset, start + offset + size);
       if (context) for (const peer of pack) context.packs.set(peer, pack);
       return pack;
     }

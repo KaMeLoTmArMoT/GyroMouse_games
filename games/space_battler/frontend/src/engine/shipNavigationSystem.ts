@@ -833,7 +833,21 @@ export function updateShipNavigation(
   // Wings can cross another capital's shield while intercepting or rejoining.
   // Preserve tangential flight, but bound closing speed by the remaining clearance.
   if (ship.hullClass === "strike_craft") {
-    for (const capital of aliveShips) {
+    const preparedGrid = navigationContext(aliveShips)?.separationGrid;
+    const grid = preparedGrid?.ships === aliveShips ? preparedGrid : undefined;
+    const neighborhoodRadius = grid
+      ? grid.maxObstacleBound() +
+        shieldEnvelopeRadius(ship) +
+        ship.size * 3 +
+        0.5 * (Math.hypot(controlledX, controlledY) + grid.maxSpeedBound())
+      : 0;
+    grid?.query(ship, neighborhoodRadius);
+    for (
+      let index = grid ? grid.nextIndex(0) : 0;
+      index < aliveShips.length;
+      index = grid ? grid.nextIndex(index + 1) : index + 1
+    ) {
+      const capital = aliveShips[index];
       if (!capital.isAlive || !isCapitalShip(capital)) continue;
       const dx = capital.pos[0] - ship.pos[0];
       const dy = capital.pos[1] - ship.pos[1];
