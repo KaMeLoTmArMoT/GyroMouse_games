@@ -1,4 +1,5 @@
 import type { ShipState, Vector2 } from "../types/combat";
+import { limitVelocity } from "./flightBehaviors";
 
 export const BATTLE_MAPS = [
   { id: "empty_void", label: "Empty Void", description: "Open Space" },
@@ -164,12 +165,22 @@ export function resolveMapContacts(
       const distance = Math.hypot(dx, dy);
       const nx = distance > 1e-6 ? dx / distance : 1;
       const ny = distance > 1e-6 ? dy / distance : 0;
+      const preSpeed = Math.hypot(ship.velocity[0], ship.velocity[1]);
       const vx = ship.velocity[0] - obstacle.velocity[0];
       const vy = ship.velocity[1] - obstacle.velocity[1];
       const normal = vx * nx + vy * ny;
       const outward = normal < 0 ? -normal * 0.2 : normal;
       ship.velocity[0] = obstacle.velocity[0] + (vx - normal * nx) * 0.98 + outward * nx;
       ship.velocity[1] = obstacle.velocity[1] + (vy - normal * ny) * 0.98 + outward * ny;
+      if (ship.isAlive && !ship.isDebris) {
+        const maxSpeed = Math.max(
+          preSpeed,
+          ship.maxSpeed * (ship.hullClass === "tender" ? 1.35 : 1),
+        );
+        const clamped = limitVelocity(ship.velocity, maxSpeed);
+        ship.velocity[0] = clamped[0];
+        ship.velocity[1] = clamped[1];
+      }
       ship.pos[0] =
         obstacle.pos[0] +
         nx * (clearance + 0.01) +

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { ARENA_RADIUS } from "../src/engine/arenaBoundary";
 import {
   circleContactFraction,
   createMapObstacles,
   mapObstacleHitFraction,
+  resolveMapContacts,
 } from "../src/engine/battleMaps";
 import {
   FighterMissionSystem,
@@ -1047,5 +1049,67 @@ describe("scout recon navigation", () => {
     soloScout.pos = [780, 0];
     const soloVel = scoutVelocity(soloScout, enemy, [soloScout, enemy], safeRadius);
     expect(Math.abs(soloVel[1])).toBeGreaterThan(Math.abs(soloVel[0]) * 2);
+  });
+
+  it("keeps scout speed within maxSpeed and stays inside ARENA_RADIUS over 600 ticks", () => {
+    const sim = new ClientCombatSimulation();
+    const scout = wave9Ship("scout", "sc_sim", -600, 0);
+    const enemy = wave9Ship("battleship", "en_sim", 600, 1);
+    enemy.turrets = [];
+    sim.addShip(scout);
+    sim.addShip(enemy);
+
+    let maxObservedSpeed = 0;
+    let maxObservedRadius = 0;
+    let ticksRun = 0;
+    for (let tick = 0; tick < 600; tick++) {
+      sim.update(1 / 60);
+      if (!scout.isAlive) break;
+      ticksRun++;
+      const speed = Math.hypot(scout.velocity[0], scout.velocity[1]);
+      const radius = Math.hypot(scout.pos[0], scout.pos[1]);
+      if (speed > maxObservedSpeed) maxObservedSpeed = speed;
+      if (radius > maxObservedRadius) maxObservedRadius = radius;
+    }
+
+    expect(ticksRun).toBe(600);
+    expect(maxObservedSpeed).toBeLessThanOrEqual(scout.maxSpeed + 1e-3);
+    expect(maxObservedRadius).toBeLessThan(ARENA_RADIUS);
+  });
+
+  it("clamps scout speed to maxSpeed after colliding with a battleship or moving MapObstacle", () => {
+    const sim = new ClientCombatSimulation();
+    const scout = wave9Ship("scout", "sc_col", 0, 0);
+    expect(scout.maxSpeed).toBe(185);
+    const battleship = wave9Ship("battleship", "bb_col", 0, 1);
+    battleship.turrets = [];
+    // Tangential scout velocity + closing battleship impulse would exceed maxSpeed without clamping.
+    scout.pos = [0, 0];
+    scout.velocity = [0, scout.maxSpeed];
+    battleship.pos = [scout.size + battleship.size - 2, 0];
+    battleship.velocity = [-80, 0];
+    sim.addShip(scout);
+    sim.addShip(battleship);
+
+    sim.update(1 / 60);
+    const shipCollisionSpeed = Math.hypot(scout.velocity[0], scout.velocity[1]);
+    expect(shipCollisionSpeed).toBeLessThanOrEqual(scout.maxSpeed + 1e-3);
+
+    // Moving MapObstacle tangential + normal impulse should also stay clamped to maxSpeed.
+    const obstacle = createMapObstacles("drifting_field")[0];
+    expect(obstacle).toBeDefined();
+    obstacle.previousPos = [0, 0];
+    obstacle.pos = [10, 0];
+    obstacle.velocity = [600, 0];
+    scout.pos = [obstacle.pos[0] + obstacle.radius + scout.size - 1, 0];
+    scout.velocity = [0, scout.maxSpeed];
+    resolveMapContacts(
+      [scout],
+      [obstacle],
+      new Map([[scout.id, [scout.pos[0], scout.pos[1]]]]),
+      1 / 60,
+    );
+    const mapCollisionSpeed = Math.hypot(scout.velocity[0], scout.velocity[1]);
+    expect(mapCollisionSpeed).toBeLessThanOrEqual(scout.maxSpeed + 1e-3);
   });
 });

@@ -1,6 +1,7 @@
 import type { ShipState, Vector2 } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
 import { sharesCarrierCorridor } from "./carrierHangar";
+import { limitVelocity } from "./flightBehaviors";
 import { vecAdd, vecDistance, vecDot, vecNormalize, vecScale, vecSub } from "./math2d";
 import {
   activeShieldRadius,
@@ -259,6 +260,18 @@ export class CollisionContactSolver {
         if (closingSpeed < 0) {
           a.velocity = vecSub(a.velocity, vecScale(normal, closingSpeed * pushRatioA));
           b.velocity = vecAdd(b.velocity, vecScale(normal, closingSpeed * pushRatioB));
+          if (pushRatioA > 0 && a.isAlive && !a.isDebris) {
+            a.velocity = limitVelocity(
+              a.velocity,
+              a.maxSpeed * (a.hullClass === "tender" ? 1.35 : 1),
+            );
+          }
+          if (pushRatioB > 0 && b.isAlive && !b.isDebris) {
+            b.velocity = limitVelocity(
+              b.velocity,
+              b.maxSpeed * (b.hullClass === "tender" ? 1.35 : 1),
+            );
+          }
         }
         // Immediate hull exclusion; soft pressure shares one per-ship budget each tick.
         const hullCorrection = Math.max(0, hullClearance - d);
