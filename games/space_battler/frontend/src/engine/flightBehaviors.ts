@@ -520,6 +520,11 @@ function torpedoEscape(
   side: number,
   velocity: Vector2,
   time: number,
+  projectileGrid?: ReturnType<typeof navigationContext> extends infer T
+    ? T extends { projectileGrid: infer G }
+      ? G
+      : never
+    : never,
 ): Vector2 {
   const skirmisher = ship.hullClass === "missile_frigate";
   const retained = skirmisher && (ship.escapeUntil ?? 0) > time;
@@ -527,8 +532,30 @@ function torpedoEscape(
   let velX = velocity[0];
   let velY = velocity[1];
   let escaping = false;
-  const escapeRadiusSquared = (activeShieldRadius(ship) + 25) ** 2;
-  for (const missile of projectiles) {
+  const escapeRadius = activeShieldRadius(ship) + 25;
+  const escapeRadiusSquared = escapeRadius ** 2;
+  let useGrid = false;
+  if (projectileGrid && !retained && projectiles.length >= 64) {
+    projectileGrid.ensureBuilt(projectiles);
+    const maxHorizon = skirmisher ? 2 : 1.5;
+    if (
+      !projectileGrid.queryBounds(
+        ship.pos[0],
+        ship.pos[1],
+        escapeRadius + (Math.abs(ship.velocity[0]) + projectileGrid.maxVelX) * maxHorizon,
+        escapeRadius + (Math.abs(ship.velocity[1]) + projectileGrid.maxVelY) * maxHorizon,
+      )
+    ) {
+      return velocity;
+    }
+    useGrid = true;
+  }
+  for (
+    let index = useGrid ? projectileGrid!.nextIndex(0) : 0;
+    index < projectiles.length;
+    index = useGrid ? projectileGrid!.nextIndex(index + 1) : index + 1
+  ) {
+    const missile = projectiles[index];
     if (
       missile.ownerTeam === ship.team ||
       missile.weaponType !== "missile" ||
@@ -586,6 +613,7 @@ export function OrdnanceAvoidanceBlock(
   mode: "corridor" | "torpedo" = "corridor",
   velocity: Vector2 = [0, 0],
 ): Vector2 {
+  const nav = navigationContext(ships);
   if (mode === "torpedo")
     return torpedoEscape(
       ship,
@@ -593,6 +621,7 @@ export function OrdnanceAvoidanceBlock(
       ship.skirmishCycle?.side ?? ship.broadsideSide ?? 1,
       velocity,
       time,
+      nav?.projectileGrid,
     );
   let avoidanceX = 0;
   let avoidanceY = 0;
@@ -601,7 +630,8 @@ export function OrdnanceAvoidanceBlock(
   let closestBeam = Infinity;
   const beamVulnerable = ship.hullClass === "corvette" || ship.hullClass === "strike_craft";
   const strikeCraft = ship.hullClass === "strike_craft";
-  const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
+  const enemies =
+    nav?.spinalOrBeamEnemiesByTeam.get(ship.team) ?? nav?.teamEnemies.get(ship.team) ?? ships;
   for (const enemy of enemies) {
     if (!enemy.isAlive || enemy.team === ship.team) continue;
     const forwardX = Math.cos(enemy.heading);
@@ -665,36 +695,56 @@ export function OrdnanceAvoidanceBlock(
   }
   const escapeRadius = ship.size + 45;
   const escapeRadiusSquared = escapeRadius ** 2;
-  for (const p of projectiles) {
-    if (
-      p.ownerTeam === ship.team ||
-      (p.weaponType !== "railgun" && !(strikeCraft && p.weaponType === "missile")) ||
-      p.hp <= 0 ||
-      p.lifetime <= 0
-    )
-      continue;
-    const relX = ship.pos[0] - p.pos[0];
-    const relY = ship.pos[1] - p.pos[1];
-    const vx = ship.velocity[0] - p.velocity[0];
-    const vy = ship.velocity[1] - p.velocity[1];
-    const horizon = Math.min(1.5, p.lifetime);
-    // Bound the swept approach per axis; distant fast incoming shots remain eligible.
-    if (
-      Math.abs(relX) > escapeRadius + Math.abs(vx) * horizon ||
-      Math.abs(relY) > escapeRadius + Math.abs(vy) * horizon
-    )
-      continue;
-    const t = clamp(-(relX * vx + relY * vy) / Math.max(1, vx * vx + vy * vy), 0, horizon);
-    const closestX = relX + vx * t;
-    const closestY = relY + vy * t;
-    if (closestX * closestX + closestY * closestY > escapeRadiusSquared) continue;
-    const speed = Math.sqrt(p.velocity[0] * p.velocity[0] + p.velocity[1] * p.velocity[1]);
-    const lateralX = -(speed < 1e-6 ? 0 : p.velocity[1] / speed);
-    const lateralY = speed < 1e-6 ? 0 : p.velocity[0] / speed;
-    const side = Math.sign(relX * lateralX + relY * lateralY) || ship.escapeSide || 1;
-    const strength = side * ship.maxSpeed * 2;
-    avoidanceX += lateralX * strength;
-    avoidanceY += lateralY * strength;
+  const projectileGrid = nav?.projectileGrid;
+  let useGrid = false;
+  let runProjectileScan = projectiles.length > 0;
+  if (projectileGrid && runProjectileScan && projectiles.length >= 64) {
+    projectileGrid.ensureBuilt(projectiles);
+    runProjectileScan = projectileGrid.queryBounds(
+      ship.pos[0],
+      ship.pos[1],
+      escapeRadius + (Math.abs(ship.velocity[0]) + projectileGrid.maxVelX) * 1.5,
+      escapeRadius + (Math.abs(ship.velocity[1]) + projectileGrid.maxVelY) * 1.5,
+    );
+    useGrid = true;
+  }
+  if (runProjectileScan) {
+    for (
+      let index = useGrid ? projectileGrid!.nextIndex(0) : 0;
+      index < projectiles.length;
+      index = useGrid ? projectileGrid!.nextIndex(index + 1) : index + 1
+    ) {
+      const p = projectiles[index];
+      if (
+        p.ownerTeam === ship.team ||
+        (p.weaponType !== "railgun" && !(strikeCraft && p.weaponType === "missile")) ||
+        p.hp <= 0 ||
+        p.lifetime <= 0
+      )
+        continue;
+      const relX = ship.pos[0] - p.pos[0];
+      const relY = ship.pos[1] - p.pos[1];
+      const vx = ship.velocity[0] - p.velocity[0];
+      const vy = ship.velocity[1] - p.velocity[1];
+      const horizon = Math.min(1.5, p.lifetime);
+      // Bound the swept approach per axis; distant fast incoming shots remain eligible.
+      if (
+        Math.abs(relX) > escapeRadius + Math.abs(vx) * horizon ||
+        Math.abs(relY) > escapeRadius + Math.abs(vy) * horizon
+      )
+        continue;
+      const t = clamp(-(relX * vx + relY * vy) / Math.max(1, vx * vx + vy * vy), 0, horizon);
+      const closestX = relX + vx * t;
+      const closestY = relY + vy * t;
+      if (closestX * closestX + closestY * closestY > escapeRadiusSquared) continue;
+      const speed = Math.sqrt(p.velocity[0] * p.velocity[0] + p.velocity[1] * p.velocity[1]);
+      const lateralX = -(speed < 1e-6 ? 0 : p.velocity[1] / speed);
+      const lateralY = speed < 1e-6 ? 0 : p.velocity[0] / speed;
+      const side = Math.sign(relX * lateralX + relY * lateralY) || ship.escapeSide || 1;
+      const strength = side * ship.maxSpeed * 2;
+      avoidanceX += lateralX * strength;
+      avoidanceY += lateralY * strength;
+    }
   }
   return [velocity[0] + (avoidanceX + beamAvoidanceX), velocity[1] + (avoidanceY + beamAvoidanceY)];
 }

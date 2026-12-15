@@ -728,29 +728,43 @@ export class FighterMissionSystem {
     const SECTORS = 16;
     const candidateSpeed = Math.min(attackSpeed, vecDistance([0, 0], ship.velocity) + 120);
     let projectileThreatCount = 0;
-    for (let i = 0; i < projectiles.length; i++) {
-      const p = projectiles[i];
-      if (
-        p.ownerTeam === ship.team ||
-        (p.weaponType !== "missile" && p.weaponType !== "railgun") ||
-        p.hp <= 0 ||
-        p.lifetime <= 0
-      )
-        continue;
-      const rx = ship.pos[0] - p.pos[0];
-      const ry = ship.pos[1] - p.pos[1];
-      if (Math.abs(rx) > 650 || Math.abs(ry) > 650 || Math.hypot(rx, ry) > 650) continue;
-      let entry = this.projectileThreatPool[projectileThreatCount];
-      if (!entry) {
-        entry = { vx: 0, vy: 0, rx: 0, ry: 0, horizon: 0 };
-        this.projectileThreatPool.push(entry);
+    const projectileGrid = navigation.projectileGrid;
+    let useProjectileGrid = false;
+    let runProjectileScan = projectiles.length > 0;
+    if (projectileGrid && runProjectileScan && projectiles.length >= 64) {
+      projectileGrid.ensureBuilt(projectiles);
+      runProjectileScan = projectileGrid.queryBounds(ship.pos[0], ship.pos[1], 650, 650);
+      useProjectileGrid = true;
+    }
+    if (runProjectileScan) {
+      for (
+        let i = useProjectileGrid ? projectileGrid.nextIndex(0) : 0;
+        i < projectiles.length;
+        i = useProjectileGrid ? projectileGrid.nextIndex(i + 1) : i + 1
+      ) {
+        const p = projectiles[i];
+        if (
+          p.ownerTeam === ship.team ||
+          (p.weaponType !== "missile" && p.weaponType !== "railgun") ||
+          p.hp <= 0 ||
+          p.lifetime <= 0
+        )
+          continue;
+        const rx = ship.pos[0] - p.pos[0];
+        const ry = ship.pos[1] - p.pos[1];
+        if (Math.abs(rx) > 650 || Math.abs(ry) > 650 || Math.hypot(rx, ry) > 650) continue;
+        let entry = this.projectileThreatPool[projectileThreatCount];
+        if (!entry) {
+          entry = { vx: 0, vy: 0, rx: 0, ry: 0, horizon: 0 };
+          this.projectileThreatPool.push(entry);
+        }
+        entry.vx = p.velocity[0];
+        entry.vy = p.velocity[1];
+        entry.rx = rx;
+        entry.ry = ry;
+        entry.horizon = Math.min(2, p.lifetime);
+        projectileThreatCount++;
       }
-      entry.vx = p.velocity[0];
-      entry.vy = p.velocity[1];
-      entry.rx = rx;
-      entry.ry = ry;
-      entry.horizon = Math.min(2, p.lifetime);
-      projectileThreatCount++;
     }
     const craftRadius = shieldEnvelopeRadius(ship);
     const projectileMargin = 75 * tactics.margin;

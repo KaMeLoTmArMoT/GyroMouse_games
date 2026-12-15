@@ -1,5 +1,6 @@
 import type { ShipState, TurretMountState, Vector2 } from "../types/combat";
 import { compareById, vecDistanceSqCoords } from "./math2d";
+import { ProjectileSpatialGrid } from "./projectileSpatialGrid";
 import { SeparationSpatialGrid } from "./separationSpatialGrid";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { flakThreatRadius, HULL_PROFILES } from "./shipProfiles";
@@ -202,6 +203,7 @@ export interface TeamCentroid {
 /** Battle-local cadence and exact membership invalidation, including same-count replacements. */
 export class NavigationNeighborhoodCache {
   readonly separationGrid = new SeparationSpatialGrid();
+  readonly projectileGrid = new ProjectileSpatialGrid();
   readonly neighborhoods = new WeakMap<ShipState, CachedNeighborhood>();
   readonly nonFighterTargets = new WeakMap<ShipState, CachedTargetDecision>();
   readonly supportDecisions = new WeakMap<ShipState, CachedSupportDecision>();
@@ -252,6 +254,7 @@ export class NavigationContext {
   readonly byId = new Map<string, ShipState>();
   readonly teams = new Map<number, ShipState[]>();
   readonly teamEnemies = new Map<number, ShipState[]>();
+  readonly spinalOrBeamEnemiesByTeam = new Map<number, ShipState[]>();
   readonly teamEnemyCapitals = new Map<number, ShipState[]>();
   readonly hulls = new Map<ShipState["hullClass"], ShipState[]>();
   readonly corvettes: ShipState[] = [];
@@ -268,6 +271,7 @@ export class NavigationContext {
   wingCenters: WingCenters | undefined;
   activeWrecks!: ShipState[];
   separationGrid!: SeparationSpatialGrid;
+  projectileGrid!: ProjectileSpatialGrid;
   tick!: number;
   fleetSignature!: number;
   cache!: NavigationNeighborhoodCache;
@@ -275,6 +279,7 @@ export class NavigationContext {
   private readonly wreckClusters = new Map<number, WreckCluster[]>();
   private readonly activeWrecksScratch: ShipState[] = [];
   private readonly activeShipsScratch: ShipState[] = [];
+  private readonly spinalOrBeamScratch: ShipState[] = [];
   private readonly shipOrderScratch = new Map<ShipState, number>();
   private readonly capitalsScratch: ShipState[] = [];
   private readonly capitalSetScratch = new Set<ShipState>();
@@ -329,6 +334,7 @@ export class NavigationContext {
     this.byId.clear();
     this.clearShipArrayMap(this.teams);
     this.clearShipArrayMap(this.teamEnemies);
+    this.clearShipArrayMap(this.spinalOrBeamEnemiesByTeam);
     this.clearShipArrayMap(this.teamEnemyCapitals);
     this.clearShipArrayMap(this.hulls);
     this.corvettes.length = 0;
@@ -355,6 +361,8 @@ export class NavigationContext {
     this.cache = resolvedCache;
     this.separationGrid = resolvedCache.separationGrid;
     this.separationGrid.rebuild(ships);
+    this.projectileGrid = resolvedCache.projectileGrid;
+    this.projectileGrid.clear();
     if (activeWrecks) {
       this.activeWrecks = activeWrecks;
     } else {
@@ -418,12 +426,36 @@ export class NavigationContext {
     for (const anchors of this.anchorsByTeam.values()) {
       anchors.sort(compareById);
     }
+    const spinalOrBeamShips = this.spinalOrBeamScratch;
+    spinalOrBeamShips.length = 0;
+    for (let i = 0; i < ships.length; i++) {
+      const ship = ships[i];
+      if (!ship.isAlive) continue;
+      const turrets = ship.turrets;
+      for (let t = 0; t < turrets.length; t++) {
+        const turret = turrets[t];
+        if (
+          turret.isSpinalGimbal ||
+          ((ship.hullClass === "cruiser" || ship.hullClass === "battleship") &&
+            turret.weapon.weaponType === "beam_laser")
+        ) {
+          spinalOrBeamShips.push(ship);
+          break;
+        }
+      }
+    }
     for (const team of this.teams.keys()) {
       const enemies = this.arrayPool.pop() ?? [];
       for (let i = 0; i < ships.length; i++) {
         if (ships[i].team !== team) enemies.push(ships[i]);
       }
       this.teamEnemies.set(team, enemies);
+
+      const spinalOrBeamEnemies = this.arrayPool.pop() ?? [];
+      for (let i = 0; i < spinalOrBeamShips.length; i++) {
+        if (spinalOrBeamShips[i].team !== team) spinalOrBeamEnemies.push(spinalOrBeamShips[i]);
+      }
+      this.spinalOrBeamEnemiesByTeam.set(team, spinalOrBeamEnemies);
 
       const enemyCapitals = this.arrayPool.pop() ?? [];
       for (let i = 0; i < activeShips.length; i++) {
