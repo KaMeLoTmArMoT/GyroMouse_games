@@ -202,7 +202,14 @@ export function renderTacticalFrame(
   }
 
   const wings = sim.getFighterWingVisuals();
-  drawEchelonIndicators(ctx, wings, visibleShipsScratch, verticalScale);
+  drawEchelonIndicators(
+    ctx,
+    wings,
+    visibleShipsScratch,
+    verticalScale,
+    intelView,
+    fogOfWarEnabled,
+  );
 
   renderPreHullEffects(
     ctx,

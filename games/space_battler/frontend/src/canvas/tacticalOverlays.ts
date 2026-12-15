@@ -3,7 +3,7 @@
 import { ARENA_HARD_PULL_RADIUS, ARENA_RADIUS } from "../engine/flightControl";
 import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import { type FighterWingVisual, WING_WAVE_DELAY } from "../engine/simulation";
-import type { ShipState } from "../types/combat";
+import type { IntelView, ShipState } from "../types/combat";
 import type { TacticalPresentationState } from "./simulationPresenter";
 import { pitchVerticalScale } from "./tacticalCamera";
 import { strokeWithoutPitch, type Viewport } from "./viewport";
@@ -30,8 +30,12 @@ export function drawEchelonIndicators(
   wings: FighterWingVisual[],
   ships: ShipState[],
   verticalScale: number,
+  intelView: IntelView = "god",
+  fogOfWarEnabled = false,
 ): void {
+  const viewerTeam = intelView === "blue" ? 0 : intelView === "red" ? 1 : -1;
   for (const wing of wings) {
+    if (fogOfWarEnabled && viewerTeam !== -1 && wing.team !== viewerTeam) continue;
     const members = ships.filter(
       (ship) => ship.isAlive && !ship.isDocked && wing.members.includes(ship.id),
     );

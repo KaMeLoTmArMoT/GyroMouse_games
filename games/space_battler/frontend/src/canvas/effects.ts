@@ -1,7 +1,12 @@
 // Visual effects state management (lasers, explosions, shield impacts, engine particles)
 
 import type { ActiveBeam } from "../engine/simulation";
-import type { HullClass, ProjectileState, ShipState, Vector2 } from "../types/combat";
+import {
+  INTEL_SPOTTED,
+  isProjectileVisibleInIntel,
+  shipIntelStatus,
+} from "../engine/teamIntel";
+import type { HullClass, IntelView, ProjectileState, ShipState, Vector2 } from "../types/combat";
 
 const NOZZLE_TABLE: Record<HullClass, { blue: readonly Vector2[]; red: readonly Vector2[] }> = {
   carrier: {
@@ -670,7 +675,13 @@ export class VisualEffectsManager {
     }
   }
 
-  update(dt: number, ships: ShipState[] = [], projectiles: ProjectileState[] = []): void {
+  update(
+    dt: number,
+    ships: ShipState[] = [],
+    projectiles: ProjectileState[] = [],
+    intelView: IntelView = "god",
+    fogOfWarEnabled = false,
+  ): void {
     compactInPlace(this.expiredProjectiles, (effect) => {
       effect.remainingDuration -= dt;
       effect.projectile.pos[0] += effect.projectile.velocity[0] * dt;
@@ -765,9 +776,14 @@ export class VisualEffectsManager {
       this.particlePool,
     );
 
+    const filterIntel = fogOfWarEnabled && (intelView === "blue" || intelView === "red");
+
     for (let i = 0; i < projectiles.length; i++) {
       const projectile = projectiles[i];
       if (projectile.weaponType !== "missile") continue;
+      if (filterIntel && !isProjectileVisibleInIntel(projectile, ships, intelView, fogOfWarEnabled)) {
+        continue;
+      }
       if (projectile.hp < projectile.maxHp) {
         const speed = Math.hypot(projectile.velocity[0], projectile.velocity[1]);
         const dx = speed > 0 ? projectile.velocity[0] / speed : 0;
@@ -836,6 +852,9 @@ export class VisualEffectsManager {
     for (let i = 0; i < ships.length; i++) {
       const ship = ships[i];
       if (!ship.isAlive || ship.isDocked) continue;
+      if (filterIntel && shipIntelStatus(ship, intelView, fogOfWarEnabled) !== INTEL_SPOTTED) {
+        continue;
+      }
       const { scarred, burning, critical } = damageState(ship);
       const cos = Math.cos(ship.heading);
       const sin = Math.sin(ship.heading);

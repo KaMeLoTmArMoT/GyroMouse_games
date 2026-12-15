@@ -55,9 +55,9 @@ export function isProjectileVisibleInIntel(
 }
 
 /** Ticks a spotted contact remains `spotted` after its last detection before decaying to `ghost`. */
-export const SPOT_HOLD_TICKS = 12;
-/** Staggered sensor sweep cadence: 3 Hz at 60 Hz simulation step. */
-export const SWEEP_INTERVAL_TICKS = 20;
+export const SPOT_HOLD_TICKS = 24;
+/** Staggered sensor sweep cadence: 6 Hz at 60 Hz simulation step. */
+export const SWEEP_INTERVAL_TICKS = 10;
 /** Ghost persistence duration in ticks (~4s small hulls, ~12s capitals at 60 Hz). */
 export const SMALL_GHOST_TICKS = 240;
 export const CAPITAL_GHOST_TICKS = 720;
@@ -283,7 +283,7 @@ export class TeamIntel {
       }
     }
 
-    // Pass 2: Staggered 3 Hz sensor sweep using 1.0x sensor radius + separate capital pass.
+    // Pass 2: Staggered 6 Hz sensor sweep using 1.0x sensor radius + separate capital pass.
     const grid = navContext.separationGrid;
     const capitals = navContext.aliveCapitals;
 

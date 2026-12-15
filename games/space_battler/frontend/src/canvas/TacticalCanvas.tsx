@@ -196,7 +196,13 @@ export function TacticalCanvas({
         }
         if (!workerClient) presenter.frame(now, Math.max(0, rawDt), speed, performanceSamples);
         const simulationDelta = Math.max(0, simState.timeElapsed - previousTime);
-        effectsRef.current.update(simulationDelta, simState.ships, simState.projectiles);
+        effectsRef.current.update(
+          simulationDelta,
+          simState.ships,
+          simState.projectiles,
+          intelView,
+          fogOfWarEnabled,
+        );
         effectsRef.current.captureExpiredProjectiles(previousProjectiles, simState.projectiles);
         effectsRef.current.updateWarpGates(simulationDelta);
         effectsRef.current.syncBeams(simState.activeBeams);
