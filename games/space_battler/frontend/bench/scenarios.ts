@@ -3,6 +3,7 @@ import { registerHooks } from "node:module";
 import { cpus } from "node:os";
 import { dirname } from "node:path";
 import { performance } from "node:perf_hooks";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { BattleMapId } from "../src/engine/battleMaps";
 import type { FleetSlot } from "../src/engine/fleetBuilder";
 import type { ClientCombatSimulation } from "../src/engine/simulation";
@@ -28,7 +29,6 @@ interface ScenarioSpec {
 const STEP = 1 / 60;
 const TICKS = 900;
 const MID_FIGHT_TICK = 60;
-const PASSES = 3;
 const DEFAULT_BASELINE_PATH = "games/space_battler/frontend/bench/scenarios.baseline.json";
 const DEFAULT_THRESHOLD_PCT = 10;
 const MIN_REGRESSION_FLOOR_MS = 0.05;
@@ -390,8 +390,8 @@ function extractSubPhasesMsPerTick(inst: ReturnType<typeof runInstrumentedPass>)
   };
 }
 
-function profileScenarioMedian(spec: ScenarioSpec, engines: EngineModules) {
-  const passes = Array.from({ length: PASSES }, () => profileScenario(spec, engines));
+function profileScenarioMedian(spec: ScenarioSpec, engines: EngineModules, passesCount: number) {
+  const passes = Array.from({ length: passesCount }, () => profileScenario(spec, engines));
   const first = passes[0];
   for (let i = 0; i < passes.length; i++) {
     const p = passes[i];
@@ -441,7 +441,11 @@ function round4(n: number): number {
   return Number(n.toFixed(4));
 }
 
-function saveBaseline(filePath: string, results: MedianScenarioResult[]): void {
+function saveBaseline(
+  filePath: string,
+  results: MedianScenarioResult[],
+  passesCount: number,
+): void {
   const scenarios: Partial<Record<ScenarioKey, ScenarioBaseline>> = {};
   for (const r of results) {
     scenarios[r.spec.key] = {
@@ -462,7 +466,7 @@ function saveBaseline(filePath: string, results: MedianScenarioResult[]): void {
   const payload: BaselineFile = {
     version: 1,
     ticks: TICKS,
-    passes: PASSES,
+    passes: passesCount,
     generatedAt: new Date().toISOString(),
     node: process.version,
     cpu: cpus()[0].model,
@@ -470,7 +474,9 @@ function saveBaseline(filePath: string, results: MedianScenarioResult[]): void {
   };
   mkdirSync(dirname(filePath), { recursive: true });
   writeFileSync(filePath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-  console.log(`\nSaved baseline (${results.length} scenarios, median of ${PASSES}) to ${filePath}`);
+  console.log(
+    `\nSaved baseline (${results.length} scenarios, median of ${passesCount}) to ${filePath}`,
+  );
 }
 
 interface CheckRow {
@@ -598,6 +604,52 @@ function formatBreakdownCell(ms: number, totalMs: number, width: number): string
   return `${perTick} (${pct}%)`.padStart(width);
 }
 
+interface WorkerPayload {
+  scenarioKey: ScenarioKey;
+  passes: number;
+}
+
+function runScenarioInWorker(spec: ScenarioSpec, passes: number): Promise<MedianScenarioResult> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: { scenarioKey: spec.key, passes } satisfies WorkerPayload,
+      execArgv: process.execArgv,
+    });
+    let settled = false;
+    worker.on("message", (result: MedianScenarioResult) => {
+      settled = true;
+      resolve(result);
+    });
+    worker.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+    worker.on("exit", (code) => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(`Worker for scenario ${spec.key} exited with code ${code}`));
+      }
+    });
+  });
+}
+
+async function runWorker(): Promise<void> {
+  const payload = workerData as WorkerPayload;
+  const spec = SCENARIOS.find((s) => s.key === payload.scenarioKey);
+  if (!spec) throw new Error(`Unknown scenario key in worker: ${payload.scenarioKey}`);
+
+  installModuleHooks();
+  const engines = await loadEngineModules();
+
+  const warmup = createSimulation(SCENARIOS[0], engines);
+  for (let i = 0; i < 30; i++) warmup.update(STEP);
+
+  const result = profileScenarioMedian(spec, engines, payload.passes);
+  parentPort?.postMessage(result);
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   let verbose = false;
@@ -606,6 +658,7 @@ async function main(): Promise<void> {
   let saveBaselinePath: string | null = null;
   let checkBaselinePath: string | null = null;
   let thresholdPct = DEFAULT_THRESHOLD_PCT;
+  let passesOverride: number | null = null;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--verbose") {
@@ -639,21 +692,36 @@ async function main(): Promise<void> {
         throw new Error(`Invalid --threshold value (expected non-negative number)`);
       }
       thresholdPct = val;
+    } else if (args[i] === "--passes") {
+      const val = Number(args[++i]);
+      if (!Number.isInteger(val) || val < 1) {
+        throw new Error(`Invalid --passes value (expected positive integer)`);
+      }
+      passesOverride = val;
+    } else if (args[i] === "--fast") {
+      passesOverride = 1;
     } else throw new Error(`Unknown option: ${args[i]}`);
   }
 
-  installModuleHooks();
-  const engines = await loadEngineModules();
-
-  // JIT warmup before deterministic measurement.
-  const warmup = createSimulation(SCENARIOS[0], engines);
-  for (let i = 0; i < 30; i++) warmup.update(STEP);
-
+  const passes = passesOverride ?? (saveBaselinePath || checkBaselinePath ? 3 : 1);
   const selected = filter ? SCENARIOS.filter((s) => s.key === filter) : SCENARIOS;
-  const results = selected.map((spec) => profileScenarioMedian(spec, engines));
+
+  let results: MedianScenarioResult[];
+  if (selected.length > 1) {
+    results = await Promise.all(selected.map((spec) => runScenarioInWorker(spec, passes)));
+  } else {
+    installModuleHooks();
+    const engines = await loadEngineModules();
+
+    // JIT warmup before deterministic measurement.
+    const warmup = createSimulation(SCENARIOS[0], engines);
+    for (let i = 0; i < 30; i++) warmup.update(STEP);
+
+    results = selected.map((spec) => profileScenarioMedian(spec, engines, passes));
+  }
 
   console.log(
-    `Space Battler Scenario Profiler | ${TICKS} ticks @ 1/60s | median of ${PASSES} passes | Node ${process.version} | ${cpus()[0].model}`,
+    `Space Battler Scenario Profiler | ${TICKS} ticks @ 1/60s | median of ${passes} passes | Node ${process.version} | ${cpus()[0].model}`,
   );
   console.log("");
   const header =
@@ -750,7 +818,7 @@ async function main(): Promise<void> {
     }
   }
   if (saveBaselinePath) {
-    saveBaseline(saveBaselinePath, results);
+    saveBaseline(saveBaselinePath, results, passes);
   }
 
   if (checkBaselinePath) {
@@ -759,4 +827,4 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+void (isMainThread ? main() : runWorker());
