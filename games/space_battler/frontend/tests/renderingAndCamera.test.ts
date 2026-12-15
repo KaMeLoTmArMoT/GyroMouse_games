@@ -574,6 +574,113 @@ describe("ship sprite cache", () => {
     expect(cache.get("cruiser", 0)).toBeNull();
     expect(draw).not.toHaveBeenCalled();
   });
+
+  it("lazily generates and caches step-down mipmaps and uses high-quality smoothing when zoomed out", () => {
+    const offscreenDrawImages: Array<{
+      targetWidth: number;
+      source: unknown;
+      smoothingEnabled: unknown;
+      smoothingQuality: unknown;
+    }> = [];
+    class Canvas {
+      private ctx2d: Record<string, unknown>;
+      constructor(
+        public width: number,
+        public height: number,
+      ) {
+        const calls = new Map<string, ReturnType<typeof vi.fn>>();
+        this.ctx2d = new Proxy(
+          {
+            imageSmoothingEnabled: false,
+            imageSmoothingQuality: "low",
+          } as Record<string, unknown>,
+          {
+            get(target, property) {
+              if (typeof property === "symbol") return Reflect.get(target, property);
+              if (property in target) return target[property as string];
+              const name = String(property);
+              if (!calls.has(name)) {
+                calls.set(
+                  name,
+                  vi.fn((...args: unknown[]) => {
+                    if (name === "drawImage") {
+                      offscreenDrawImages.push({
+                        targetWidth: width,
+                        source: args[0],
+                        smoothingEnabled: target.imageSmoothingEnabled,
+                        smoothingQuality: target.imageSmoothingQuality,
+                      });
+                    }
+                    if (name.includes("Gradient")) return { addColorStop: vi.fn() };
+                    return undefined;
+                  }),
+                );
+              }
+              return calls.get(name);
+            },
+          },
+        );
+      }
+      getContext = vi.fn(() => this.ctx2d);
+    }
+    vi.stubGlobal("OffscreenCanvas", Canvas);
+
+    const draw = vi.fn();
+    const cache = new ShipSpriteCache(128, draw);
+    const base = cache.get("cruiser", 0);
+    expect(base).toMatchObject({ width: 128, height: 128 });
+    expect(offscreenDrawImages).toHaveLength(0);
+
+    const mipHalf = cache.getMip("cruiser", 0, "half");
+    expect(mipHalf).toMatchObject({ width: 64, height: 64 });
+    expect(cache.getMip("cruiser", 0, "half")).toBe(mipHalf);
+    expect(offscreenDrawImages).toHaveLength(1);
+    expect(offscreenDrawImages[0]).toMatchObject({
+      targetWidth: 64,
+      source: base,
+      smoothingEnabled: true,
+      smoothingQuality: "high",
+    });
+
+    const mipQuarter = cache.getMip("cruiser", 0, "quarter");
+    expect(mipQuarter).toMatchObject({ width: 32, height: 32 });
+    expect(cache.getMip("cruiser", 0, "quarter")).toBe(mipQuarter);
+    expect(offscreenDrawImages).toHaveLength(2);
+    expect(offscreenDrawImages[1]).toMatchObject({
+      targetWidth: 32,
+      source: mipHalf,
+      smoothingEnabled: true,
+      smoothingQuality: "high",
+    });
+
+    cache.clear();
+    expect(cache.getMip("cruiser", 0, "half")).not.toBe(mipHalf);
+    expect(draw).toHaveBeenCalledTimes(2);
+
+    const [ship] = buildFleetFromSlots(
+      [{ id: "zoomed-out-cruiser", hullClass: "cruiser", groupId: 1 }],
+      0,
+      0,
+      0,
+    );
+    const { ctx: halfCtx, calls: halfCalls } = context();
+    expect(() => renderShip(halfCtx, ship, false, [], 0, Math.PI / 2, 0.2, 0.2)).not.toThrow();
+    expect(halfCtx.imageSmoothingEnabled).toBe(true);
+    expect(halfCtx.imageSmoothingQuality).toBe("high");
+    const halfDrawCall = halfCalls.get("drawImage")?.mock.calls[0];
+    expect(halfDrawCall?.[0]).toBeInstanceOf(Canvas);
+    expect((halfDrawCall?.[0] as Canvas).width).toBe(Math.round(Math.ceil((ship.size * 1.6 + 4) * 2 * 3) * 0.5));
+
+    const { ctx: quarterCtx, calls: quarterCalls } = context();
+    expect(() => renderShip(quarterCtx, ship, false, [], 0, Math.PI / 2, 0.1, 0.1)).not.toThrow();
+    expect(quarterCtx.imageSmoothingEnabled).toBe(true);
+    expect(quarterCtx.imageSmoothingQuality).toBe("high");
+    const quarterDrawCall = quarterCalls.get("drawImage")?.mock.calls[0];
+    expect(quarterDrawCall?.[0]).toBeInstanceOf(Canvas);
+    expect((quarterDrawCall?.[0] as Canvas).width).toBe(
+      Math.round(Math.round(Math.ceil((ship.size * 1.6 + 4) * 2 * 3) * 0.5) * 0.5),
+    );
+  });
 });
 
 describe("echelon visuals", () => {

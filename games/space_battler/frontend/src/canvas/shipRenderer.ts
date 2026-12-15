@@ -152,15 +152,22 @@ function drawCachedHull(
   const sprite = deck.get(ship.hullClass, ship.team);
   if (!sprite) return false;
   const width = sprite.width / resolution;
-  if (lowDetail) {
-    ctx.drawImage(sprite, -width / 2, -width / 2, width, width);
-    return true;
-  }
+  const effectiveScale = resolution * cameraScale;
+  const drawSource =
+    effectiveScale < 0.32
+      ? (deck.getMip(ship.hullClass, ship.team, "quarter") ?? sprite)
+      : effectiveScale < 0.65
+        ? (deck.getMip(ship.hullClass, ship.team, "half") ?? sprite)
+        : sprite;
+
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(sprite, -width / 2, -width / 2, width, width);
+  ctx.drawImage(drawSource, -width / 2, -width / 2, width, width);
   ctx.restore();
+  if (lowDetail) {
+    return true;
+  }
   drawAnimatedHullDetails(ctx, ship);
   return true;
 }
