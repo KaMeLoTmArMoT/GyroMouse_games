@@ -1,15 +1,25 @@
 import type { ProjectileState, ShipState, Vector2, WeaponDefinition } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
-import { circleContactFraction, type MapObstacle } from "./battleMaps";
+import { circleContactFraction, type MapObstacle, mapObstacleHitFraction } from "./battleMaps";
 import { guidedObstacleAvoidanceAngle, sweptHit } from "./fireControl";
 import { clamp, normalizeAngle, vecAdd, vecScale, vecSub } from "./math2d";
 import { activeShieldRadius, shieldEnvelopeRadius } from "./shieldGeometry";
 import { isHeavyTorpedo, pointDefenseMode } from "./shipProfiles";
+import type { TeamIntel } from "./teamIntel";
 import { WasmHotLoops } from "./wasmHotLoops";
 
 const GRID_CELL_SIZE = 256;
 const COS_30 = Math.cos(Math.PI / 6);
 const SIN_30 = 0.5;
+const MISSILE_SEEKER_RANGE = 450;
+const MISSILE_SEEKER_RANGE_SQ = MISSILE_SEEKER_RANGE * MISSILE_SEEKER_RANGE;
+const MISSILE_SEEKER_HALF_CONE = Math.PI / 4;
+
+function missileIdHash(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  return h;
+}
 
 export type FlakBurstCallback = (pos: Vector2, radius: number, ownerTeam: number) => void;
 
@@ -105,6 +115,8 @@ export class ProjectileEngine {
     currentAngle: number,
     aliveShips: ShipState[],
     shipSweeps: Float64Array,
+    maxRangeSq = Infinity,
+    mapObstacles?: readonly MapObstacle[],
   ): ShipState | undefined {
     const shipCount = aliveShips.length;
     if (shipCount === 0) return undefined;
@@ -126,7 +138,7 @@ export class ProjectileEngine {
     const cy = this.gridCell(my);
     const maxRing = Math.max(cx, width - 1 - cx, cy, width - 1 - cy);
 
-    let closest = Infinity;
+    let closest = maxRangeSq;
     let bestIndex = Infinity;
     let target: ShipState | undefined;
 
@@ -182,7 +194,10 @@ export class ProjectileEngine {
             if (distance > closest) continue;
             const angle = normalizeAngle(Math.atan2(dy, dx) - currentAngle);
             if (Math.abs(angle) <= Math.PI / 6) {
-              if (distance < closest || idx < bestIndex) {
+              if (
+                (!mapObstacles?.length || mapObstacleHitFraction(mapObstacles, p.pos, candidate.pos) >= 1) &&
+                (distance < closest || idx < bestIndex)
+              ) {
                 target = candidate;
                 closest = distance;
                 bestIndex = idx;
@@ -201,6 +216,8 @@ export class ProjectileEngine {
     aliveShips: ShipState[],
     previousPositions: ReadonlyMap<string, Vector2>,
     mapObstacles?: readonly MapObstacle[],
+    teamIntel?: TeamIntel,
+    tick?: number,
   ): void {
     const shipCount = aliveShips.length;
     const hotLoops = this.hotLoops;
@@ -245,8 +262,34 @@ export class ProjectileEngine {
         let target = shipById.get(p.targetId);
         if (target && (!target.isAlive || target.isDebris || target.team === p.ownerTeam))
           target = undefined;
+        if (target && teamIntel && !teamIntel.isSpotted(p.ownerTeam, target)) {
+          if ((((tick ?? 0) + missileIdHash(p.id)) & 3) === 0) {
+            const dx = target.pos[0] - p.pos[0];
+            const dy = target.pos[1] - p.pos[1];
+            const distSq = dx * dx + dy * dy;
+            const inCone =
+              distSq <= MISSILE_SEEKER_RANGE_SQ &&
+              Math.abs(normalizeAngle(Math.atan2(dy, dx) - currentAngle)) <=
+                MISSILE_SEEKER_HALF_CONE;
+            const hasLos =
+              inCone &&
+              (!mapObstacles?.length ||
+                mapObstacleHitFraction(mapObstacles, p.pos, target.pos) >= 1);
+            if (!hasLos) {
+              target = undefined;
+              p.targetId = null;
+            }
+          }
+        }
         if (!target) {
-          target = this.reacquireMissileTarget(p, currentAngle, aliveShips, shipSweeps);
+          target = this.reacquireMissileTarget(
+            p,
+            currentAngle,
+            aliveShips,
+            shipSweeps,
+            teamIntel ? MISSILE_SEEKER_RANGE_SQ : Infinity,
+            teamIntel ? mapObstacles : undefined,
+          );
           if (target) p.targetId = target.id;
         }
         const curSpeed = Math.hypot(p.velocity[0], p.velocity[1]);

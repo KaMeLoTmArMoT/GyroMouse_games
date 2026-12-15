@@ -1,4 +1,4 @@
-import type { HullClass, ShipState, Vector2 } from "../types/combat";
+import type { HullClass, ShipState, Vector2, WeaponDefinition } from "../types/combat";
 import { type MapObstacle, mapObstacleHitFraction } from "./battleMaps";
 import type { NavigationContext } from "./navigationContext";
 import { isCapitalShip } from "./shieldGeometry";
@@ -16,6 +16,12 @@ export const SWEEP_INTERVAL_TICKS = 20;
 /** Ghost persistence duration in ticks (~4s small hulls, ~12s capitals at 60 Hz). */
 export const SMALL_GHOST_TICKS = 240;
 export const CAPITAL_GHOST_TICKS = 720;
+/** Gunfire / incoming-hit ghost ping durations in ticks. */
+export const STRIKE_CRAFT_PING_TICKS = 90;
+export const ESCORT_PING_TICKS = 150;
+export const HEAVY_PING_TICKS = 240;
+const SECTOR_COUNT = 16;
+const CLUSTER_CACHE_INTERVAL = 20;
 
 export interface SensorProfile {
   radarRadius: number;
@@ -116,6 +122,21 @@ function ghostDurationTicks(ship: ShipState): number {
   return isCapitalShip(ship) ? CAPITAL_GHOST_TICKS : SMALL_GHOST_TICKS;
 }
 
+function pingDurationTicks(ship: ShipState, weapon?: WeaponDefinition): number {
+  if (ship.hullClass === "strike_craft") return STRIKE_CRAFT_PING_TICKS;
+  if (
+    isCapitalShip(ship) ||
+    (weapon &&
+      (weapon.damage >= 100 ||
+        weapon.range >= 900 ||
+        weapon.weaponType === "beam_laser" ||
+        weapon.weaponType === "missile"))
+  ) {
+    return HEAVY_PING_TICKS;
+  }
+  return ESCORT_PING_TICKS;
+}
+
 function markSpotted(store: TeamIntelStore, slot: number, enemy: ShipState, tick: number): void {
   store.status[slot] = INTEL_SPOTTED;
   store.lastX[slot] = enemy.pos[0];
@@ -165,10 +186,21 @@ export class TeamIntel {
     createTeamStore(),
     createTeamStore(),
   ];
+  private readonly knownEnemyCounts = new Int32Array(2);
+  private readonly sectorWeight = new Float64Array(SECTOR_COUNT);
+  private readonly sectorSumX = new Float64Array(SECTOR_COUNT);
+  private readonly sectorSumY = new Float64Array(SECTOR_COUNT);
+  private readonly clusterBucket = new Int32Array([-1, -1]);
+  private readonly clusterValid = new Uint8Array(2);
+  private readonly clusterX = new Float64Array(2);
+  private readonly clusterY = new Float64Array(2);
 
   clear(): void {
     clearTeamStore(this.teams[0]);
     clearTeamStore(this.teams[1]);
+    this.knownEnemyCounts.fill(0);
+    this.clusterBucket.fill(-1);
+    this.clusterValid.fill(0);
   }
 
   update(
@@ -178,6 +210,8 @@ export class TeamIntel {
     navContext: NavigationContext,
     mapObstacles: readonly MapObstacle[],
   ): void {
+    this.knownEnemyCounts[0] = 0;
+    this.knownEnemyCounts[1] = 0;
     // Pass 1: O(N) TTL decay and ghost dead-reckoning over alive ships.
     for (let i = 0; i < aliveShips.length; i++) {
       const ship = aliveShips[i];
@@ -192,12 +226,14 @@ export class TeamIntel {
           store.status[slot] = INTEL_GHOST;
           store.ghostExpireTick[slot] = tick + ghostDurationTicks(ship);
         }
+        this.knownEnemyCounts[observerTeam]++;
       } else if (st === INTEL_GHOST) {
         if (tick >= store.ghostExpireTick[slot]) {
           store.status[slot] = INTEL_UNSEEN;
         } else {
           store.lastX[slot] += store.lastVx[slot] * dt;
           store.lastY[slot] += store.lastVy[slot] * dt;
+          this.knownEnemyCounts[observerTeam]++;
         }
       }
     }
@@ -235,6 +271,7 @@ export class TeamIntel {
           continue;
         }
         if (canDetect(ship, hx, hy, profile, enemy, mapObstacles)) {
+          if (store.status[enemySlot] === INTEL_UNSEEN) this.knownEnemyCounts[observerTeam]++;
           markSpotted(store, enemySlot, enemy, tick);
         }
       }
@@ -250,6 +287,7 @@ export class TeamIntel {
           continue;
         }
         if (canDetect(ship, hx, hy, profile, capital, mapObstacles)) {
+          if (store.status[capSlot] === INTEL_UNSEEN) this.knownEnemyCounts[observerTeam]++;
           markSpotted(store, capSlot, capital, tick);
         }
       }
@@ -284,26 +322,118 @@ export class TeamIntel {
     return true;
   }
 
+  getKnownEnemyCount(team: number): number {
+    if (team !== 0 && team !== 1) return 0;
+    return this.knownEnemyCounts[team];
+  }
+
+  getCoarseClusterPos(
+    team: number,
+    tick: number,
+    aliveShips: readonly ShipState[],
+    out: Vector2,
+  ): boolean {
+    if (team !== 0 && team !== 1) return false;
+    const bucket = Math.floor(tick / CLUSTER_CACHE_INTERVAL);
+    if (this.clusterBucket[team] !== bucket) {
+      this.sectorWeight.fill(0);
+      this.sectorSumX.fill(0);
+      this.sectorSumY.fill(0);
+      for (let i = 0; i < aliveShips.length; i++) {
+        const enemy = aliveShips[i];
+        if (
+          !enemy.isAlive ||
+          enemy.isDocked ||
+          enemy.isDebris ||
+          enemy.team === team ||
+          (enemy.team !== 0 && enemy.team !== 1)
+        ) {
+          continue;
+        }
+        const angle = Math.atan2(enemy.pos[1], enemy.pos[0]);
+        const sector =
+          Math.floor(((angle + Math.PI) / (Math.PI * 2)) * SECTOR_COUNT) & (SECTOR_COUNT - 1);
+        const w = isCapitalShip(enemy) ? 4 : 1;
+        this.sectorWeight[sector] += w;
+        this.sectorSumX[sector] += enemy.pos[0] * w;
+        this.sectorSumY[sector] += enemy.pos[1] * w;
+      }
+      let bestSector = -1;
+      let bestWeight = 0;
+      for (let s = 0; s < SECTOR_COUNT; s++) {
+        if (this.sectorWeight[s] > bestWeight) {
+          bestWeight = this.sectorWeight[s];
+          bestSector = s;
+        }
+      }
+      if (bestSector >= 0) {
+        this.clusterX[team] = this.sectorSumX[bestSector] / bestWeight;
+        this.clusterY[team] = this.sectorSumY[bestSector] / bestWeight;
+        this.clusterValid[team] = 1;
+      } else {
+        this.clusterValid[team] = 0;
+      }
+      this.clusterBucket[team] = bucket;
+    }
+    if (!this.clusterValid[team]) return false;
+    out[0] = this.clusterX[team];
+    out[1] = this.clusterY[team];
+    return true;
+  }
+
+  private setGhostPing(
+    observerTeam: 0 | 1,
+    slot: number,
+    ship: ShipState,
+    tick: number,
+    duration: number,
+  ): void {
+    const store = this.teams[observerTeam];
+    const prevStatus = store.status[slot];
+    if (prevStatus === INTEL_SPOTTED) return;
+    if (prevStatus === INTEL_UNSEEN) this.knownEnemyCounts[observerTeam]++;
+    store.status[slot] = INTEL_GHOST;
+    store.lastX[slot] = ship.pos[0];
+    store.lastY[slot] = ship.pos[1];
+    store.lastVx[slot] = ship.velocity[0];
+    store.lastVy[slot] = ship.velocity[1];
+    store.lastHeading[slot] = ship.heading;
+    store.lastSeenTick[slot] = tick;
+    const expire = tick + duration;
+    if (prevStatus !== INTEL_GHOST || expire > store.ghostExpireTick[slot]) {
+      store.ghostExpireTick[slot] = expire;
+    }
+  }
+
   onShipDestroyed(ship: ShipState): void {
     const slot = ship.shipSlot;
     if (slot === undefined || slot < 0 || slot >= MAX_WORKER_SHIPS) return;
+    if (this.teams[0].status[slot] !== INTEL_UNSEEN && this.knownEnemyCounts[0] > 0) {
+      this.knownEnemyCounts[0]--;
+    }
+    if (this.teams[1].status[slot] !== INTEL_UNSEEN && this.knownEnemyCounts[1] > 0) {
+      this.knownEnemyCounts[1]--;
+    }
     this.teams[0].status[slot] = INTEL_UNSEEN;
     this.teams[1].status[slot] = INTEL_UNSEEN;
   }
 
-  onWeaponFired(ship: ShipState, tick: number): void {
-    const slot = ship.shipSlot;
+  onWeaponFired(tick: number, shooter: ShipState, weapon?: WeaponDefinition): void {
+    const slot = shooter.shipSlot;
     if (slot === undefined || slot < 0 || slot >= MAX_WORKER_SHIPS) return;
-    if (ship.team !== 0 && ship.team !== 1) return;
-    const enemyTeam = ship.team === 0 ? 1 : 0;
-    markSpotted(this.teams[enemyTeam], slot, ship, tick);
+    if (!shooter.isAlive || shooter.isDocked || shooter.isDebris) return;
+    if (shooter.team !== 0 && shooter.team !== 1) return;
+    const enemyTeam: 0 | 1 = shooter.team === 0 ? 1 : 0;
+    this.setGhostPing(enemyTeam, slot, shooter, tick, pingDurationTicks(shooter, weapon));
   }
 
-  onDamageImpact(attackerTeam: number, target: ShipState, tick: number): void {
-    const slot = target.shipSlot;
+  onDamageImpact(tick: number, attacker: ShipState | undefined, victim: ShipState): void {
+    if (!attacker || !attacker.isAlive || attacker.isDebris) return;
+    const slot = attacker.shipSlot;
     if (slot === undefined || slot < 0 || slot >= MAX_WORKER_SHIPS) return;
-    if (attackerTeam !== 0 && attackerTeam !== 1) return;
-    if (target.team === attackerTeam) return;
-    markSpotted(this.teams[attackerTeam], slot, target, tick);
+    if (attacker.team !== 0 && attacker.team !== 1) return;
+    if (victim.team !== 0 && victim.team !== 1) return;
+    if (attacker.team === victim.team) return;
+    this.setGhostPing(victim.team, slot, attacker, tick, pingDurationTicks(attacker));
   }
 }

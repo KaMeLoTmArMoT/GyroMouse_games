@@ -1,19 +1,24 @@
 import { describe, expect, it } from "vitest";
 import type { MapObstacle } from "../src/engine/battleMaps";
+import { acquireMountTarget, prepareFireControlContext } from "../src/engine/fireControl";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
 import { prepareNavigationContext } from "../src/engine/navigationContext";
+import { ProjectileEngine } from "../src/engine/projectileEngine";
 import { ClientCombatSimulation } from "../src/engine/simulation";
 import {
   CAPITAL_GHOST_TICKS,
+  ESCORT_PING_TICKS,
+  HEAVY_PING_TICKS,
   INTEL_GHOST,
   INTEL_SPOTTED,
   INTEL_UNSEEN,
   SENSOR_PROFILES,
   SMALL_GHOST_TICKS,
   SPOT_HOLD_TICKS,
+  STRIKE_CRAFT_PING_TICKS,
   TeamIntel,
 } from "../src/engine/teamIntel";
-import type { HullClass, ShipState, Vector2 } from "../src/types/combat";
+import type { HullClass, ProjectileState, ShipState, Vector2 } from "../src/types/combat";
 
 const STEP = 1 / 60;
 
@@ -164,5 +169,166 @@ describe("TeamIntel & shipSlot", () => {
     expect(intel.getStatus(0, 1)).toBe(INTEL_UNSEEN);
     expect(intel.getGhostPos(0, 1, out)).toBe(false);
     expect(CAPITAL_GHOST_TICKS).toBeGreaterThan(SMALL_GHOST_TICKS);
+  });
+
+  it("creates gunfire ghost pings with hull/weapon-scaled duration without downgrading spotted", () => {
+    const intel = new TeamIntel();
+    const fighter = makeShip("f0", "strike_craft", 1, [2000, 0], Math.PI, 0);
+    const cruiser = makeShip("c0", "cruiser", 1, [2500, 0], Math.PI, 1);
+
+    intel.onWeaponFired(10, fighter, fighter.turrets[0]?.weapon);
+    expect(intel.getStatus(0, 0)).toBe(INTEL_GHOST);
+    const out: Vector2 = [0, 0];
+    expect(intel.getGhostPos(0, 0, out)).toBe(true);
+    expect(out[0]).toBe(2000);
+    expect(intel.teams[0].ghostExpireTick[0]).toBe(10 + STRIKE_CRAFT_PING_TICKS);
+
+    intel.onWeaponFired(10, cruiser, cruiser.turrets[0]?.weapon);
+    expect(intel.getStatus(0, 1)).toBe(INTEL_GHOST);
+    expect(intel.teams[0].ghostExpireTick[1]).toBe(10 + HEAVY_PING_TICKS);
+    expect(HEAVY_PING_TICKS).toBeGreaterThan(ESCORT_PING_TICKS);
+    expect(ESCORT_PING_TICKS).toBeGreaterThan(STRIKE_CRAFT_PING_TICKS);
+
+    // If already spotted, gunfire ping does not downgrade status to ghost.
+    intel.teams[0].status[1] = INTEL_SPOTTED;
+    intel.onWeaponFired(20, cruiser, cruiser.turrets[0]?.weapon);
+    expect(intel.getStatus(0, 1)).toBe(INTEL_SPOTTED);
+  });
+
+  it("creates incoming-hit ghost pings for the victim's team on damage impact", () => {
+    const sim = new ClientCombatSimulation("empty_void", { intelEnabled: true });
+    const blue = makeShip("b0", "corvette", 0, [-3000, 0], 0);
+    const red = makeShip("r0", "cruiser", 1, [3000, 0], Math.PI);
+    sim.addShip(blue);
+    sim.addShip(red);
+
+    expect(sim.teamIntel.isKnown(0, red)).toBe(false);
+    (
+      sim as unknown as {
+        weapons: {
+          applyDamage: (
+            ship: ShipState,
+            rawDamage: number,
+            weapon: ShipState["turrets"][number]["weapon"],
+            attackerTeam?: number,
+            attackerId?: string,
+          ) => void;
+        };
+      }
+    ).weapons.applyDamage(blue, 25, red.turrets[0].weapon, red.team, red.id);
+
+    expect(sim.teamIntel.getStatus(0, red.shipSlot!)).toBe(INTEL_GHOST);
+    const out: Vector2 = [0, 0];
+    expect(sim.teamIntel.getGhostPos(0, red.shipSlot!, out)).toBe(true);
+    expect(out[0]).toBe(3000);
+  });
+
+  it("acquireMountTarget skips unseen, prefers spotted, and blind-fires only fresh ghosts", () => {
+    const intel = new TeamIntel();
+    const shooter = makeShip("b0", "corvette", 0, [0, 0], 0, 0);
+    // Aim projectile turret directly ahead (+X).
+    const turret = shooter.turrets.find((t) => t.weapon.projectileSpeed > 0) ?? shooter.turrets[0];
+    turret.currentLocalAngle = 0;
+
+    const unseenEnemy = makeShip("r_unseen", "corvette", 1, [300, 0], Math.PI, 1);
+    const ghostEnemy = makeShip("r_ghost", "corvette", 1, [350, 0], Math.PI, 2);
+    const spottedEnemy = makeShip("r_spotted", "corvette", 1, [400, 0], Math.PI, 3);
+    const ships = [shooter, unseenEnemy, ghostEnemy, spottedEnemy];
+    prepareFireControlContext(ships, [], false, true);
+
+    // All unseen -> null.
+    expect(acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 100)).toBeNull();
+
+    // Fresh ghost at shifted ghost position -> blind-fires at ghost pos.
+    intel.onWeaponFired(90, ghostEnemy, ghostEnemy.turrets[0]?.weapon);
+    intel.teams[0].lastX[2] = 320;
+    intel.teams[0].lastY[2] = 20;
+    intel.teams[0].lastVx[2] = 0;
+    intel.teams[0].lastVy[2] = 0;
+    const ghostSol = acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 100);
+    expect(ghostSol?.target.id).toBe(ghostEnemy.id);
+    expect(ghostSol?.aim[0]).toBeCloseTo(320, 1);
+    expect(ghostSol?.aim[1]).toBeCloseTo(20, 1);
+
+    // Stale ghost (> 150 ticks old) -> skipped.
+    expect(acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 260)).toBeNull();
+
+    // Spotted enemy beats fresh ghost.
+    intel.onWeaponFired(250, ghostEnemy, ghostEnemy.turrets[0]?.weapon);
+    intel.teams[0].status[3] = INTEL_SPOTTED;
+    intel.teams[0].lastSeenTick[3] = 250;
+    const spottedSol = acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 255);
+    expect(spottedSol?.target.id).toBe(spottedEnemy.id);
+  });
+
+  it("computes cached coarse cluster bearing when 0 enemies are known and converges fleets", () => {
+    const sim = new ClientCombatSimulation("empty_void", { intelEnabled: true });
+    const blue = makeShip("b0", "cruiser", 0, [-3000, 0], 0);
+    const redMain1 = makeShip("r1", "battleship", 1, [3000, 500], Math.PI);
+    const redMain2 = makeShip("r2", "cruiser", 1, [3100, 600], Math.PI);
+    const redOutlier = makeShip("r3", "corvette", 1, [0, -3500], Math.PI);
+    sim.addShip(blue);
+    sim.addShip(redMain1);
+    sim.addShip(redMain2);
+    sim.addShip(redOutlier);
+
+    const out: Vector2 = [0, 0];
+    expect(sim.teamIntel.getCoarseClusterPos(0, 0, sim.ships, out)).toBe(true);
+    expect(out[0]).toBeGreaterThan(2500);
+    expect(out[1]).toBeGreaterThan(400);
+
+    const startX = blue.pos[0];
+    for (let t = 0; t < 30; t++) sim.update(STEP);
+    expect(sim.teamIntel.getKnownEnemyCount(0)).toBe(0);
+    expect(blue.pos[0]).toBeGreaterThan(startX);
+  });
+
+  it("drops missile datalink when unseen and reacquires via onboard forward seeker", () => {
+    const intel = new TeamIntel();
+    const oldTarget = makeShip("r_old", "corvette", 1, [0, 800], Math.PI, 0);
+    const newTarget = makeShip("r_new", "corvette", 1, [300, 0], Math.PI, 1);
+    const ships = [oldTarget, newTarget];
+
+    const engine = new ProjectileEngine({
+      applyShipDamage: () => {},
+      onMissileIntercept: () => {},
+      onDetonate: () => {},
+      onFlakAudio: () => {},
+    });
+    const missile: ProjectileState = {
+      id: "m_test_1",
+      ownerId: "b0",
+      ownerTeam: 0,
+      weaponType: "missile",
+      pos: [0, 0],
+      velocity: [400, 0],
+      hp: 20,
+      maxHp: 20,
+      lifetime: 5,
+      targetId: oldTarget.id,
+      weapon: {
+        id: "w_m",
+        name: "Missile",
+        weaponType: "missile",
+        damage: 40,
+        range: 1200,
+        cooldown: 2,
+        projectileSpeed: 400,
+        shieldMultiplier: 1,
+        armorMultiplier: 1,
+        hullMultiplier: 1,
+      },
+    };
+    engine.projectiles = [missile];
+    const prevPos = new Map<string, Vector2>([
+      [oldTarget.id, oldTarget.pos],
+      [newTarget.id, newTarget.pos],
+    ]);
+
+    // Step across 4 ticks so staggered `(tick + hash) & 3 === 0` triggers once.
+    for (let tick = 0; tick < 4; tick++) {
+      engine.updateProjectiles(STEP, ships, prevPos, [], intel, tick);
+    }
+    expect(missile.targetId).toBe(newTarget.id);
   });
 });

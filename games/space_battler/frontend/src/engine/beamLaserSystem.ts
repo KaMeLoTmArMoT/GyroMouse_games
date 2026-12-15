@@ -54,6 +54,7 @@ interface BeamLaserContext {
   applyShipDamage(channel: BeamChannel, damage: number, origin: Vector2): void;
   damageMissile(channel: BeamChannel, damage: number): void;
   onBeamFire: BeamFireCallback;
+  onWeaponFired?(ship: ShipState, weapon: WeaponDefinition): void;
 }
 
 export class BeamLaserSystem {
@@ -83,6 +84,7 @@ export class BeamLaserSystem {
       frames: 0,
     };
     this.channels.set(turret, channel);
+    this.context.onWeaponFired?.(ship, turret.weapon);
     const visual = this.context.getMapObstacles?.().length ? this.beamVisual(channel) : null;
     this.context.onBeamFire(
       visual?.from ?? mountPosition(ship, turret),
@@ -120,6 +122,7 @@ export class BeamLaserSystem {
   updateBeam(channel: BeamChannel, aimed: boolean): void {
     channel.frames++;
     if (aimed && channel.frames % BEAM_TICK_FRAMES === 0) {
+      this.context.onWeaponFired?.(channel.ship, channel.weapon);
       const damage = channel.weapon.damage / BEAM_TICKS;
       const from = mountPosition(channel.ship, channel.turret);
       const distance = vecDistance(from, channel.target.pos);

@@ -52,6 +52,7 @@ import { activeShieldRadius, isCapitalShip, shieldEnvelopeRadius } from "./shiel
 import { SHIP_DOCTRINES } from "./shipDoctrines";
 import { CORVETTE_FLAK_THREAT_RADIUS, flakThreatRadius, HULL_PROFILES } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
+import type { TeamIntel } from "./teamIntel";
 
 // The denial band keeps three hull radii of clearance; threat awareness keeps six.
 export const FLAK_DENIAL_RADIUS = CORVETTE_FLAK_THREAT_RADIUS - HULL_PROFILES.corvette.size * 3;
@@ -172,6 +173,7 @@ export function findNavigationTarget(
   previousTargetId?: string,
   wingTargetId?: string | null,
   navContext?: NavigationContext,
+  teamIntel?: TeamIntel,
 ): ShipState | null {
   if (ship.hullClass === "strike_craft") {
     const decision = fighterDecisions.get(ship);
@@ -181,7 +183,8 @@ export function findNavigationTarget(
       decision.wingTargetId === wingTargetId &&
       decision.target &&
       decision.target.team !== ship.team &&
-      isCombatAlive(decision.target)
+      isCombatAlive(decision.target) &&
+      (!teamIntel || teamIntel.isKnown(ship.team, decision.target))
     ) {
       const ctx = navContext ?? navigationContext(aliveShips);
       if (
@@ -199,6 +202,7 @@ export function findNavigationTarget(
       previousTargetId,
       wingTargetId,
       navContext,
+      teamIntel,
     );
     if (decision) {
       decision.target = target;
@@ -224,6 +228,7 @@ export function findNavigationTarget(
       (cached.target === null ||
         (context.byId.get(cached.target.id) === cached.target &&
           isCombatAlive(cached.target) &&
+          (!teamIntel || teamIntel.isKnown(ship.team, cached.target)) &&
           withinPursuitTheater(ship, cached.target, aliveShips)))
     ) {
       return cached.target;
@@ -235,6 +240,7 @@ export function findNavigationTarget(
       previousTargetId,
       wingTargetId,
       context,
+      teamIntel,
     );
     context.cache.nonFighterTargets.set(ship, {
       tick: context.tick,
@@ -252,10 +258,12 @@ export function findNavigationTarget(
     previousTargetId,
     wingTargetId,
     navContext,
+    teamIntel,
   );
 }
 
 const candidatesScratch: ShipState[] = [];
+const coarseClusterScratch: Vector2 = [0, 0];
 
 function selectNavigationTarget(
   ship: ShipState,
@@ -264,6 +272,7 @@ function selectNavigationTarget(
   previousTargetId?: string,
   wingTargetId?: string | null,
   navContext?: NavigationContext,
+  teamIntel?: TeamIntel,
 ): ShipState | null {
   const fighter = ship.hullClass === "strike_craft";
   const context = navContext ?? navigationContext(aliveShips);
@@ -285,11 +294,16 @@ function selectNavigationTarget(
   const rangeSquared = range * range;
   let hasNonFighterEnemy = false;
   if (!fighter && ship.hullClass !== "corvette") {
-    if (context) {
+    if (context && !teamIntel) {
       hasNonFighterEnemy = context.hasNonFighterEnemy(ship.team);
     } else {
       for (const enemy of enemies) {
-        if (enemy.team !== ship.team && isCombatAlive(enemy) && enemy.hullClass !== "strike_craft") {
+        if (
+          enemy.team !== ship.team &&
+          isCombatAlive(enemy) &&
+          enemy.hullClass !== "strike_craft" &&
+          (!teamIntel || teamIntel.isKnown(ship.team, enemy))
+        ) {
           hasNonFighterEnemy = true;
           break;
         }
@@ -319,6 +333,7 @@ function selectNavigationTarget(
     ) {
       const enemy = aliveShips[index];
       if (enemy.team === ship.team) continue;
+      if (teamIntel && !teamIntel.isKnown(ship.team, enemy)) continue;
       if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
       const safe = safeNavigationTarget(enemy, aliveShips, context);
       if (safe && !hasSafeTarget) {
@@ -338,6 +353,7 @@ function selectNavigationTarget(
   if (candidates.length === 0) {
     for (let i = 0; i < enemies.length; i++) {
       const enemy = enemies[i];
+      if (teamIntel && enemy.team !== ship.team && !teamIntel.isKnown(ship.team, enemy)) continue;
       if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
       const safe = !fighter || safeNavigationTarget(enemy, aliveShips, context);
       if (safe && !hasSafeTarget) {
@@ -585,7 +601,7 @@ export function updateShipNavigation(
     ClientCombatSimulation,
     "shieldHaven" | "orders" | "timeElapsed" | "projectiles" | "ships"
   > &
-    Partial<Pick<ClientCombatSimulation, "mapObstacles">>,
+    Partial<Pick<ClientCombatSimulation, "mapObstacles" | "intelEnabled" | "teamIntel" | "tickCount">>,
   fighterCycle: FighterMissionSystem["updateCycle"],
   navContext?: NavigationContext,
 ): void {
@@ -691,6 +707,28 @@ export function updateShipNavigation(
           break;
         }
       }
+    }
+  } else if (
+    !brokePursuit &&
+    context.intelEnabled &&
+    context.teamIntel &&
+    context.teamIntel.getKnownEnemyCount(ship.team) === 0 &&
+    context.teamIntel.getCoarseClusterPos(
+      ship.team,
+      context.tickCount ?? 0,
+      aliveShips,
+      coarseClusterScratch,
+    )
+  ) {
+    const toCluster = vecSub(coarseClusterScratch, ship.pos);
+    const clusterDist = Math.hypot(toCluster[0], toCluster[1]);
+    if (clusterDist > 1e-6) {
+      const moveDir: Vector2 = [toCluster[0] / clusterDist, toCluster[1] / clusterDist];
+      thrusterVelocity = limitVelocity(
+        vecAdd(vecScale(moveDir, ship.maxSpeed), separation(ship, aliveShips)),
+        ship.maxSpeed,
+      );
+      targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
     }
   } else if (
     brokePursuit ||

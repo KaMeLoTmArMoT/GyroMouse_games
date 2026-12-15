@@ -119,6 +119,7 @@ export class ClientCombatSimulation {
   private readonly missileLocks: Array<{ targetId: string; weapon: TurretMountState["weapon"] }> =
     [];
   private readonly repulsorSteps = new Map<string, number>();
+  private readonly shipByIdMap = new Map<string, ShipState>();
   private neighborhoodCache = new NavigationNeighborhoodCache();
   private readonly fighterMissions = new FighterMissionSystem(this, (ship) =>
     this.emitAudioEvent("fighter_egress", ship.pos, ship.team, ship.id),
@@ -164,6 +165,9 @@ export class ClientCombatSimulation {
         channel.ship,
       ),
     onBeamFire: (...args) => this.onBeamFire?.(...args),
+    onWeaponFired: (ship, weapon) => {
+      if (this.intelEnabled) this.teamIntel.onWeaponFired(this.tickCount, ship, weapon);
+    },
   });
   private readonly weapons = new ShipWeaponSystem(
     this,
@@ -260,7 +264,12 @@ export class ClientCombatSimulation {
     ship.havenGuestCount ??= 0;
     this.allocateShipSlot(ship);
     this.ships.push(ship);
+    this.shipByIdMap.set(ship.id, ship);
     if (ship.isAlive) this.emitAudioEvent("warp_ingress", ship.pos, ship.team, ship.id);
+  }
+
+  getShipById(id: string): ShipState | undefined {
+    return this.shipByIdMap.get(id);
   }
 
   spawnCapitalWrecks(ship: ShipState): void {
@@ -336,9 +345,11 @@ export class ClientCombatSimulation {
     this.nextShipSlot = 0;
     this.freeShipSlots.length = 0;
     this.teamIntel.clear();
+    this.shipByIdMap.clear();
     for (const ship of this.ships) {
       ship.shipSlot = undefined;
       this.allocateShipSlot(ship);
+      this.shipByIdMap.set(ship.id, ship);
     }
     redeployFleetRemnants(this.ships);
     this.projectiles = [];
@@ -543,6 +554,7 @@ export class ClientCombatSimulation {
         previousTargets.get(ship.id),
         this.fighterMissions.targetId(ship),
         navContext,
+        this.intelEnabled ? this.teamIntel : undefined,
       );
       ship.navigationTargetId = target?.id;
       navContext.adjust(navContext.navigationAssignments, ship, target?.id, 1);
@@ -654,6 +666,8 @@ export class ClientCombatSimulation {
           this.projectiles,
           missileLocks,
           this.mapObstacles,
+          this.intelEnabled ? this.teamIntel : undefined,
+          this.tickCount,
         );
         turret.currentTargetId = solution?.target.id ?? null;
         turret.currentTargetKind = solution?.kind;
@@ -843,6 +857,8 @@ export class ClientCombatSimulation {
       aliveShips,
       this.previousPositions,
       this.mapObstacles,
+      this.intelEnabled ? this.teamIntel : undefined,
+      this.tickCount,
     );
   }
 }

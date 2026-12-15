@@ -81,7 +81,7 @@ export interface FighterWingVisual {
 }
 
 type MissionContext = Pick<ClientCombatSimulation, "timeElapsed" | "orders" | "projectiles"> &
-  Partial<Pick<ClientCombatSimulation, "mapObstacles">> &
+  Partial<Pick<ClientCombatSimulation, "mapObstacles" | "intelEnabled" | "teamIntel">> &
   CrewContext;
 
 const EMPTY_FLAK: ShipState[] = [];
@@ -451,9 +451,13 @@ export class FighterMissionSystem {
       const groupIndex = this.wingGroupIndexScratch[w];
       let target = groupState.target;
       if (!groupState.targetSet) {
+        const intel = this.context.intelEnabled ? this.context.teamIntel : undefined;
         const retained = wing.targetId ? navigation.byId.get(wing.targetId) : undefined;
         target =
-          (!reassess.has(leader) && retained && withinPursuitTheater(leader, retained, aliveShips)
+          (!reassess.has(leader) &&
+          retained &&
+          (!intel || intel.isKnown(leader.team, retained)) &&
+          withinPursuitTheater(leader, retained, aliveShips)
             ? retained
             : undefined) ??
           findNavigationTarget(
@@ -467,6 +471,7 @@ export class FighterMissionSystem {
             undefined,
             this.targetId(leader),
             navigation,
+            intel,
           ) ??
           undefined;
         groupState.target = target;

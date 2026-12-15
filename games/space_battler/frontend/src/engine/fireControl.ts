@@ -22,6 +22,9 @@ import {
   projectileLifetime,
   projectileMaxHp,
 } from "./shipProfiles";
+import { INTEL_GHOST, INTEL_SPOTTED, INTEL_UNSEEN, type TeamIntel } from "./teamIntel";
+
+const BLIND_FIRE_GHOST_AGE_TICKS = 150;
 
 export function mountPosition(ship: ShipState, turret: TurretMountState): Vector2 {
   return vecAdd(ship.pos, rotatePoint(turret.offset, ship.heading));
@@ -925,6 +928,8 @@ export function acquireMountTarget(
   projectiles: ProjectileState[],
   missileLocks: MissileLock[] = [],
   mapObstacles?: readonly MapObstacle[],
+  teamIntel?: TeamIntel,
+  tick?: number,
 ): FireSolution | null {
   const cosH = Math.cos(ship.heading);
   const sinH = Math.sin(ship.heading);
@@ -986,6 +991,13 @@ export function acquireMountTarget(
     reservedPayloadByTarget = reservations.byTarget;
   }
 
+  const intelStore =
+    teamIntel && (ship.team === 0 || ship.team === 1) ? teamIntel.teams[ship.team] : undefined;
+  const allowBlindFire =
+    weapon.projectileSpeed > 0 &&
+    (ship.hullClass !== "strike_craft" || guided || weapon.range >= 600);
+  const currentTick = tick ?? 0;
+
   const navCtx = navigationContext(ships);
   if (
     ship.hullClass === "strike_craft" &&
@@ -1008,6 +1020,9 @@ export function acquireMountTarget(
         !existingTarget.isDocked &&
         !existingTarget.isDebris &&
         existingTarget.team !== ship.team &&
+        (!intelStore ||
+          (existingTarget.shipSlot !== undefined &&
+            intelStore.status[existingTarget.shipSlot] === INTEL_SPOTTED)) &&
         (existingTarget.hullClass === "strike_craft" ||
           (ship.fighterPhase === "attack" && existingTarget.id === primaryId))
       ) {
@@ -1083,15 +1098,46 @@ export function acquireMountTarget(
     for (let i = 0; i < count; i++) {
       const f = flags[i];
       if ((f & FC_FLAG_ELIGIBLE) === 0 || teamCode[i] === shipTeam) continue;
-      const tx = posX[i];
-      const ty = posY[i];
+      const enemy = ships[i];
+      let isGhost = false;
+      let tx: number;
+      let ty: number;
+      let tvx: number;
+      let tvy: number;
+      if (intelStore) {
+        const slot = enemy.shipSlot;
+        const intelStatus = slot !== undefined ? intelStore.status[slot] : INTEL_UNSEEN;
+        if (intelStatus === INTEL_UNSEEN) continue;
+        isGhost = intelStatus === INTEL_GHOST;
+        if (isGhost) {
+          if (
+            !allowBlindFire ||
+            currentTick - intelStore.lastSeenTick[slot!] > BLIND_FIRE_GHOST_AGE_TICKS
+          ) {
+            continue;
+          }
+          tx = intelStore.lastX[slot!];
+          ty = intelStore.lastY[slot!];
+          tvx = intelStore.lastVx[slot!];
+          tvy = intelStore.lastVy[slot!];
+        } else {
+          tx = posX[i];
+          ty = posY[i];
+          tvx = velX[i];
+          tvy = velY[i];
+        }
+      } else {
+        tx = posX[i];
+        ty = posY[i];
+        tvx = velX[i];
+        tvy = velY[i];
+      }
       const dxMuzzle = tx - muzzleX;
       const dyMuzzle = ty - muzzleY;
       const distSq = dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle;
       if (distSq > rangeSq) continue;
       if (!inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq))
         continue;
-      const enemy = ships[i];
       if (
         guided &&
         !canAllocateGuidedMissile(
@@ -1109,15 +1155,13 @@ export function acquireMountTarget(
         (ship.fighterPhase !== "attack" || enemy.id !== primaryId)
       )
         continue;
-      const tvx = velX[i];
-      const tvy = velY[i];
       let role = enemy.id === primaryId ? 2 : 0;
       if (isSpinalOrMissile && (f & FC_FLAG_CAPITAL) !== 0) role += 3;
       if (isPdOrFighter && isEnemyStrikeCraft) role += 3;
       role += damagedPriority[i];
       if (notPointDefense) role += capitalFinishPriority(ship, enemy, ships);
-      let priority = 0;
-      if (isEnemyStrikeCraft) {
+      let priority = isGhost ? -1 : 0;
+      if (!isGhost && isEnemyStrikeCraft) {
         if (defense === "flak" && distSq < 122500) priority = 3;
         if (defense === "rotary") {
           if ((f & FC_FLAG_FIGHTER_ATTACK) !== 0) priority = 2;
@@ -1175,8 +1219,39 @@ export function acquireMountTarget(
     for (let i = 0; i < enemies.length; i++) {
       const enemy = enemies[i];
       if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team) continue;
-      const tx = enemy.pos[0];
-      const ty = enemy.pos[1];
+      let isGhost = false;
+      let tx: number;
+      let ty: number;
+      let tvx: number;
+      let tvy: number;
+      if (intelStore) {
+        const slot = enemy.shipSlot;
+        const intelStatus = slot !== undefined ? intelStore.status[slot] : INTEL_UNSEEN;
+        if (intelStatus === INTEL_UNSEEN) continue;
+        isGhost = intelStatus === INTEL_GHOST;
+        if (isGhost) {
+          if (
+            !allowBlindFire ||
+            currentTick - intelStore.lastSeenTick[slot!] > BLIND_FIRE_GHOST_AGE_TICKS
+          ) {
+            continue;
+          }
+          tx = intelStore.lastX[slot!];
+          ty = intelStore.lastY[slot!];
+          tvx = intelStore.lastVx[slot!];
+          tvy = intelStore.lastVy[slot!];
+        } else {
+          tx = enemy.pos[0];
+          ty = enemy.pos[1];
+          tvx = enemy.velocity[0];
+          tvy = enemy.velocity[1];
+        }
+      } else {
+        tx = enemy.pos[0];
+        ty = enemy.pos[1];
+        tvx = enemy.velocity[0];
+        tvy = enemy.velocity[1];
+      }
       const dxMuzzle = tx - muzzleX;
       const dyMuzzle = ty - muzzleY;
       if (dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle > rangeSq) continue;
@@ -1198,7 +1273,7 @@ export function acquireMountTarget(
         (ship.fighterPhase !== "attack" || enemy.id !== primaryId)
       )
         continue;
-      const { role, priority } = scoreShipCandidate(
+      const scored = scoreShipCandidate(
         ship,
         turret,
         enemy,
@@ -1232,12 +1307,12 @@ export function acquireMountTarget(
         primaryId,
         enemy,
         "ship",
-        role,
-        priority,
+        scored.role,
+        isGhost ? -1 : scored.priority,
         tx,
         ty,
-        enemy.velocity[0],
-        enemy.velocity[1],
+        tvx,
+        tvy,
       );
     }
   }

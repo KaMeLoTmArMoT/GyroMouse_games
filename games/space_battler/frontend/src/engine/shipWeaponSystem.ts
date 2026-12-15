@@ -37,6 +37,8 @@ type WeaponContext = Pick<
   | "spawnCapitalWrecks"
   | "intelEnabled"
   | "teamIntel"
+  | "tickCount"
+  | "getShipById"
 >;
 
 const FIXED_STEP = 1 / 60;
@@ -127,6 +129,9 @@ export class ShipWeaponSystem {
         this.beams.startBeam(ship, turret, beamTarget, targetShip ? "ship" : "missile");
         return;
       }
+      if (context.intelEnabled) {
+        context.teamIntel.onWeaponFired(context.tickCount, ship, turret.weapon);
+      }
       if (targetShip) {
         const beamColor = ship.team === 0 ? "#38bdf8" : "#ef4444";
         this.applyDamage(
@@ -159,6 +164,9 @@ export class ShipWeaponSystem {
       return;
     }
     this.projectileCounter += 1;
+    if (context.intelEnabled) {
+      context.teamIntel.onWeaponFired(context.tickCount, ship, turret.weapon);
+    }
     const toTarget = vecNormalize(vecSub(targetPos, spawnPos));
     const tubeIndex = ship.turrets.indexOf(turret);
     const launchSpread =
@@ -206,6 +214,10 @@ export class ShipWeaponSystem {
   ): void {
     const context = this.context;
     if (!ship.isAlive || ship.isDocked) return;
+    if (!ship.isDebris && context.intelEnabled && attackerId && rawDamage > 0) {
+      const attacker = context.getShipById(attackerId);
+      context.teamIntel.onDamageImpact(context.tickCount, attacker, ship);
+    }
     if (ship.isDebris) {
       ship.hullCurrent = Math.max(0, ship.hullCurrent - rawDamage * weapon.hullMultiplier);
       if (impactOrigin) context.onWeaponImpact?.(ship, impactOrigin, false, false, true);
