@@ -1,5 +1,5 @@
 import type { ShipState, Vector2 } from "../types/combat";
-import { inMountArc, mountPosition } from "./fireControl";
+import { inMountArc } from "./fireControl";
 import { limitVelocity } from "./flightBehaviors";
 import { clamp, normalizeAngle, vecAdd, vecDot, vecScale, vecSub } from "./math2d";
 import { navigationContext } from "./navigationContext";
@@ -18,6 +18,7 @@ export function configureArena(radius: number, hazardMarker = radius * (22 / 19)
 }
 
 function radiationIntensityXY(x: number, y: number): number {
+  if (x * x + y * y <= ARENA_RADIUS * ARENA_RADIUS) return 0;
   const excessDist = Math.hypot(x, y) - ARENA_RADIUS;
   return excessDist > 0 ? 1 + (excessDist / (ARENA_RADIUS * 0.15)) ** 2 : 0;
 }
@@ -49,12 +50,23 @@ export function arenaAnticipation(distance: number): number {
   return t * t * (3 - 2 * t);
 }
 
+interface PrecomputedThreatTurret {
+  mountX: number;
+  mountY: number;
+  rangeSq: number;
+  shieldDps: number;
+  hullDps: number;
+  circular: boolean;
+}
+
 interface ReturnThreat {
   enemy: ShipState;
   speed: number;
   reach: number;
-  clearance: number;
+  clearanceSq: number;
   capital: boolean;
+  turretCount: number;
+  turrets: PrecomputedThreatTurret[];
 }
 
 const RETURN_HEADING_OFFSETS = [
@@ -71,11 +83,11 @@ const returnThreatsScratch: ReturnThreat[] = [];
 const legThreatsScratch: ReturnThreat[] = [];
 const legEndScratch: Vector2 = [0, 0];
 const pointScratch: Vector2 = [0, 0];
-const routeLegsScratch: Array<{ start: Vector2; velocity: Vector2; duration: number }> = [
-  { start: [0, 0], velocity: [0, 0], duration: 0 },
-  { start: [0, 0], velocity: [0, 0], duration: 0 },
-  { start: [0, 0], velocity: [0, 0], duration: 0 },
-  { start: [0, 0], velocity: [0, 0], duration: 0 },
+const routeLegsScratch: Array<{ start: Vector2; velocity: Vector2; duration: number; speed: number }> = [
+  { start: [0, 0], velocity: [0, 0], duration: 0, speed: 0 },
+  { start: [0, 0], velocity: [0, 0], duration: 0, speed: 0 },
+  { start: [0, 0], velocity: [0, 0], duration: 0, speed: 0 },
+  { start: [0, 0], velocity: [0, 0], duration: 0, speed: 0 },
 ];
 
 /** Compare a skirting leg followed by an inward return, including turning exposure. */
@@ -127,18 +139,23 @@ function returnRouteCost(
   legs[0].velocity[0] = 0;
   legs[0].velocity[1] = 0;
   legs[0].duration = turnTime;
+  legs[0].speed = 0;
   legs[1].start = ship.pos;
   legs[1].velocity[0] = dirX * ship.maxSpeed;
   legs[1].velocity[1] = dirY * ship.maxSpeed;
   legs[1].duration = travelTime;
+  legs[1].speed = ship.maxSpeed;
   legs[2].start = legEndScratch;
   legs[2].velocity[0] = 0;
   legs[2].velocity[1] = 0;
   legs[2].duration = returnTurn;
+  legs[2].speed = 0;
   legs[3].start = legEndScratch;
   legs[3].velocity[0] = returnDirX * ship.maxSpeed;
   legs[3].velocity[1] = returnDirY * ship.maxSpeed;
   legs[3].duration = returnTime;
+  legs[3].speed = ship.maxSpeed;
+  const radShieldCoeff = ship.shieldMax * RADIATION_SHIELD_DECAY;
   route: for (let legIndex = 0; legIndex < legs.length; legIndex++) {
     const leg = legs[legIndex];
     if (leg.duration <= 0) continue;
@@ -159,63 +176,56 @@ function returnRouteCost(
     for (let i = 0; i < threats.length; i++) {
       const threat = threats[i];
       const bound = routeRadius + threat.speed * halfTime + threat.reach;
-      if (
-        Math.hypot(
-          centerX - (threat.enemy.pos[0] + threat.enemy.velocity[0] * midTime),
-          centerY - (threat.enemy.pos[1] + threat.enemy.velocity[1] * midTime),
-        ) <= bound
-      ) {
+      const cdx = centerX - (threat.enemy.pos[0] + threat.enemy.velocity[0] * midTime);
+      const cdy = centerY - (threat.enemy.pos[1] + threat.enemy.velocity[1] * midTime);
+      if (cdx * cdx + cdy * cdy <= bound * bound) {
         legThreats.push(threat);
       }
     }
+    const legThreatCount = legThreats.length;
     for (let sample = 1; sample <= samples; sample++) {
       const localTime = step * (sample - 0.5);
       const time = elapsed + localTime;
       const sampleX = legStartX + legVelX * localTime;
       const sampleY = legStartY + legVelY * localTime;
       const intensity = radiationIntensityXY(sampleX, sampleY);
-      const shieldDps = ship.shieldMax * RADIATION_SHIELD_DECAY * intensity;
-      const radiationShieldedTime =
-        shieldDps > 0 ? Math.min(step, radiationShields / shieldDps) : 0;
-      radiationShields = Math.max(0, radiationShields - shieldDps * step);
-      radiationDamage += RADIATION_HULL_DPS * intensity * (step - radiationShieldedTime);
-      const shieldedTime = shieldDps > 0 ? Math.min(step, shields / shieldDps) : 0;
-      shields = Math.max(0, shields - shieldDps * step);
-      if (intensity > 0) damage += RADIATION_HULL_DPS * intensity * (step - shieldedTime);
-      for (let ti = 0; ti < legThreats.length; ti++) {
-        const { enemy, clearance, capital } = legThreats[ti];
+      if (intensity > 0) {
+        const shieldDps = radShieldCoeff * intensity;
+        const radHullStep = RADIATION_HULL_DPS * intensity;
+        const radiationShieldedTime =
+          shieldDps > 0 ? Math.min(step, radiationShields / shieldDps) : 0;
+        radiationShields = Math.max(0, radiationShields - shieldDps * step);
+        radiationDamage += radHullStep * (step - radiationShieldedTime);
+        const shieldedTime = shieldDps > 0 ? Math.min(step, shields / shieldDps) : 0;
+        shields = Math.max(0, shields - shieldDps * step);
+        damage += radHullStep * (step - shieldedTime);
+      }
+      for (let ti = 0; ti < legThreatCount; ti++) {
+        const { enemy, clearanceSq, capital, turretCount, turrets } = legThreats[ti];
         const driftX = enemy.velocity[0] * time;
         const driftY = enemy.velocity[1] * time;
         // Hull/shield contact can kill light craft outright, regardless of the current gun arc.
-        if (
-          capital &&
-          Math.hypot(sampleX - (enemy.pos[0] + driftX), sampleY - (enemy.pos[1] + driftY)) <
-            clearance
-        )
-          damage += ship.hullMax * step;
+        if (capital) {
+          const cdx = sampleX - (enemy.pos[0] + driftX);
+          const cdy = sampleY - (enemy.pos[1] + driftY);
+          if (cdx * cdx + cdy * cdy < clearanceSq) damage += ship.hullMax * step;
+        }
         const pointX = sampleX - driftX;
         const pointY = sampleY - driftY;
         pointScratch[0] = pointX;
         pointScratch[1] = pointY;
-        for (let t = 0; t < enemy.turrets.length; t++) {
-          const turret = enemy.turrets[t];
-          if (!inMountArc(enemy, turret, pointScratch)) continue;
-          const mountPos = mountPosition(enemy, turret);
-          if (
-            Math.hypot(pointX - mountPos[0], pointY - mountPos[1]) >
-            turret.weapon.range + (turret.weapon.flak?.blastRadius ?? 0)
-          )
-            continue;
+        for (let t = 0; t < turretCount; t++) {
+          const turret = turrets[t];
+          const mdx = pointX - turret.mountX;
+          const mdy = pointY - turret.mountY;
+          if (mdx * mdx + mdy * mdy > turret.rangeSq) continue;
+          if (!turret.circular && !inMountArc(enemy, enemy.turrets[t], pointScratch)) continue;
           // Zero-cooldown defense lasers specify continuous DPS; flak uses its real cadence.
-          const dps = turret.weapon.damage / (turret.weapon.cooldown || 1);
-          const shieldDamage = dps * turret.weapon.shieldMultiplier * step;
+          const shieldDamage = turret.shieldDps * step;
           const absorbed = Math.min(shields, shieldDamage);
           shields -= absorbed;
           damage +=
-            dps *
-            turret.weapon.hullMultiplier *
-            step *
-            (shieldDamage > 0 ? 1 - absorbed / shieldDamage : 1);
+            turret.hullDps * step * (shieldDamage > 0 ? 1 - absorbed / shieldDamage : 1);
         }
       }
       // Costs only increase. Rejected alternatives need no complete damage/radiation totals.
@@ -293,8 +303,10 @@ export function arenaVelocity(ship: ShipState, desired: Vector2, ships: ShipStat
     const turrets = enemy.turrets;
     for (let t = 0; t < turrets.length; t++) {
       const turret = turrets[t];
+      const ox = turret.offset[0];
+      const oy = turret.offset[1];
       const r =
-        Math.hypot(turret.offset[0], turret.offset[1]) +
+        Math.hypot(ox, oy) +
         turret.weapon.range +
         (turret.weapon.flak?.blastRadius ?? 0);
       if (r > reach) reach = r;
@@ -304,15 +316,54 @@ export function arenaVelocity(ship: ShipState, desired: Vector2, ships: ShipStat
     const edx = enemy.pos[0] - px;
     const edy = enemy.pos[1] - py;
     if (edx * edx + edy * edy > cullBound * cullBound) continue;
+    const cosH = Math.cos(enemy.heading);
+    const sinH = Math.sin(enemy.heading);
     let entry = returnThreatPool.pop();
     if (entry) {
       entry.enemy = enemy;
       entry.speed = speed;
       entry.reach = reach;
-      entry.clearance = clearance;
+      entry.clearanceSq = clearance * clearance;
       entry.capital = capital;
+      entry.turretCount = turrets.length;
     } else {
-      entry = { enemy, speed, reach, clearance, capital };
+      entry = {
+        enemy,
+        speed,
+        reach,
+        clearanceSq: clearance * clearance,
+        capital,
+        turretCount: turrets.length,
+        turrets: [],
+      };
+    }
+    for (let t = 0; t < turrets.length; t++) {
+      const turret = turrets[t];
+      const ox = turret.offset[0];
+      const oy = turret.offset[1];
+      const mountX = enemy.pos[0] + (ox * cosH - oy * sinH);
+      const mountY = enemy.pos[1] + (ox * sinH + oy * cosH);
+      const range = turret.weapon.range + (turret.weapon.flak?.blastRadius ?? 0);
+      const dps = turret.weapon.damage / (turret.weapon.cooldown || 1);
+      const circular = turret.baseArc[1] - turret.baseArc[0] >= Math.PI * 2 - 1e-6;
+      const pre = entry.turrets[t];
+      if (pre) {
+        pre.mountX = mountX;
+        pre.mountY = mountY;
+        pre.rangeSq = range * range;
+        pre.shieldDps = dps * turret.weapon.shieldMultiplier;
+        pre.hullDps = dps * turret.weapon.hullMultiplier;
+        pre.circular = circular;
+      } else {
+        entry.turrets.push({
+          mountX,
+          mountY,
+          rangeSq: range * range,
+          shieldDps: dps * turret.weapon.shieldMultiplier,
+          hullDps: dps * turret.weapon.hullMultiplier,
+          circular,
+        });
+      }
     }
     returnThreats.push(entry);
   }

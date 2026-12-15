@@ -331,6 +331,52 @@ export class ShieldHavenSystem {
   }
 
   update(ships: readonly ShipState[], time: number): void {
+    if (this.leases.size === 0) {
+      let hasHostOrTender = false;
+      for (let i = 0; i < ships.length; i++) {
+        const ship = ships[i];
+        if (!ship.isAlive || ship.hullCurrent <= 0) continue;
+        if (ship.hullClass === "tender" || (ship.shieldMax > 0 && isCapitalShip(ship))) {
+          hasHostOrTender = true;
+          break;
+        }
+      }
+      if (!hasHostOrTender) {
+        if (this.ships.size > 0) this.clear();
+        for (let i = 0; i < ships.length; i++) {
+          const guest = ships[i];
+          guest.havenState ??= "none";
+          guest.havenParentId ??= null;
+          guest.havenSlotId ??= null;
+          guest.havenGuestCount = 0;
+          guest.havenRadiusMultiplier = 1;
+          if (!eligibleGuest(guest)) continue;
+          if (guest.havenState === "releasing") {
+            resetHaven(guest);
+            continue;
+          }
+          if (
+            guest.recoveryStarted !== undefined &&
+            guest.recoveryStarted < time &&
+            guest.shieldCurrent >= guest.shieldMax * 0.75
+          ) {
+            resetHaven(guest);
+            guest.recoveredHull = guest.hullCurrent;
+            guest.recoveryStarted = undefined;
+            continue;
+          }
+          const newHullDamage =
+            guest.hullCurrent < guest.hullMax * 0.3 &&
+            guest.hullCurrent < (guest.recoveredHull ?? Infinity);
+          if (guest.recoveryStarted === undefined) {
+            if (!newHullDamage && guest.shieldCurrent > 0) continue;
+            guest.recoveryStarted = time;
+          }
+          guest.havenState = "seeking";
+        }
+        return;
+      }
+    }
     this.cleanup(ships);
     const sortedGuests = this.sortedGuestsScratch;
     sortedGuests.length = 0;

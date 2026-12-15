@@ -253,6 +253,8 @@ export function findNavigationTarget(
   );
 }
 
+const candidatesScratch: ShipState[] = [];
+
 function selectNavigationTarget(
   ship: ShipState,
   order: GroupOrder,
@@ -289,11 +291,14 @@ function selectNavigationTarget(
     }
   }
   // Global preferences must be known before scoring; this metadata pass retains no candidates.
+  const candidates = candidatesScratch;
+  candidates.length = 0;
   let hasSafeTarget = false;
   let hasCapital = false;
   let hasCraft = false;
   let hasCloseCapitalThreat = false;
-  for (const enemy of enemies) {
+  for (let i = 0; i < enemies.length; i++) {
+    const enemy = enemies[i];
     if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
     const safe = !fighter || safeNavigationTarget(enemy, aliveShips, context);
     if (safe && !hasSafeTarget) {
@@ -301,8 +306,10 @@ function selectNavigationTarget(
       hasCapital = false;
       hasCraft = false;
       hasCloseCapitalThreat = false;
+      candidates.length = 0;
     }
     if (hasSafeTarget && !safe) continue;
+    candidates.push(enemy);
     hasCapital ||= isCapitalShip(enemy);
     hasCraft ||= enemy.hullClass === "strike_craft" || enemy.hullClass === "corvette";
     hasCloseCapitalThreat ||=
@@ -345,9 +352,8 @@ function selectNavigationTarget(
       ? (context?.byId.get(ship.flagshipId) ?? aliveShips.find((s) => s.id === ship.flagshipId))
       : undefined;
   const anchor = flagship?.isAlive ? flagship : ship;
-  for (const enemy of enemies) {
-    if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
-    if (fighter && hasSafeTarget && !safeNavigationTarget(enemy, aliveShips, context)) continue;
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const enemy = candidates[ci];
     let assignments =
       context?.count(context.navigationAssignments, ship, enemy.id, ship.navigationTargetId) ?? 0;
     if (!context)
@@ -531,7 +537,7 @@ export function updateShipNavigation(
 ): void {
   if (moveCarrierLaunch(ship, aliveShips, dt, context.timeElapsed)) return;
   const brokePursuit = target !== null && !withinPursuitTheater(ship, target, aliveShips);
-  if (target && !withinPursuitTheater(ship, target, aliveShips)) {
+  if (brokePursuit) {
     target = null;
     ship.navigationTargetId = undefined;
     ship.maneuverTargetId = undefined;
@@ -862,8 +868,10 @@ export function updateShipNavigation(
   // Wings can cross another capital's shield while intercepting or rejoining.
   // Preserve tangential flight, but bound closing speed by the remaining clearance.
   if (ship.hullClass === "strike_craft") {
-    const preparedGrid = (navContext ?? navigationContext(aliveShips))?.separationGrid;
-    const grid = preparedGrid?.ships === aliveShips ? preparedGrid : undefined;
+    const ctx = navContext ?? navigationContext(aliveShips);
+    if (!ctx || ctx.hasCapitals) {
+      const preparedGrid = ctx?.separationGrid;
+      const grid = preparedGrid?.ships === aliveShips ? preparedGrid : undefined;
     const shipPosX = ship.pos[0];
     const shipPosY = ship.pos[1];
     const shipClearanceBase = shieldEnvelopeRadius(ship) + ship.size * 3;
@@ -920,6 +928,7 @@ export function updateShipNavigation(
           controlledY = controlledY - towardY * excessClosing;
         }
       }
+    }
     }
   }
   if (

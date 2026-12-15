@@ -274,6 +274,7 @@ export class NavigationContext {
   projectileGrid!: ProjectileSpatialGrid;
   tick!: number;
   fleetSignature!: number;
+  hasCapitals = false;
   cache!: NavigationNeighborhoodCache;
   persistentCache!: boolean;
   private readonly wreckClusters = new Map<number, WreckCluster[]>();
@@ -357,6 +358,7 @@ export class NavigationContext {
     this.teamCentroids.clear();
 
     this.persistentCache = cache !== undefined;
+    this.hasCapitals = false;
     const resolvedCache = cache ?? new NavigationNeighborhoodCache();
     this.cache = resolvedCache;
     this.separationGrid = resolvedCache.separationGrid;
@@ -374,6 +376,7 @@ export class NavigationContext {
     for (const ship of ships) {
       this.byId.set(ship.id, ship);
       if (!ship.isAlive) continue;
+      if (isCapitalShip(ship)) this.hasCapitals = true;
       if (ship.isDebris && !activeWrecks) this.activeWrecks.push(ship);
       if (!ship.isDebris) {
         if (ship.hullClass === "corvette") this.corvettes.push(ship);

@@ -31,23 +31,25 @@ export function fullCircle(turret: TurretMountState): boolean {
   return turret.baseArc[1] - turret.baseArc[0] >= Math.PI * 2 - 1e-6;
 }
 
-function isBearingInArc(bearing: number, minArc: number, maxArc: number): boolean {
-  return minArc > maxArc
-    ? bearing >= minArc || bearing <= maxArc
-    : bearing >= minArc && bearing <= maxArc;
-}
-
 function unwrapArcAngle(angle: number, minArc: number, wrapped: boolean): number {
   const normalized = normalizeAngle(angle);
   return wrapped && normalized < minArc ? normalized + Math.PI * 2 : normalized;
 }
 
 export function inMountArc(ship: ShipState, turret: TurretMountState, point: Vector2): boolean {
-  if (fullCircle(turret)) return true;
-  const delta = vecSub(point, mountPosition(ship, turret));
-  const bearing = normalizeAngle(Math.atan2(delta[1], delta[0]) - ship.heading);
-  const [minArc, maxArc] = turret.baseArc;
-  return isBearingInArc(bearing, minArc, maxArc);
+  const minArc = turret.baseArc[0];
+  const maxArc = turret.baseArc[1];
+  if (maxArc - minArc >= Math.PI * 2 - 1e-6) return true;
+  const cosH = Math.cos(ship.heading);
+  const sinH = Math.sin(ship.heading);
+  const ox = turret.offset[0];
+  const oy = turret.offset[1];
+  const dx = point[0] - (ship.pos[0] + (ox * cosH - oy * sinH));
+  const dy = point[1] - (ship.pos[1] + (ox * sinH + oy * cosH));
+  const bearing = normalizeAngle(Math.atan2(dy, dx) - ship.heading);
+  return minArc > maxArc
+    ? bearing >= minArc || bearing <= maxArc
+    : bearing >= minArc && bearing <= maxArc;
 }
 
 export function slewTurret(turret: TurretMountState, desiredLocal: number, dt: number): void {
@@ -687,14 +689,16 @@ export function acquireMountTarget(
   missileLocks: MissileLock[] = [],
   mapObstacles?: readonly MapObstacle[],
 ): FireSolution | null {
-  const muzzle = mountPosition(ship, turret);
-  const muzzleX = muzzle[0];
-  const muzzleY = muzzle[1];
+  const cosH = Math.cos(ship.heading);
+  const sinH = Math.sin(ship.heading);
+  const muzzleX = ship.pos[0] + (turret.offset[0] * cosH - turret.offset[1] * sinH);
+  const muzzleY = ship.pos[1] + (turret.offset[0] * sinH + turret.offset[1] * cosH);
+  const muzzle: Vector2 = [muzzleX, muzzleY];
   const weapon = turret.weapon;
   const rangeSq = weapon.range * weapon.range;
   const lifetime = projectileLifetime(weapon);
-  const circular = fullCircle(turret);
   const [minArc, maxArc] = turret.baseArc;
+  const circular = maxArc - minArc >= Math.PI * 2 - 1e-6;
   const wrapped = minArc > maxArc;
   const trackingSpeed = Math.max(0.01, turret.trackingSpeed);
   const guided = weapon.weaponType === "missile";
@@ -751,7 +755,9 @@ export function acquireMountTarget(
   const inArc = (x: number, y: number) => {
     if (circular) return true;
     const bearing = normalizeAngle(Math.atan2(y - muzzleY, x - muzzleX) - ship.heading);
-    return isBearingInArc(bearing, minArc, maxArc);
+    return minArc > maxArc
+      ? bearing >= minArc || bearing <= maxArc
+      : bearing >= minArc && bearing <= maxArc;
   };
   const clearLineOfSight = (x: number, y: number) =>
     hasClearLineOfSight(muzzle, x, y, guided, launchSpread, turnRadius, mapObstacles);

@@ -716,17 +716,22 @@ export function withinPursuitTheater(
   ships: ShipState[],
   hasNonFighterEnemy?: boolean,
 ): boolean {
-  const light = target.hullClass === "strike_craft";
-  if (!light) return true;
+  if (target.hullClass !== "strike_craft") return true;
   if (ship.hullClass === "strike_craft") {
-    const distance = vecDistance(ship.pos, target.pos);
-    const pursued = fighterPursuits.get(ship) ?? new Set<string>();
-    if (distance <= 600) {
+    const dx = ship.pos[0] - target.pos[0];
+    const dy = ship.pos[1] - target.pos[1];
+    if (dx * dx + dy * dy <= 360000) {
+      let pursued = fighterPursuits.get(ship);
+      if (!pursued) {
+        pursued = new Set<string>();
+        fighterPursuits.set(ship, pursued);
+      }
       pursued.add(target.id);
-      fighterPursuits.set(ship, pursued);
       return true;
     }
-    return !ship.dogfightTargetId && !pursued.has(target.id);
+    if (ship.dogfightTargetId) return false;
+    const pursued = fighterPursuits.get(ship);
+    return !pursued || !pursued.has(target.id);
   }
   if (ship.hullClass !== "corvette") {
     // Only an all-fighter enemy remnant warrants leaving the tactical battle area.
@@ -739,11 +744,14 @@ export function withinPursuitTheater(
     return !otherHulls || distanceSquared(ship, target) <= antiKitePursuitLimit(ship) ** 2;
   }
   const anchor = fleetDefenseAnchor(ship, ships);
-  return (
-    !anchor ||
-    (vecDistance(ship.pos, target.pos) <= 600 &&
-      vecDistance(anchor.pos, target.pos) <= antiKitePursuitLimit(anchor))
-  );
+  if (!anchor) return true;
+  const sdx = ship.pos[0] - target.pos[0];
+  const sdy = ship.pos[1] - target.pos[1];
+  if (sdx * sdx + sdy * sdy > 360000) return false;
+  const adx = anchor.pos[0] - target.pos[0];
+  const ady = anchor.pos[1] - target.pos[1];
+  const limit = antiKitePursuitLimit(anchor);
+  return adx * adx + ady * ady <= limit * limit;
 }
 
 const fighterPursuits = new WeakMap<ShipState, Set<string>>();
