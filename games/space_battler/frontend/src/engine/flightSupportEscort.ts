@@ -625,12 +625,40 @@ export function escortVelocity(
   if (!anchor) {
     if (!target) return [0, 0];
     const leader = pack[0] ?? ship;
+    const leaderDist = ship === leader ? 0 : vecDistance(ship.pos, leader.pos);
     const cohesion =
-      ship === leader ? ([0, 0] as Vector2) : vecScale(vecSub(leader.pos, ship.pos), 0.25);
-    return limitVelocity(
-      vecAdd(orbitVelocity(ship, target, engagementDistance), cohesion),
-      ship.maxSpeed,
-    );
+      ship === leader || leaderDist < 120
+        ? ([0, 0] as Vector2)
+        : vecScale(vecSub(leader.pos, ship.pos), 0.25);
+    let orbit = orbitVelocity(ship, target, engagementDistance);
+    const dx = target.pos[0] - ship.pos[0];
+    const dy = target.pos[1] - ship.pos[1];
+    const dist = Math.hypot(dx, dy);
+    if (dist > 1e-6 && dist < engagementDistance * 1.35) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const tx = -ny;
+      const ty = nx;
+      const shieldRatio = ship.shieldCurrent / Math.max(1, ship.shieldMax);
+      if (shieldRatio < 0.35) {
+        const inward = orbit[0] * nx + orbit[1] * ny;
+        if (inward < 0) {
+          const back = -inward;
+          orbit = [
+            orbit[0] - nx * inward * 0.7 + tx * back * 0.7,
+            orbit[1] - ny * inward * 0.7 + ty * back * 0.7,
+          ];
+        }
+      } else if (pack.length >= 2) {
+        const packIdx = pack.indexOf(ship);
+        const flankSide = packIdx >= 0 ? (packIdx % 2 === 0 ? 1 : -1) : 1;
+        orbit = vecAdd(orbit, [
+          tx * flankSide * ship.maxSpeed * 0.12,
+          ty * flankSide * ship.maxSpeed * 0.12,
+        ]);
+      }
+    }
+    return limitVelocity(vecAdd(orbit, cohesion), ship.maxSpeed);
   }
   const index = Number(ship.id.split("_").at(-1)) || 0;
   const side = index % 2 === 0 ? 1 : -1;

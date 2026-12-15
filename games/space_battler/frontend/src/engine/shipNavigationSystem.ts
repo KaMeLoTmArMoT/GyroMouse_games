@@ -396,6 +396,9 @@ function selectNavigationTarget(
   let localBest: ShipState | null = null;
   let localRank = Infinity;
   let localDistanceSquared = Infinity;
+  let localPrevious: ShipState | null = null;
+  let localPreviousRank = Infinity;
+  let localPreviousDistSq = Infinity;
   let wingTarget: ShipState | null = null;
   let firedTarget: ShipState | null = null;
   let best: ShipState | null = null;
@@ -455,7 +458,13 @@ function selectNavigationTarget(
         if (enemy.hullClass === "corvette") rank = 0;
         else if (pack.length >= 2 && enemy.hullClass === "strike_craft" && isolated) rank = 1;
         else if (enemy.hullClass !== "strike_craft") rank = 2;
+        if (teamIntel && !teamIntel.isSpotted(ship.team, enemy)) rank += 4;
         rank += Math.max(0, assignments - 3) * 4 - isolationWeight - forceWeight;
+        if (rank < Infinity && enemy.id === previousId) {
+          localPrevious = enemy;
+          localPreviousRank = rank;
+          localPreviousDistSq = distanceSquared;
+        }
         if (
           rank < Infinity &&
           (rank < localRank ||
@@ -500,7 +509,8 @@ function selectNavigationTarget(
         : hasCloseCapitalThreat && closeNavigationThreat(enemy, rangeSquared, weaponDistanceSquared)
           ? Math.max(-2, focusPriority) + 2
           : focusPriority) +
-      (enemy.id === previousId ? 0.45 : 0) -
+      (enemy.id === previousId ? 0.45 : 0) +
+      (teamIntel && !teamIntel.isSpotted(ship.team, enemy) ? -3 : 0) -
       distancePenalty;
     if (!best || score > bestScore) {
       best = enemy;
@@ -526,13 +536,29 @@ function selectNavigationTarget(
     )
       firedTarget = enemy;
   }
-  if (localBest) return localBest;
+  if (localBest) {
+    if (
+      localPrevious &&
+      localPrevious !== localBest &&
+      (!teamIntel ||
+        teamIntel.isSpotted(ship.team, localPrevious) ||
+        !teamIntel.isSpotted(ship.team, localBest)) &&
+      localRank >= localPreviousRank - 0.5 &&
+      (localRank > localPreviousRank || localDistanceSquared >= localPreviousDistSq * 0.85)
+    ) {
+      return localPrevious;
+    }
+    return localBest;
+  }
   if (wingTarget) return wingTarget;
   if (firedTarget) return firedTarget;
   if (
-    combatCapital &&
     previous &&
-    !(hasCloseCapitalThreat && previousDistanceSquared > (range * 1.15) ** 2) &&
+    (!teamIntel ||
+      teamIntel.isSpotted(ship.team, previous) ||
+      !best ||
+      !teamIntel.isSpotted(ship.team, best)) &&
+    !(combatCapital && hasCloseCapitalThreat && previousDistanceSquared > (range * 1.15) ** 2) &&
     bestScore <= previousScore + 0.5 * Math.max(Math.abs(previousScore), 1)
   )
     return previous;
@@ -636,9 +662,42 @@ export function updateShipNavigation(
     );
     targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
   } else if (ship.hullClass === "corvette") {
-    const orbit = escortVelocity(ship, target, aliveShips);
+    let orbit = escortVelocity(ship, target, aliveShips);
+    if (
+      !target &&
+      orbit[0] === 0 &&
+      orbit[1] === 0 &&
+      context.intelEnabled &&
+      context.teamIntel &&
+      context.teamIntel.getCoarseClusterPos(
+        ship.team,
+        context.tickCount ?? 0,
+        aliveShips,
+        coarseClusterScratch,
+      )
+    ) {
+      const toCluster = vecSub(coarseClusterScratch, ship.pos);
+      const clusterDist = Math.hypot(toCluster[0], toCluster[1]);
+      if (clusterDist > 1e-6) {
+        orbit = [
+          (toCluster[0] / clusterDist) * ship.maxSpeed,
+          (toCluster[1] / clusterDist) * ship.maxSpeed,
+        ];
+      }
+    }
+    const sep = separation(ship, aliveShips);
+    const sepMag = Math.hypot(sep[0], sep[1]);
+    if (sepMag > 1e-6) {
+      const sx = sep[0] / sepMag;
+      const sy = sep[1] / sepMag;
+      const intoSep = orbit[0] * sx + orbit[1] * sy;
+      if (intoSep < 0) {
+        const damp = clamp(sepMag / (ship.maxSpeed * 0.75), 0, 1);
+        orbit = [orbit[0] - sx * intoSep * damp, orbit[1] - sy * intoSep * damp];
+      }
+    }
     const avoid = vecAdd(
-      separation(ship, aliveShips),
+      sep,
       spinalEscape(ship, aliveShips, context.projectiles, context.timeElapsed),
     );
     thrusterVelocity = limitVelocity(vecAdd(orbit, avoid), ship.maxSpeed);
@@ -712,7 +771,6 @@ export function updateShipNavigation(
     !brokePursuit &&
     context.intelEnabled &&
     context.teamIntel &&
-    context.teamIntel.getKnownEnemyCount(ship.team) === 0 &&
     context.teamIntel.getCoarseClusterPos(
       ship.team,
       context.tickCount ?? 0,

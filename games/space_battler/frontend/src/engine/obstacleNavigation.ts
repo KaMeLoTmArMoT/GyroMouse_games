@@ -51,6 +51,26 @@ export function obstacleMissileCoverStation(
   return best;
 }
 
+interface ObstacleSideCache {
+  courseId?: string;
+  courseSide?: -1 | 1;
+  mapId?: string;
+  mapSide?: -1 | 1;
+  flankId?: string;
+  flankSide?: -1 | 1;
+}
+
+const obstacleSideCache = new WeakMap<ShipState, ObstacleSideCache>();
+
+function getSideCache(ship: ShipState): ObstacleSideCache {
+  let cache = obstacleSideCache.get(ship);
+  if (!cache) {
+    cache = {};
+    obstacleSideCache.set(ship, cache);
+  }
+  return cache;
+}
+
 /** Route past the first firing-line blocker, using the swept steering envelope. */
 export function obstacleFlankingWaypoint(
   ship: ShipState,
@@ -87,16 +107,29 @@ export function obstacleFlankingWaypoint(
       blocker = obstacle;
     }
   }
-  if (!blocker) return null;
+  if (!blocker) {
+    const cache = obstacleSideCache.get(ship);
+    if (cache) cache.flankId = undefined;
+    return null;
+  }
   const radius = activeShieldRadius(ship) + blocker.radius + 60;
   const dx = ship.pos[0] - blocker.pos[0];
   const dy = ship.pos[1] - blocker.pos[1];
   const distance = Math.hypot(dx, dy);
   const nx = distance > 1e-6 ? dx / distance : -Math.cos(ship.heading);
   const ny = distance > 1e-6 ? dy / distance : -Math.sin(ship.heading);
-  const side =
-    Math.sign(nx * (aim[1] - blocker.pos[1]) - ny * (aim[0] - blocker.pos[0])) ||
-    (ship.id < blocker.id ? -1 : 1);
+  const cache = getSideCache(ship);
+  let side: -1 | 1;
+  if (cache.flankId === blocker.id && cache.flankSide !== undefined) {
+    side = cache.flankSide;
+  } else {
+    const raw =
+      Math.sign(nx * (aim[1] - blocker.pos[1]) - ny * (aim[0] - blocker.pos[0])) ||
+      (ship.id < blocker.id ? -1 : 1);
+    side = raw < 0 ? -1 : 1;
+    cache.flankId = blocker.id;
+    cache.flankSide = side;
+  }
   const tx = -ny * side;
   const ty = nx * side;
   if (distance <= radius) {
@@ -116,7 +149,10 @@ export function obstacleFlankingWaypoint(
 
 interface CourseCorrectionState {
   firstContact: number;
-  correction: number;
+  obstacle?: ShipState;
+  px: number;
+  py: number;
+  clearance: number;
 }
 
 function evaluateShipObstacle(
@@ -128,7 +164,6 @@ function evaluateShipObstacle(
   vx: number,
   vy: number,
   horizon: number,
-  heading: number,
   attackTarget: ShipState | null,
   obstacle: ShipState,
   state: CourseCorrectionState,
@@ -158,14 +193,10 @@ function evaluateShipObstacle(
   );
   if (contact >= state.firstContact) return;
   state.firstContact = contact;
-  // Tangent to the obstacle's predicted envelope, rather than a repulsive force.
-  const px = rx + obstacle.velocity[0] * tStar;
-  const py = ry + obstacle.velocity[1] * tStar;
-  const distance = Math.hypot(px, py);
-  const bearing = Math.atan2(py, px);
-  const side = Math.sign(normalizeAngle(heading - bearing)) || (ship.id < obstacle.id ? -1 : 1);
-  const tangent = Math.asin(Math.min(1, clearance / Math.max(1, distance)));
-  state.correction = normalizeAngle(bearing + side * (tangent + 0.08) - heading);
+  state.obstacle = obstacle;
+  state.px = rx + obstacle.velocity[0] * tStar;
+  state.py = ry + obstacle.velocity[1] * tStar;
+  state.clearance = clearance;
 }
 
 /** Allocation-free swept clearance query; returns a course correction in radians. */
@@ -189,7 +220,13 @@ export function obstacleCourseCorrection(
   if (skipShipObstacles && (!mapObstacles || mapObstacles.length === 0)) return 0;
   const horizon = 750 / speed;
   const heading = Math.atan2(vy, vx);
-  const state: CourseCorrectionState = { firstContact: Infinity, correction: 0 };
+  const state: CourseCorrectionState = {
+    firstContact: Infinity,
+    obstacle: undefined,
+    px: 0,
+    py: 0,
+    clearance: 0,
+  };
   if (!skipShipObstacles) {
     const grid = context?.separationGrid;
     const gridShips = grid?.ships;
@@ -215,7 +252,6 @@ export function obstacleCourseCorrection(
           vx,
           vy,
           horizon,
-          heading,
           attackTarget,
           gridShips[index],
           state,
@@ -233,7 +269,6 @@ export function obstacleCourseCorrection(
             vx,
             vy,
             horizon,
-            heading,
             attackTarget,
             wrecks[i],
             state,
@@ -251,7 +286,6 @@ export function obstacleCourseCorrection(
           vx,
           vy,
           horizon,
-          heading,
           attackTarget,
           ships[i],
           state,
@@ -260,8 +294,36 @@ export function obstacleCourseCorrection(
     }
   }
   let firstContact = state.firstContact;
-  let correction = state.correction;
+  let correction = 0;
+  if (state.obstacle) {
+    const cache = getSideCache(ship);
+    const distance = Math.hypot(state.px, state.py);
+    const bearing = Math.atan2(state.py, state.px);
+    const angleToObstacle = normalizeAngle(heading - bearing);
+    let side: -1 | 1;
+    if (
+      cache.courseId === state.obstacle.id &&
+      cache.courseSide !== undefined &&
+      Math.abs(angleToObstacle) < 0.5
+    ) {
+      side = cache.courseSide;
+    } else {
+      const raw = Math.sign(angleToObstacle) || (ship.id < state.obstacle.id ? -1 : 1);
+      side = raw < 0 ? -1 : 1;
+      cache.courseId = state.obstacle.id;
+      cache.courseSide = side;
+    }
+    const tangent = Math.asin(Math.min(1, state.clearance / Math.max(1, distance)));
+    correction = normalizeAngle(bearing + side * (tangent + 0.08) - heading);
+  } else if (!skipShipObstacles) {
+    const cache = obstacleSideCache.get(ship);
+    if (cache) cache.courseId = undefined;
+  }
   if (!mapObstacles) return correction;
+  let winningMapObstacle: MapObstacle | undefined;
+  let mapPx = 0;
+  let mapPy = 0;
+  let mapClearance = 0;
   for (const obstacle of mapObstacles) {
     const rx = obstacle.pos[0] - ship.pos[0];
     const ry = obstacle.pos[1] - ship.pos[1];
@@ -283,12 +345,33 @@ export function obstacleCourseCorrection(
     );
     if (contact >= firstContact) continue;
     firstContact = contact;
-    const px = rx + obstacle.velocity[0] * tStar;
-    const py = ry + obstacle.velocity[1] * tStar;
-    const bearing = Math.atan2(py, px);
-    const side = Math.sign(normalizeAngle(heading - bearing)) || (ship.id < obstacle.id ? -1 : 1);
-    const tangent = Math.asin(Math.min(1, clearance / Math.max(1, Math.hypot(px, py))));
+    winningMapObstacle = obstacle;
+    mapPx = rx + obstacle.velocity[0] * tStar;
+    mapPy = ry + obstacle.velocity[1] * tStar;
+    mapClearance = clearance;
+  }
+  if (winningMapObstacle) {
+    const cache = getSideCache(ship);
+    const bearing = Math.atan2(mapPy, mapPx);
+    const angleToObstacle = normalizeAngle(heading - bearing);
+    let side: -1 | 1;
+    if (
+      cache.mapId === winningMapObstacle.id &&
+      cache.mapSide !== undefined &&
+      Math.abs(angleToObstacle) < 0.5
+    ) {
+      side = cache.mapSide;
+    } else {
+      const raw = Math.sign(angleToObstacle) || (ship.id < winningMapObstacle.id ? -1 : 1);
+      side = raw < 0 ? -1 : 1;
+      cache.mapId = winningMapObstacle.id;
+      cache.mapSide = side;
+    }
+    const tangent = Math.asin(Math.min(1, mapClearance / Math.max(1, Math.hypot(mapPx, mapPy))));
     correction = normalizeAngle(bearing + side * (tangent + 0.08) - heading);
+  } else if (mapObstacles.length > 0) {
+    const cache = obstacleSideCache.get(ship);
+    if (cache) cache.mapId = undefined;
   }
   return correction;
 }

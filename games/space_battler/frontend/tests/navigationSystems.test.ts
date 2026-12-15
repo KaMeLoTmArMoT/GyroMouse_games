@@ -35,6 +35,7 @@ import {
 } from "../src/engine/shipNavigationSystem";
 import { flakThreatRadius } from "../src/engine/shipProfiles";
 import { ClientCombatSimulation } from "../src/engine/simulation";
+import { INTEL_GHOST, INTEL_SPOTTED, TeamIntel } from "../src/engine/teamIntel";
 import type {
   GroupOrder,
   HullClass,
@@ -759,5 +760,65 @@ describe("wave 9 tactical coordination", () => {
     expect(swarmFlakFear(fighters[0], corvette, fighters)).toBe(0.5);
     fighters[3].fighterPhase = "recover";
     expect(swarmFlakFear(fighters[0], corvette, fighters)).toBe(1);
+  });
+
+  it("caches obstacle avoidance side while the same obstacle remains active", () => {
+    const mover = wave9Ship("cruiser", "m0", -500);
+    const obstacle = wave9Ship("battleship", "obs0", 0);
+    // Slightly above bearing -> initial side is positive; then slightly below -> must keep cached side.
+    const first = obstacleCourseCorrection(mover, [mover, obstacle], 100, 1);
+    const second = obstacleCourseCorrection(mover, [mover, obstacle], 100, -1);
+    expect(Math.abs(first)).toBeGreaterThan(0);
+    expect(Math.sign(second)).toBe(Math.sign(first));
+  });
+
+  it("prefers INTEL_SPOTTED over transient INTEL_GHOST pings and retains previous target across hulls", () => {
+    const intel = new TeamIntel();
+    const frigate = wave9Ship("missile_frigate", "f0", 0, 0);
+    frigate.shipSlot = 0;
+    const spotted = wave9Ship("cruiser", "e_spotted", 600, 1);
+    spotted.shipSlot = 1;
+    const ghost = wave9Ship("cruiser", "e_ghost", 350, 1);
+    ghost.shipSlot = 2;
+
+    intel.teams[0].status[1] = INTEL_SPOTTED;
+    intel.teams[0].lastSeenTick[1] = 10;
+    intel.teams[0].status[2] = INTEL_GHOST;
+    intel.teams[0].lastSeenTick[2] = 10;
+    intel.teams[0].ghostExpireTick[2] = 200;
+
+    const ships = [frigate, spotted, ghost];
+    // Closer ghost must not yank committed spotted target.
+    expect(
+      findNavigationTarget(frigate, wave9Order, ships, spotted.id, undefined, undefined, intel),
+    ).toBe(spotted);
+
+    // Non-combatCapital retains previous valid spotted target when a slightly closer rival appears.
+    const closerSpotted = wave9Ship("cruiser", "e_closer", 560, 1);
+    closerSpotted.shipSlot = 3;
+    intel.teams[0].status[3] = INTEL_SPOTTED;
+    intel.teams[0].lastSeenTick[3] = 10;
+    expect(
+      findNavigationTarget(
+        frigate,
+        wave9Order,
+        [frigate, spotted, closerSpotted],
+        spotted.id,
+        undefined,
+        undefined,
+        intel,
+      ),
+    ).toBe(spotted);
+  });
+
+  it("attenuates back-rank corvette approach when separation is active", () => {
+    const front = wave9Ship("corvette", "c_front", 0, 0);
+    const back = wave9Ship("corvette", "c_back", -40, 0);
+    const enemy = wave9Ship("corvette", "e0", 400, 1);
+    const ships = [front, back, enemy];
+    const sim = new ClientCombatSimulation();
+    updateShipNavigation(back, enemy, ships, 1 / 60, sim, () => ({ heading: 0, speed: 0 }));
+    // Back-rank corvette must not shove forward (+X) into the front-rank corvette inside separation clearance.
+    expect(back.velocity[0]).toBeLessThanOrEqual(0);
   });
 });
