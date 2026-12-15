@@ -147,6 +147,17 @@ describe("fleet spawn formations", () => {
     const arenaRadius = computeDynamicArenaRadius(blueSlots, redSlots);
     expect(arenaRadius).toBeGreaterThan(DEFAULT_ARENA_RADIUS);
 
+    const carrierSlots = (prefix: string): FleetSlot[] =>
+      Array.from({ length: 10 }, (_, i) => ({
+        id: `${prefix}-cvr-${i}`,
+        hullClass: "carrier",
+        groupId: 1,
+        wingSize: 0,
+      }));
+    const carrierArena = computeDynamicArenaRadius(carrierSlots("blue"), carrierSlots("red"));
+    expect(carrierArena).toBeGreaterThanOrEqual(2300);
+    expect(carrierArena).toBeLessThanOrEqual(2500);
+
     const swarmSlots: FleetSlot[] = Array.from({ length: 500 }, (_, i) => ({
       id: `sc-${i}`,
       hullClass: "strike_craft",

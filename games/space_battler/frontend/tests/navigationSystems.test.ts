@@ -4,7 +4,11 @@ import {
   createMapObstacles,
   mapObstacleHitFraction,
 } from "../src/engine/battleMaps";
-import { FighterMissionSystem, swarmFlakFear } from "../src/engine/fighterMissionSystem";
+import {
+  FighterMissionSystem,
+  swarmFlakFear,
+  wingSlotOffset,
+} from "../src/engine/fighterMissionSystem";
 import { acquireMountTarget, capitalFinishPriority, mountPosition } from "../src/engine/fireControl";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
 import { calculateSeparation } from "../src/engine/flightBehaviors";
@@ -748,6 +752,17 @@ describe("wave 9 tactical coordination", () => {
     expect(aggressive.velocity[0]).toBeGreaterThan(0);
   });
 
+  it("aligns a shieldless cruiser heading with its escape vector and retreats at full maxSpeed", () => {
+    const cruiser = wave9Ship("cruiser", "cr", 0);
+    const enemy = wave9Ship("battleship", "en", 350, 1);
+    enemy.pos = [350, 120];
+    cruiser.shieldCurrent = 0;
+    const intent = capitalIntent(cruiser, enemy, [cruiser, enemy], wave9Order);
+    expect(intent.velocity[0]).toBeLessThan(0);
+    expect(Math.hypot(...intent.velocity)).toBeCloseTo(cruiser.maxSpeed, 6);
+    expect(intent.heading).toBeCloseTo(Math.atan2(intent.velocity[1], intent.velocity[0]), 6);
+  });
+
   it("requires four committed attackers for swarm courage", () => {
     const corvette = wave9Ship("corvette", "c", 400, 1);
     const fighters = Array.from({ length: 4 }, (_, i) => {
@@ -836,5 +851,50 @@ describe("wave 9 tactical coordination", () => {
     expect(findNavigationTarget(corvette, wave9Order, ships, committed.id)).toBe(committed);
     // Uncommitted corvette still spreads to the unsaturated target.
     expect(findNavigationTarget(corvette, wave9Order, ships)).toBe(alternative);
+  });
+});
+
+describe("fighter wings of 7 and phase-adaptive formations", () => {
+  function wingFighter(id: string, x: number, y: number) {
+    const f = wave9Ship("strike_craft", id, x, 0);
+    f.pos = [x, y];
+    return f;
+  }
+
+  it("forms single wings up to 7 craft and splits 8+ craft evenly", () => {
+    const context = { timeElapsed: 0, orders: new Map<number, GroupOrder>(), projectiles: [] };
+    const seven = Array.from({ length: 7 }, (_, i) => wingFighter(`f${i}`, -600, i * 20));
+    const system7 = new FighterMissionSystem(context, () => {});
+    system7.ensureWings(seven);
+    expect(system7.getVisuals()).toHaveLength(1);
+    expect(seven.map((s) => s.wingSlot)).toEqual([-3, -2, -1, 0, 1, 2, 3]);
+
+    const eight = Array.from({ length: 8 }, (_, i) => wingFighter(`g${i}`, -600, i * 20));
+    const system8 = new FighterMissionSystem(context, () => {});
+    system8.ensureWings(eight);
+    expect(system8.getVisuals().map((w) => w.members.length)).toEqual([4, 4]);
+  });
+
+  it("compacts healthy wing slots dynamically when a member is lost or recovering", () => {
+    const context = { timeElapsed: 0, orders: new Map<number, GroupOrder>(), projectiles: [] };
+    const fighters = Array.from({ length: 7 }, (_, i) => wingFighter(`f${i}`, -600, i * 20));
+    const enemy = wave9Ship("battleship", "target", 1200, 1);
+    const system = new FighterMissionSystem(context, () => {});
+    system.ensureWings([...fighters, enemy]);
+    // Remove f1 (dead/missing from aliveShips) and mark f4 as recovering.
+    fighters[4].carrierRecovering = true;
+    const alive = [...fighters.filter((_, i) => i !== 1), enemy];
+    system.updateWings(alive);
+    const healthy = fighters.filter((_, i) => i !== 1 && i !== 4);
+    expect(healthy.map((s) => s.wingSlot)).toEqual([-2, -1, 0, 1, 2]);
+  });
+
+  it("adapts slot offsets across staging/rejoin, attack, and egress phases", () => {
+    expect(wingSlotOffset(2, "staging")).toEqual([-52, 84]);
+    expect(wingSlotOffset(2, "rejoin")).toEqual([-52, 84]);
+    expect(wingSlotOffset(2, "attack")).toEqual([-28, 110]);
+    expect(wingSlotOffset(2, "egress")).toEqual([-40, 150]);
+    expect(wingSlotOffset(-2, "egress")).toEqual([-40, -150]);
+    expect(wingSlotOffset(0, "egress")).toEqual([-0, 20]);
   });
 });

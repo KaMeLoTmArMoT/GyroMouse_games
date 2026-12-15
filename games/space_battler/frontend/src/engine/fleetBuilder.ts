@@ -125,7 +125,7 @@ function fleetMetrics(slots: FleetSlot[]): { count: number; footprint: number } 
   for (const slot of slots) {
     addHull(slot.hullClass, 1);
     if (slot.hullClass === "carrier") {
-      addHull("strike_craft", slot.wingSize ?? 0);
+      addHull("strike_craft", slot.wingSize || 8);
       addHull("corvette", slot.escortCount ?? 0);
     }
   }
@@ -145,7 +145,10 @@ export function computeDynamicArenaRadius(slotsA: FleetSlot[], slotsB: FleetSlot
     return DEFAULT_ARENA_RADIUS;
   }
   const countScale = Math.sqrt(totalShips / DYNAMIC_ARENA_SHIP_THRESHOLD);
-  const massScale = Math.sqrt(totalFootprint / DYNAMIC_ARENA_FOOTPRINT_THRESHOLD);
+  const massScale =
+    totalFootprint > DYNAMIC_ARENA_FOOTPRINT_THRESHOLD
+      ? 1 + (Math.sqrt(totalFootprint / DYNAMIC_ARENA_FOOTPRINT_THRESHOLD) - 1) * 1.6
+      : 1;
   const scaled = DEFAULT_ARENA_RADIUS * Math.max(1, countScale, massScale);
   return Math.max(DEFAULT_ARENA_RADIUS, Math.ceil(scaled / 50) * 50);
 }

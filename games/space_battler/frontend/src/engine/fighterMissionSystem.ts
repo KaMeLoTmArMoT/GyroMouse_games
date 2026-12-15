@@ -37,11 +37,27 @@ import type { ClientCombatSimulation } from "./simulation";
 
 const FIGHTER_STANDOFF = 520;
 const FIGHTER_CLEARANCE = 45;
-const WING_SIZE = 4;
+const WING_SIZE = 7;
 export const WING_WAVE_DELAY = 1.7;
 const WING_RELAUNCH_DELAY = 0.25;
 const WING_RALLY_TOLERANCE = 65;
 const SAFE_RALLY_STAGGER = 4;
+
+/**
+ * Computes the wing-local `(lx, ly)` formation offset for a slot in the given mission phase.
+ */
+export function wingSlotOffset(slot: number, phase: FighterPhase): Vector2 {
+  switch (phase) {
+    case "attack":
+      return [-Math.abs(slot) * 14, slot * 55];
+    case "egress":
+      return [-Math.abs(slot) * 20, slot * 65 + Math.sign(slot || 1) * 20];
+    case "staging":
+    case "rejoin":
+    default:
+      return [-Math.abs(slot) * 26, slot * 42];
+  }
+}
 
 export { swarmFlakFear };
 
@@ -548,10 +564,6 @@ export class FighterMissionSystem {
         }
       }
       healthy.length = 0;
-      let readyCount = 0;
-      let rallyAhead = true;
-      const rallyX = wing.rally[0];
-      const rallyY = wing.rally[1];
       for (let i = 0; i < members.length; i++) {
         const ship = members[i];
         if (
@@ -560,20 +572,28 @@ export class FighterMissionSystem {
           (this.flakByShip.get(ship)?.length ?? 0) < 2
         ) {
           healthy.push(ship);
-          const slot = ship.wingSlot ?? 0;
-          const lx = -Math.abs(slot) * 30;
-          const ly = slot * 50;
-          const slotX = rallyX + (lx * wingCos - ly * wingSin);
-          const slotY = rallyY + (lx * wingSin + ly * wingCos);
-          if (Math.hypot(ship.pos[0] - slotX, ship.pos[1] - slotY) <= WING_RALLY_TOLERANCE) {
-            readyCount++;
-          }
-          if (
-            rallyAhead &&
-            (slotX - ship.pos[0]) * wingCos + (slotY - ship.pos[1]) * wingSin < 0
-          ) {
-            rallyAhead = false;
-          }
+        }
+      }
+      let readyCount = 0;
+      let rallyAhead = true;
+      const rallyX = wing.rally[0];
+      const rallyY = wing.rally[1];
+      const halfSpan = (healthy.length - 1) / 2;
+      for (let i = 0; i < healthy.length; i++) {
+        const ship = healthy[i];
+        const slot = i - halfSpan;
+        ship.wingSlot = slot;
+        const [lx, ly] = wingSlotOffset(slot, wing.phase);
+        const slotX = rallyX + (lx * wingCos - ly * wingSin);
+        const slotY = rallyY + (lx * wingSin + ly * wingCos);
+        if (Math.hypot(ship.pos[0] - slotX, ship.pos[1] - slotY) <= WING_RALLY_TOLERANCE) {
+          readyCount++;
+        }
+        if (
+          rallyAhead &&
+          (slotX - ship.pos[0]) * wingCos + (slotY - ship.pos[1]) * wingSin < 0
+        ) {
+          rallyAhead = false;
         }
       }
       if (readyCount > 0 && wing.assembledAt === undefined) wing.assembledAt = timeElapsed;
@@ -781,8 +801,7 @@ export class FighterMissionSystem {
     const slot = ship.wingSlot ?? 0;
     const wingCos = Math.cos(wing.heading);
     const wingSin = Math.sin(wing.heading);
-    const slotLocalX = -Math.abs(slot) * 30;
-    const slotLocalY = slot * 50;
+    const [slotLocalX, slotLocalY] = wingSlotOffset(slot, phase);
     const rallySlotX = wing.rally[0] + (slotLocalX * wingCos - slotLocalY * wingSin);
     const rallySlotY = wing.rally[1] + (slotLocalX * wingSin + slotLocalY * wingCos);
     let intentTargetX = rallySlotX;
