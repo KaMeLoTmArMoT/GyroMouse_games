@@ -61,3 +61,12 @@ and visible) and 160 fixed simulation-step durations:
 - **Determinism:** Preserve tie-breaking (`ship.id < peer.id`) and floating-point accumulation
   order (`separationSpatialGrid` emits ascending original source indices). Verify final combat-state
   hashes, behavior tests, and browser RTF separately when changing indexing or iteration.
+
+## Future Roadmap
+
+- **GPU rendering trigger:** Upgrade from Canvas 2D only when render frametime exceeds `4–5 ms/frame` at `2,000+` active projectiles/particles (verified via the Runtime Performance HUD).
+- **Three.js `InstancedMesh`:** Preferred 2.5D path — zero new workspace dependencies (Three.js is already present) and adds depth/parallax headroom.
+- **PixiJS v8:** Alternative if 2D WebGL/WebGPU sprite-batching parity is preferred over 2.5D depth.
+- **`ShipState` SoA / TypedArrays:** Deferred; retain current object layout unless tick profiling (`SWARM_PROFILE=1`) reveals a GC or memory-layout bottleneck.
+- **Optional `bun` tooling:** Use `bun` for faster installs and direct `.ts` bench/CLI execution (`bench/swarm.ts`, `bench/archetypes.ts`).
+- **Vitest runtime:** Keep Vitest test/profiling suites on Node 24 on Windows.
