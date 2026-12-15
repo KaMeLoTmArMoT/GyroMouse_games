@@ -2,7 +2,7 @@
   "version": 1,
   "ticks": 900,
   "passes": 3,
-  "generatedAt": "2026-12-15T17:35:56.829Z",
+  "generatedAt": "2026-12-15T18:20:30.733Z",
   "node": "v24.16.0",
   "cpu": "AMD Ryzen 7 7700 8-Core Processor              ",
   "scenarios": {
@@ -12,17 +12,17 @@
       "initialShips": 108,
       "aliveEnd": 84,
       "maxProj": 61,
-      "avg": 1.4274,
-      "p50": 1.4937,
-      "p95": 1.9342,
-      "max": 2.8453,
+      "avg": 2.0156,
+      "p50": 1.8929,
+      "p95": 3.3198,
+      "max": 4.2299,
       "subPhasesMsPerTick": {
-        "nav.prepCtx": 0.0928,
-        "nav.shipNav": 0.3578,
-        "FighterSys": 0.2903,
-        "fc.acquire": 0.2181,
-        "col": 0.0885,
-        "proj": 0.0327
+        "nav.prepCtx": 0.1179,
+        "nav.shipNav": 0.4461,
+        "FighterSys": 0.3384,
+        "fc.acquire": 0.266,
+        "col": 0.1017,
+        "proj": 0.0379
       }
     },
     "B": {
@@ -31,36 +31,36 @@
       "initialShips": 30,
       "aliveEnd": 30,
       "maxProj": 10,
-      "avg": 0.4198,
-      "p50": 0.3921,
-      "p95": 0.6804,
-      "max": 1.9357,
+      "avg": 0.5079,
+      "p50": 0.449,
+      "p95": 0.7387,
+      "max": 1.3967,
       "subPhasesMsPerTick": {
-        "nav.prepCtx": 0.0411,
-        "nav.shipNav": 0.1757,
-        "FighterSys": 0.0013,
-        "fc.acquire": 0.0322,
-        "col": 0.0368,
-        "proj": 0.0058
+        "nav.prepCtx": 0.0511,
+        "nav.shipNav": 0.2043,
+        "FighterSys": 0.0015,
+        "fc.acquire": 0.0375,
+        "col": 0.0423,
+        "proj": 0.007
       }
     },
     "C": {
       "key": "C",
       "name": "Dense Obstacles",
       "initialShips": 80,
-      "aliveEnd": 55,
-      "maxProj": 33,
-      "avg": 1.0613,
-      "p50": 1.0358,
-      "p95": 1.3116,
-      "max": 2.0045,
+      "aliveEnd": 61,
+      "maxProj": 32,
+      "avg": 1.4571,
+      "p50": 1.4122,
+      "p95": 2.0126,
+      "max": 3.2956,
       "subPhasesMsPerTick": {
-        "nav.prepCtx": 0.0748,
-        "nav.shipNav": 0.3468,
-        "FighterSys": 0.1878,
-        "fc.acquire": 0.1062,
-        "col": 0.0753,
-        "proj": 0.0173
+        "nav.prepCtx": 0.1048,
+        "nav.shipNav": 0.4294,
+        "FighterSys": 0.2197,
+        "fc.acquire": 0.1284,
+        "col": 0.099,
+        "proj": 0.0242
       }
     },
     "D": {
@@ -68,18 +68,18 @@
       "name": "Mixed Large Fleet",
       "initialShips": 150,
       "aliveEnd": 122,
-      "maxProj": 68,
-      "avg": 2.9272,
-      "p50": 3.0063,
-      "p95": 3.7285,
-      "max": 5.1638,
+      "maxProj": 65,
+      "avg": 2.9833,
+      "p50": 3.0907,
+      "p95": 3.7201,
+      "max": 5.1722,
       "subPhasesMsPerTick": {
-        "nav.prepCtx": 0.1704,
-        "nav.shipNav": 0.979,
-        "FighterSys": 0.4916,
-        "fc.acquire": 0.3595,
-        "col": 0.1831,
-        "proj": 0.0457
+        "nav.prepCtx": 0.1785,
+        "nav.shipNav": 1.011,
+        "FighterSys": 0.497,
+        "fc.acquire": 0.3701,
+        "col": 0.1801,
+        "proj": 0.047
       }
     }
   }
