@@ -31,7 +31,6 @@ import {
   clamp,
   compareById,
   normalizeAngle,
-  rotatePoint,
   vecAdd,
   vecDistance,
   vecDot,
@@ -40,7 +39,6 @@ import {
   vecSub,
 } from "./math2d";
 import {
-  distanceSquared,
   type NavigationContext,
   navigationContext,
   shipPhaseHash,
@@ -760,6 +758,10 @@ export function dogfightTarget(
   let current: ShipState | null = null;
   let currentScore = -Infinity;
   const grid = context?.separationGrid.ships === ships ? context.separationGrid : undefined;
+  const shipPosX = ship.pos[0];
+  const shipPosY = ship.pos[1];
+  const shipVelX = ship.velocity[0];
+  const shipVelY = ship.velocity[1];
   grid?.query(ship, 600);
   for (
     let index = grid ? grid.nextIndex(0) : 0;
@@ -770,23 +772,27 @@ export function dogfightTarget(
     if (
       !isCombatAlive(enemy) ||
       enemy.team === ship.team ||
-      enemy.hullClass !== "strike_craft" ||
-      distanceSquared(ship, enemy) > 600 * 600 ||
-      !withinPursuitTheater(ship, enemy, ships)
+      enemy.hullClass !== "strike_craft"
     )
       continue;
-    const r = vecSub(enemy.pos, ship.pos);
-    const v = vecSub(enemy.velocity, ship.velocity);
-    const distance = vecDistance([0, 0], r);
-    const t = clamp(-vecDot(r, v) / Math.max(1e-6, vecDot(v, v)), 0, 1.5);
-    const approach = vecDistance([0, 0], vecAdd(r, vecScale(v, t)));
+    const rx = enemy.pos[0] - shipPosX;
+    const ry = enemy.pos[1] - shipPosY;
+    const distSq = rx * rx + ry * ry;
+    if (distSq > 600 * 600 || !withinPursuitTheater(ship, enemy, ships)) continue;
+    const vx = enemy.velocity[0] - shipVelX;
+    const vy = enemy.velocity[1] - shipVelY;
+    const distance = Math.sqrt(distSq);
+    const t = clamp(-(rx * vx + ry * vy) / Math.max(1e-6, vx * vx + vy * vy), 0, 1.5);
+    const ax = rx + vx * t;
+    const ay = ry + vy * t;
+    const approach = Math.sqrt(ax * ax + ay * ay);
     const threat = distance <= 600 || (t > 0 && approach < 120);
     const retained =
       enemy.id === ship.dogfightTargetId &&
       distance <= 600 &&
       time - (ship.lastThreatTime ?? 0) < 1;
     if (!threat && !retained) continue;
-    const angle = Math.abs(normalizeAngle(Math.atan2(r[1], r[0]) - ship.heading));
+    const angle = Math.abs(normalizeAngle(Math.atan2(ry, rx) - ship.heading));
     const assignments = context
       ? context.count(context.dogfightAssignments, ship, enemy.id, previousId)
       : ships.filter(
@@ -831,20 +837,46 @@ export function safeRally(
   enemies: ShipState[],
   standoff: number,
 ): Vector2 {
-  const backwards = rotatePoint([-1, 0], heading);
-  const footprint = Math.max(...members.map((s) => Math.abs(s.wingSlot ?? 0) * 60 + s.size), 0);
+  const bx = -Math.cos(heading);
+  const by = -Math.sin(heading);
+  let footprint = 0;
+  for (let i = 0; i < members.length; i++) {
+    const s = members[i];
+    const f = Math.abs(s.wingSlot ?? 0) * 60 + s.size;
+    if (f > footprint) footprint = f;
+  }
+  const team = members[0]?.team;
+  const context = navigationContext(enemies);
+  const pdEnemies =
+    context && team !== undefined ? context.pointDefenseEnemiesByTeam.get(team) : undefined;
+  const list = pdEnemies ?? enemies;
+  const targetX = target.pos[0];
+  const targetY = target.pos[1];
   let distance = standoff;
-  for (const enemy of enemies) {
-    if (!enemy.isAlive || enemy.team === members[0]?.team) continue;
-    for (const mount of enemy.turrets) {
+  for (let i = 0; i < list.length; i++) {
+    const enemy = list[i];
+    if (!enemy.isAlive || enemy.team === team) continue;
+    const enemyX = enemy.pos[0];
+    const enemyY = enemy.pos[1];
+    const eCos = Math.cos(enemy.heading);
+    const eSin = Math.sin(enemy.heading);
+    const turrets = enemy.turrets;
+    for (let t = 0; t < turrets.length; t++) {
+      const mount = turrets[t];
       if (mount.weapon.weaponType !== "point_defense") continue;
-      const offset = vecSub(mountPosition(enemy, mount), target.pos);
-      const along = vecDot(offset, backwards);
-      const crossSq = Math.max(0, vecDot(offset, offset) - along * along);
+      const mx = enemyX + mount.offset[0] * eCos - mount.offset[1] * eSin;
+      const my = enemyY + mount.offset[0] * eSin + mount.offset[1] * eCos;
+      const ox = mx - targetX;
+      const oy = my - targetY;
+      const along = ox * bx + oy * by;
+      const crossSq = Math.max(0, ox * ox + oy * oy - along * along);
       const radius = mount.weapon.range + 80 + footprint;
-      if (crossSq < radius * radius)
-        distance = Math.max(distance, along + Math.sqrt(radius * radius - crossSq));
+      const radiusSq = radius * radius;
+      if (crossSq < radiusSq) {
+        const candidate = along + Math.sqrt(radiusSq - crossSq);
+        if (candidate > distance) distance = candidate;
+      }
     }
   }
-  return vecAdd(target.pos, vecScale(backwards, distance));
+  return [targetX + bx * distance, targetY + by * distance];
 }

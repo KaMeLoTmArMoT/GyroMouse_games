@@ -48,7 +48,6 @@ import {
   tacticalSupportRadius,
 } from "./navigationContext";
 import { obstacleCourseCorrection } from "./obstacleNavigation";
-import { GRID_FLAG_ALIVE, GRID_FLAG_CAPITAL } from "./separationSpatialGrid";
 import { activeShieldRadius, isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { SHIP_DOCTRINES } from "./shipDoctrines";
 import { CORVETTE_FLAK_THREAT_RADIUS, flakThreatRadius, HULL_PROFILES } from "./shipProfiles";
@@ -283,10 +282,14 @@ function selectNavigationTarget(
   const rangeSquared = range * range;
   let hasNonFighterEnemy = false;
   if (!fighter && ship.hullClass !== "corvette") {
-    for (const enemy of enemies) {
-      if (enemy.team !== ship.team && isCombatAlive(enemy) && enemy.hullClass !== "strike_craft") {
-        hasNonFighterEnemy = true;
-        break;
+    if (context) {
+      hasNonFighterEnemy = context.hasNonFighterEnemy(ship.team);
+    } else {
+      for (const enemy of enemies) {
+        if (enemy.team !== ship.team && isCombatAlive(enemy) && enemy.hullClass !== "strike_craft") {
+          hasNonFighterEnemy = true;
+          break;
+        }
       }
     }
   }
@@ -354,6 +357,20 @@ function selectNavigationTarget(
   const anchor = flagship?.isAlive ? flagship : ship;
   for (let ci = 0; ci < candidates.length; ci++) {
     const enemy = candidates[ci];
+    if (!pack) {
+      if (fighter && enemy.id === wingTargetId && !wingTarget) wingTarget = enemy;
+      if (preferCraft && enemy.hullClass !== "strike_craft" && enemy.hullClass !== "corvette")
+        continue;
+      if (preferCapital && !isCapitalShip(enemy)) {
+        if (!coordinated) continue;
+        if (navigationDistanceSquared(hunter, enemy) > localEngagementRadiusSquared) continue;
+        const iso = context
+          ? (context.isolated.get(enemy) ??
+            (tacticalDensity(enemy, aliveShips).get(enemy.team) ?? 1) <= 2)
+          : (tacticalDensity(enemy, aliveShips).get(enemy.team) ?? 1) <= 2;
+        if (!iso) continue;
+      }
+    }
     let assignments =
       context?.count(context.navigationAssignments, ship, enemy.id, ship.navigationTargetId) ?? 0;
     if (!context)
@@ -730,6 +747,7 @@ export function updateShipNavigation(
       ),
       aliveShips,
       vecNormalize(intendedVelocity),
+      navContext,
     );
     thrusterVelocity = vecScale(route, speed);
     intendedVelocity = thrusterVelocity;
@@ -869,47 +887,14 @@ export function updateShipNavigation(
   // Preserve tangential flight, but bound closing speed by the remaining clearance.
   if (ship.hullClass === "strike_craft") {
     const ctx = navContext ?? navigationContext(aliveShips);
-    if (!ctx || ctx.hasCapitals) {
-      const preparedGrid = ctx?.separationGrid;
-      const grid = preparedGrid?.ships === aliveShips ? preparedGrid : undefined;
-    const shipPosX = ship.pos[0];
-    const shipPosY = ship.pos[1];
-    const shipClearanceBase = shieldEnvelopeRadius(ship) + ship.size * 3;
-    if (grid) {
-      const neighborhoodRadius =
-        grid.maxObstacleBound() +
-        shipClearanceBase +
-        0.5 * (Math.hypot(controlledX, controlledY) + grid.maxSpeedBound());
-      grid.query(ship, neighborhoodRadius);
-      const { posX, posY, velX, velY, radius, hullFlags } = grid;
-      const aliveCapitalMask = GRID_FLAG_ALIVE | GRID_FLAG_CAPITAL;
-      for (
-        let index = grid.nextIndex(0);
-        index < aliveShips.length;
-        index = grid.nextIndex(index + 1)
-      ) {
-        if ((hullFlags[index] & aliveCapitalMask) !== aliveCapitalMask) continue;
-        const dx = posX[index] - shipPosX;
-        const dy = posY[index] - shipPosY;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        if (distance < 1e-6) continue;
-        const clearance = radius[index] + shipClearanceBase;
-        const inverseDistance = 1 / distance;
-        const towardX = dx * inverseDistance;
-        const towardY = dy * inverseDistance;
-        const closing =
-          (controlledX - velX[index]) * towardX + (controlledY - velY[index]) * towardY;
-        const safeClosing = Math.max(0, (distance - clearance) / 0.5);
-        if (closing > safeClosing) {
-          const excessClosing = closing - safeClosing;
-          controlledX = controlledX - towardX * excessClosing;
-          controlledY = controlledY - towardY * excessClosing;
-        }
-      }
-    } else {
-      for (let index = 0; index < aliveShips.length; index++) {
-        const capital = aliveShips[index];
-        if (!capital.isAlive || !isCapitalShip(capital)) continue;
+    if (!ctx || ctx.aliveCapitals.length > 0) {
+      const shipPosX = ship.pos[0];
+      const shipPosY = ship.pos[1];
+      const shipClearanceBase = shieldEnvelopeRadius(ship) + ship.size * 3;
+      const capitals = ctx ? ctx.aliveCapitals : aliveShips;
+      for (let index = 0; index < capitals.length; index++) {
+        const capital = capitals[index];
+        if (!capital.isAlive || (!ctx && !isCapitalShip(capital))) continue;
         const dx = capital.pos[0] - shipPosX;
         const dy = capital.pos[1] - shipPosY;
         const distance = Math.sqrt(dx * dx + dy * dy);
@@ -928,7 +913,6 @@ export function updateShipNavigation(
           controlledY = controlledY - towardY * excessClosing;
         }
       }
-    }
     }
   }
   if (

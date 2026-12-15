@@ -1,6 +1,7 @@
 import type { ShipState } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
+import { flakThreatRadius } from "./shipProfiles";
 
 // Index geometry only; this does not change any physical clearance or arena bound.
 const CELL_SIZE = 256;
@@ -24,6 +25,7 @@ export class SeparationSpatialGrid {
   radius = new Float64Array(256);
   activeRadius = new Float64Array(256);
   shipSize = new Float64Array(256);
+  flakRadius = new Float64Array(256);
   teamCode = new Uint8Array(256);
   hullFlags = new Uint8Array(256);
   readonly shipIndexByShip = new Map<ShipState, number>();
@@ -68,6 +70,7 @@ export class SeparationSpatialGrid {
       this.radius = new Float64Array(capacity);
       this.activeRadius = new Float64Array(capacity);
       this.shipSize = new Float64Array(capacity);
+      this.flakRadius = new Float64Array(capacity);
       this.teamCode = new Uint8Array(capacity);
       this.hullFlags = new Uint8Array(capacity);
     }
@@ -115,6 +118,7 @@ export class SeparationSpatialGrid {
       this.radius[index] = shieldRadius;
       this.activeRadius[index] = ship.shieldCurrent > 0 ? shieldRadius : ship.size;
       this.shipSize[index] = ship.size;
+      this.flakRadius[index] = flakThreatRadius(ship);
       this.teamCode[index] = ship.team;
       this.hullFlags[index] =
         (ship.isAlive ? GRID_FLAG_ALIVE : 0) |

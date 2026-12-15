@@ -255,7 +255,10 @@ export class NavigationContext {
   readonly teams = new Map<number, ShipState[]>();
   readonly teamEnemies = new Map<number, ShipState[]>();
   readonly spinalOrBeamEnemiesByTeam = new Map<number, ShipState[]>();
+  readonly pointDefenseEnemiesByTeam = new Map<number, ShipState[]>();
   readonly teamEnemyCapitals = new Map<number, ShipState[]>();
+  readonly aliveCapitals: ShipState[] = [];
+  readonly capitalsByTeam = new Map<number, ShipState[]>();
   readonly hulls = new Map<ShipState["hullClass"], ShipState[]>();
   readonly corvettes: ShipState[] = [];
   readonly anchors = new Map<ShipState, ShipState | undefined>();
@@ -284,10 +287,12 @@ export class NavigationContext {
   private readonly activeWrecksScratch: ShipState[] = [];
   private readonly activeShipsScratch: ShipState[] = [];
   private readonly spinalOrBeamScratch: ShipState[] = [];
+  private readonly pointDefenseScratch: ShipState[] = [];
   private readonly shipOrderScratch = new Map<ShipState, number>();
   private readonly capitalsScratch: ShipState[] = [];
   private readonly capitalSetScratch = new Set<ShipState>();
   private readonly flakScratch: ShipState[] = [];
+  private readonly flakFearByTeam = new Map<number, Map<ShipState, number>>();
   private readonly arrayPool: ShipState[][] = [];
   private readonly stringNumberMapPool: Map<string, number>[] = [];
   private readonly groupMapPool: Map<number, Map<string, number>>[] = [];
@@ -339,8 +344,12 @@ export class NavigationContext {
     this.clearShipArrayMap(this.teams);
     this.clearShipArrayMap(this.teamEnemies);
     this.clearShipArrayMap(this.spinalOrBeamEnemiesByTeam);
+    this.clearShipArrayMap(this.pointDefenseEnemiesByTeam);
     this.clearShipArrayMap(this.teamEnemyCapitals);
+    this.aliveCapitals.length = 0;
+    this.clearShipArrayMap(this.capitalsByTeam);
     this.clearShipArrayMap(this.hulls);
+    for (const inner of this.flakFearByTeam.values()) inner.clear();
     this.corvettes.length = 0;
     this.anchors.clear();
     this.clearShipArrayMap(this.anchorsByTeam);
@@ -397,7 +406,11 @@ export class NavigationContext {
         }
       }
       if (!ship.isAlive) continue;
-      if (isCapitalShip(ship)) this.hasCapitals = true;
+      const capital = isCapitalShip(ship);
+      if (capital) {
+        this.hasCapitals = true;
+        this.aliveCapitals.push(ship);
+      }
       if (ship.isDebris && !activeWrecks) this.activeWrecks.push(ship);
       if (!ship.isDebris) {
         if (ship.hullClass === "corvette") this.corvettes.push(ship);
@@ -420,6 +433,14 @@ export class NavigationContext {
       }
       this.adjust(this.dogfightAssignments, ship, ship.dogfightTargetId, 1);
       if (ship.isDocked || ship.isDebris) continue;
+      if (capital) {
+        let teamCapitals = this.capitalsByTeam.get(ship.team);
+        if (!teamCapitals) {
+          teamCapitals = this.arrayPool.pop() ?? [];
+          this.capitalsByTeam.set(ship.team, teamCapitals);
+        }
+        teamCapitals.push(ship);
+      }
       if (ship.hullClass !== "strike_craft") this.nonFighterTeams.add(ship.team);
       activeShips.push(ship);
       let team = this.teams.get(ship.team);
@@ -453,20 +474,30 @@ export class NavigationContext {
     }
     const spinalOrBeamShips = this.spinalOrBeamScratch;
     spinalOrBeamShips.length = 0;
+    const pointDefenseShips = this.pointDefenseScratch;
+    pointDefenseShips.length = 0;
     for (let i = 0; i < ships.length; i++) {
       const ship = ships[i];
       if (!ship.isAlive) continue;
       const turrets = ship.turrets;
+      let hasSpinalOrBeam = false;
+      let hasPointDefense = false;
       for (let t = 0; t < turrets.length; t++) {
         const turret = turrets[t];
         if (
-          turret.isSpinalGimbal ||
-          ((ship.hullClass === "cruiser" || ship.hullClass === "battleship") &&
-            turret.weapon.weaponType === "beam_laser")
+          !hasSpinalOrBeam &&
+          (turret.isSpinalGimbal ||
+            ((ship.hullClass === "cruiser" || ship.hullClass === "battleship") &&
+              turret.weapon.weaponType === "beam_laser"))
         ) {
+          hasSpinalOrBeam = true;
           spinalOrBeamShips.push(ship);
-          break;
         }
+        if (!hasPointDefense && turret.weapon.weaponType === "point_defense") {
+          hasPointDefense = true;
+          pointDefenseShips.push(ship);
+        }
+        if (hasSpinalOrBeam && hasPointDefense) break;
       }
     }
     for (const team of this.teams.keys()) {
@@ -481,6 +512,12 @@ export class NavigationContext {
         if (spinalOrBeamShips[i].team !== team) spinalOrBeamEnemies.push(spinalOrBeamShips[i]);
       }
       this.spinalOrBeamEnemiesByTeam.set(team, spinalOrBeamEnemies);
+
+      const pdEnemies = this.arrayPool.pop() ?? [];
+      for (let i = 0; i < pointDefenseShips.length; i++) {
+        if (pointDefenseShips[i].team !== team) pdEnemies.push(pointDefenseShips[i]);
+      }
+      this.pointDefenseEnemiesByTeam.set(team, pdEnemies);
 
       const enemyCapitals = this.arrayPool.pop() ?? [];
       for (let i = 0; i < activeShips.length; i++) {
@@ -571,6 +608,19 @@ export class NavigationContext {
     if (count === 0) return false;
     if (count > 1) return true;
     return !this.nonFighterTeams.has(team);
+  }
+
+  getFlakFear(corvette: ShipState, team: number): number | undefined {
+    return this.flakFearByTeam.get(team)?.get(corvette);
+  }
+
+  setFlakFear(corvette: ShipState, team: number, fear: number): void {
+    let byCorvette = this.flakFearByTeam.get(team);
+    if (!byCorvette) {
+      byCorvette = new Map<ShipState, number>();
+      this.flakFearByTeam.set(team, byCorvette);
+    }
+    byCorvette.set(corvette, fear);
   }
 
   /** Snapshot once per wing update, including the legacy dispersal's docked/debris members. */

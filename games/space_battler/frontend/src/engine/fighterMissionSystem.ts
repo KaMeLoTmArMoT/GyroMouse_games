@@ -854,7 +854,7 @@ export class FighterMissionSystem {
     intentTarget[1] = intentTargetY;
     const toIntentX = intentTargetX - shipX;
     const toIntentY = intentTargetY - shipY;
-    const toIntentLen = Math.hypot(toIntentX, toIntentY);
+    const toIntentLen = Math.sqrt(toIntentX * toIntentX + toIntentY * toIntentY);
     const direct = this.directScratch;
     direct[0] = toIntentLen > 1e-6 ? toIntentX / toIntentLen : 0;
     direct[1] = toIntentLen > 1e-6 ? toIntentY / toIntentLen : 0;
@@ -866,15 +866,18 @@ export class FighterMissionSystem {
     const recoveryDir =
       phase === "recover" || phase === "egress"
         ? fighterRecoveryDirection(ship, intentTarget, aliveShips, timeElapsed, undefined, navigation)
-        : friendlyShieldRecoveryDirection(ship, intentTarget, aliveShips, direct);
+        : friendlyShieldRecoveryDirection(ship, intentTarget, aliveShips, direct, navigation);
     const rawIntentX = recoveryDir[0] * ship.maxSpeed + avoidX;
     const rawIntentY = recoveryDir[1] * ship.maxSpeed + avoidY;
-    const rawIntentLen = Math.hypot(rawIntentX, rawIntentY);
+    const rawIntentLen = Math.sqrt(rawIntentX * rawIntentX + rawIntentY * rawIntentY);
     const intentDirX = rawIntentLen > 1e-6 ? rawIntentX / rawIntentLen : 0;
     const intentDirY = rawIntentLen > 1e-6 ? rawIntentY / rawIntentLen : 0;
     // Score reachable trajectories rather than hypothetical instant maximum-speed turns.
     const SECTORS = 16;
-    const candidateSpeed = Math.min(attackSpeed, vecDistance([0, 0], ship.velocity) + 120);
+    const shipSpeed = Math.sqrt(
+      ship.velocity[0] * ship.velocity[0] + ship.velocity[1] * ship.velocity[1],
+    );
+    const candidateSpeed = Math.min(attackSpeed, shipSpeed + 120);
     let projectileThreatCount = 0;
     const projectileGrid = navigation.projectileGrid;
     let useProjectileGrid = false;
@@ -900,7 +903,7 @@ export class FighterMissionSystem {
           continue;
         const rx = ship.pos[0] - p.pos[0];
         const ry = ship.pos[1] - p.pos[1];
-        if (Math.abs(rx) > 650 || Math.abs(ry) > 650 || Math.hypot(rx, ry) > 650) continue;
+        if (Math.abs(rx) > 650 || Math.abs(ry) > 650 || rx * rx + ry * ry > 650 * 650) continue;
         let entry = this.projectileThreatPool[projectileThreatCount];
         if (!entry) {
           entry = { vx: 0, vy: 0, rx: 0, ry: 0, horizon: 0 };
@@ -953,7 +956,7 @@ export class FighterMissionSystem {
         const dx = candidate.pos[0] - shipX;
         const dy = candidate.pos[1] - shipY;
         if (Math.abs(dx) < FIGHTER_CLEARANCE && Math.abs(dy) < FIGHTER_CLEARANCE) {
-          const distance = Math.hypot(dx, dy);
+          const distance = Math.sqrt(dx * dx + dy * dy);
           if (distance < FIGHTER_CLEARANCE) {
             let entry = this.peerPool[peerCount];
             if (!entry) {
@@ -977,7 +980,7 @@ export class FighterMissionSystem {
       const obstacle = candidate;
       const relX = obstacle.pos[0] - shipX;
       const relY = obstacle.pos[1] - shipY;
-      const flakRadius = flakThreatRadius(obstacle);
+      const flakRadius = grid ? grid.flakRadius[index] : flakThreatRadius(obstacle);
       const limit = Math.max(800, flakRadius);
       if (relX * relX + relY * relY > limit * limit) continue;
       const capital = isCapitalShip(obstacle);
@@ -1014,7 +1017,7 @@ export class FighterMissionSystem {
       entry.capital = capital;
       entry.relX = relX;
       entry.relY = relY;
-      entry.distance = Math.hypot(relX, relY);
+      entry.distance = Math.sqrt(relX * relX + relY * relY);
       entry.clearance =
         craftRadius + shieldEnvelopeRadius(obstacle) + (missionTarget ? 20 : capital ? 95 : 40);
       entry.horizon = missionTarget ? 0.25 : 1;

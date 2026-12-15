@@ -34,10 +34,12 @@ export function swarmFlakFear(ship: ShipState, corvette: ShipState, ships: ShipS
     ship.recoveryStarted !== undefined
   )
     return 1;
+  const context = navigationContext(ships);
+  const cached = context?.getFlakFear(corvette, ship.team);
+  if (cached !== undefined) return cached;
   let attackers = 0;
   const radius = flakThreatRadius(corvette);
   const radiusSquared = radius * radius;
-  const context = navigationContext(ships);
   const grid = context?.separationGrid.ships === ships ? context.separationGrid : undefined;
   grid?.query(corvette, radius);
   for (
@@ -59,5 +61,7 @@ export function swarmFlakFear(ship: ShipState, corvette: ShipState, ships: ShipS
     const dy = peer.pos[1] - corvette.pos[1];
     if (peer.navigationTargetId === corvette.id || dx * dx + dy * dy <= radiusSquared) attackers++;
   }
-  return attackers >= 4 ? Math.max(0.2, (0.5 * 4) / attackers) : 1;
+  const fear = attackers >= 4 ? Math.max(0.2, (0.5 * 4) / attackers) : 1;
+  context?.setFlakFear(corvette, ship.team, fear);
+  return fear;
 }
