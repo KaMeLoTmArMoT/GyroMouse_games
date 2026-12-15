@@ -8,6 +8,11 @@ const CELL_SIZE = 256;
 export const GRID_FLAG_ALIVE = 1 << 0;
 export const GRID_FLAG_CAPITAL = 1 << 1;
 export const GRID_FLAG_STRIKE_CRAFT = 1 << 2;
+export const GRID_FLAG_CORVETTE = 1 << 3;
+export const GRID_FLAG_TENDER = 1 << 4;
+export const GRID_FLAG_HEAVY_CAPITAL = 1 << 5;
+export const GRID_FLAG_ESCORT = 1 << 6;
+export const GRID_FLAG_HAVEN_ACTIVE = 1 << 7;
 
 /** Battle-local scratch storage. Rebuild once per movement snapshot, query without allocating. */
 export class SeparationSpatialGrid {
@@ -17,8 +22,12 @@ export class SeparationSpatialGrid {
   velX = new Float64Array(256);
   velY = new Float64Array(256);
   radius = new Float64Array(256);
+  activeRadius = new Float64Array(256);
+  shipSize = new Float64Array(256);
   teamCode = new Uint8Array(256);
   hullFlags = new Uint8Array(256);
+  readonly shipIndexByShip = new Map<ShipState, number>();
+  aliveNonStrikeCraftCount = 0;
   private width = 0;
   private origin = 0;
   private heads = new Int32Array(0);
@@ -57,9 +66,13 @@ export class SeparationSpatialGrid {
       this.velX = new Float64Array(capacity);
       this.velY = new Float64Array(capacity);
       this.radius = new Float64Array(capacity);
+      this.activeRadius = new Float64Array(capacity);
+      this.shipSize = new Float64Array(capacity);
       this.teamCode = new Uint8Array(capacity);
       this.hullFlags = new Uint8Array(capacity);
     }
+    this.shipIndexByShip.clear();
+    this.aliveNonStrikeCraftCount = 0;
     this.wordCount = Math.ceil(ships.length / 32);
     this.heads.fill(-1);
     this.cellEnvelope.fill(0);
@@ -74,22 +87,44 @@ export class SeparationSpatialGrid {
     // Include docked, debris and dead entries: separation's eligibility remains live.
     for (let index = 0; index < ships.length; index++) {
       const ship = ships[index];
+      this.shipIndexByShip.set(ship, index);
       const px = ship.pos[0];
       const py = ship.pos[1];
       const vx = ship.velocity[0];
       const vy = ship.velocity[1];
       const shieldRadius = shieldEnvelopeRadius(ship);
       const envelope = Math.max(ship.size, shieldRadius);
+      const hull = ship.hullClass;
+      const capital = isCapitalShip(ship);
+      const isStrike = hull === "strike_craft";
+      const isCorvette = hull === "corvette";
+      const isTender = hull === "tender";
+      const isEscort = isCorvette || hull === "missile_frigate" || isTender;
+      const isHeavyCapital = capital && hull !== "cruiser";
+      const havenActive =
+        !!ship.havenParentId &&
+        !!ship.havenSlotId &&
+        (ship.havenState === "approaching" ||
+          ship.havenState === "tethered" ||
+          ship.havenState === "releasing");
+      if (ship.isAlive && !isStrike) this.aliveNonStrikeCraftCount++;
       this.posX[index] = px;
       this.posY[index] = py;
       this.velX[index] = vx;
       this.velY[index] = vy;
       this.radius[index] = shieldRadius;
+      this.activeRadius[index] = ship.shieldCurrent > 0 ? shieldRadius : ship.size;
+      this.shipSize[index] = ship.size;
       this.teamCode[index] = ship.team;
       this.hullFlags[index] =
         (ship.isAlive ? GRID_FLAG_ALIVE : 0) |
-        (isCapitalShip(ship) ? GRID_FLAG_CAPITAL : 0) |
-        (ship.hullClass === "strike_craft" ? GRID_FLAG_STRIKE_CRAFT : 0);
+        (capital ? GRID_FLAG_CAPITAL : 0) |
+        (isStrike ? GRID_FLAG_STRIKE_CRAFT : 0) |
+        (isCorvette ? GRID_FLAG_CORVETTE : 0) |
+        (isTender ? GRID_FLAG_TENDER : 0) |
+        (isHeavyCapital ? GRID_FLAG_HEAVY_CAPITAL : 0) |
+        (isEscort ? GRID_FLAG_ESCORT : 0) |
+        (havenActive ? GRID_FLAG_HAVEN_ACTIVE : 0);
       const cell = this.cell(py) * width + this.cell(px);
       this.next[index] = this.heads[cell];
       this.heads[cell] = index;

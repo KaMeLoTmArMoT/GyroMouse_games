@@ -19,11 +19,8 @@ import {
 import {
   clamp,
   normalizeAngle,
-  rotatePoint,
   vecAdd,
   vecDistance,
-  vecDot,
-  vecNormalize,
   vecScale,
   vecSub,
 } from "./math2d";
@@ -53,6 +50,7 @@ interface FighterWing {
   groupId: number;
   index: number;
   members: string[];
+  membersScratch: ShipState[];
   phase: WingPhase;
   phaseStarted: number;
   launchAt: number;
@@ -63,6 +61,13 @@ interface FighterWing {
   assembledAt?: number;
   engagementStarted?: number;
   hasLaunched?: boolean;
+}
+
+interface WingGroupScratch {
+  count: number;
+  lastLaunch: number;
+  target: ShipState | undefined;
+  targetSet: boolean;
 }
 
 export interface FighterWingVisual {
@@ -132,6 +137,19 @@ export class FighterMissionSystem {
   >();
   private readonly dispersalCache = new Map<string, { maxSpeed: number; value: Vector2 }>();
   private readonly dispersalNearbyScratch: number[] = [];
+  private readonly wingGroupScratch = new Map<number, Map<number, WingGroupScratch>>();
+  private readonly wingGroupPool: WingGroupScratch[] = [];
+  private readonly wingGroupMapPool: Map<number, WingGroupScratch>[] = [];
+  private readonly wingGroupIndexScratch: number[] = [];
+  private readonly wingGroupByWingScratch: WingGroupScratch[] = [];
+  private readonly reassessScratch = new Set<ShipState>();
+  private readonly healthyScratch: ShipState[] = [];
+  private readonly intentTargetScratch: Vector2 = [0, 0];
+  private readonly directScratch: Vector2 = [0, 0];
+  private readonly separationScratch: Vector2 = [0, 0];
+  private maxObstacleRadiusTick = -1;
+  private maxObstacleRadiusSignature = -1;
+  private maxObstacleRadiusValue = 800;
 
   constructor(context: MissionContext, onEgress: (ship: ShipState) => void) {
     this.context = context;
@@ -149,6 +167,48 @@ export class FighterMissionSystem {
     this.dispersalCenters = undefined;
     this.dispersalTeams.clear();
     this.dispersalCache.clear();
+    this.clearWingGroupScratch();
+    this.wingGroupIndexScratch.length = 0;
+    this.wingGroupByWingScratch.length = 0;
+    this.reassessScratch.clear();
+    this.healthyScratch.length = 0;
+    this.maxObstacleRadiusTick = -1;
+    this.maxObstacleRadiusSignature = -1;
+  }
+
+  private clearWingGroupScratch(): void {
+    for (const inner of this.wingGroupScratch.values()) {
+      for (const entry of inner.values()) {
+        entry.target = undefined;
+        this.wingGroupPool.push(entry);
+      }
+      inner.clear();
+      this.wingGroupMapPool.push(inner);
+    }
+    this.wingGroupScratch.clear();
+  }
+
+  private getWingGroupScratch(team: number, groupId: number): WingGroupScratch {
+    let teamMap = this.wingGroupScratch.get(team);
+    if (!teamMap) {
+      teamMap = this.wingGroupMapPool.pop() ?? new Map<number, WingGroupScratch>();
+      this.wingGroupScratch.set(team, teamMap);
+    }
+    let entry = teamMap.get(groupId);
+    if (!entry) {
+      entry = this.wingGroupPool.pop() ?? {
+        count: 0,
+        lastLaunch: -Infinity,
+        target: undefined,
+        targetSet: false,
+      };
+      entry.count = 0;
+      entry.lastLaunch = -Infinity;
+      entry.target = undefined;
+      entry.targetSet = false;
+      teamMap.set(groupId, entry);
+    }
+    return entry;
   }
 
   getVisuals(): FighterWingVisual[] {
@@ -214,6 +274,7 @@ export class FighterMissionSystem {
           groupId,
           index,
           members: members.map((ship) => ship.id),
+          membersScratch: [],
           phase: "staging",
           phaseStarted: this.context.timeElapsed,
           launchAt: this.context.timeElapsed + i * WING_WAVE_DELAY,
@@ -242,11 +303,6 @@ export class FighterMissionSystem {
     const wasRetreating = ship.fighterPhase === "egress" || ship.fighterPhase === "recover";
     if (!wasRetreating && (phase === "egress" || phase === "recover")) this.onEgress(ship);
     ship.fighterPhase = phase;
-  }
-
-  private rallySlot(wing: FighterWing, ship: ShipState): Vector2 {
-    const slot = ship.wingSlot ?? 0;
-    return vecAdd(wing.rally, rotatePoint([-Math.abs(slot) * 30, slot * 50], wing.heading));
   }
 
   private wingDispersal(ship: ShipState, aliveShips: ShipState[]): Vector2 {
@@ -332,37 +388,30 @@ export class FighterMissionSystem {
     const navigation =
       navContext ?? navigationContext(aliveShips) ?? prepareNavigationContext(aliveShips);
     navigation.updateWingCenters(aliveShips);
-    const wingMembers = new Map<string, ShipState[]>();
-    const groupIndexByWing = new Map<FighterWing, number>();
-    const groupCounts = new Map<string, number>();
-    const lastGroupLaunchByGroup = new Map<string, number>();
-    const memberWings = new Map<string, string>();
-    for (const wing of this.wings) {
-      const key = `${wing.team}:${wing.groupId}`;
-      const groupIndex = groupCounts.get(key) ?? 0;
-      groupIndexByWing.set(wing, groupIndex);
-      groupCounts.set(key, groupIndex + 1);
-      if (wing.lastLaunchAt !== undefined) {
-        const prev = lastGroupLaunchByGroup.get(key) ?? -Infinity;
-        if (wing.lastLaunchAt > prev) lastGroupLaunchByGroup.set(key, wing.lastLaunchAt);
+    this.clearWingGroupScratch();
+    const wings = this.wings;
+    for (let w = 0; w < wings.length; w++) {
+      const wing = wings[w];
+      wing.membersScratch.length = 0;
+      const groupState = this.getWingGroupScratch(wing.team, wing.groupId);
+      this.wingGroupIndexScratch[w] = groupState.count++;
+      this.wingGroupByWingScratch[w] = groupState;
+      if (wing.lastLaunchAt !== undefined && wing.lastLaunchAt > groupState.lastLaunch) {
+        groupState.lastLaunch = wing.lastLaunchAt;
       }
-      const wingKey = `${key}:${wing.index}`;
-      for (const id of wing.members) memberWings.set(id, wingKey);
-    }
-    for (const ship of aliveShips) {
-      const key = memberWings.get(ship.id);
-      if (!key) continue;
-      const members = wingMembers.get(key) ?? [];
-      members.push(ship);
-      wingMembers.set(key, members);
     }
     const { timeElapsed, orders } = this.context;
-    const reassess = new Set<ShipState>();
+    const reassess = this.reassessScratch;
+    reassess.clear();
     this.flakContext = navigation;
     this.flakTime = timeElapsed;
     this.flakByShip.clear();
-    for (const ship of navigation.hulls.get("strike_craft") ?? aliveShips) {
+    const strikeCraft = navigation.hulls.get("strike_craft") ?? aliveShips;
+    for (let i = 0; i < strikeCraft.length; i++) {
+      const ship = strikeCraft[i];
       if (ship.hullClass !== "strike_craft") continue;
+      const wing = this.wingFor(ship);
+      if (wing) wing.membersScratch.push(ship);
       const threats = hostileFlakThreats(ship, aliveShips);
       this.flakByShip.set(ship, threats);
       const tick = fighterTacticalTick(
@@ -382,15 +431,16 @@ export class FighterMissionSystem {
         if (threats.length >= 2 || ship.fighterPhase === "intercept") this.setPhase(ship, "egress");
       }
     }
-    const groupTargets = new Map<string, ShipState | undefined>();
-    for (const wing of this.wings) {
-      const members = wingMembers.get(`${wing.team}:${wing.groupId}:${wing.index}`) ?? [];
+    const healthy = this.healthyScratch;
+    for (let w = 0; w < wings.length; w++) {
+      const wing = wings[w];
+      const members = wing.membersScratch;
       if (members.length === 0) continue;
       const leader = members[0];
-      const groupKey = `${wing.team}:${wing.groupId}`;
-      const groupIndex = groupIndexByWing.get(wing) ?? 0;
-      let target = groupTargets.get(groupKey);
-      if (!groupTargets.has(groupKey)) {
+      const groupState = this.wingGroupByWingScratch[w];
+      const groupIndex = this.wingGroupIndexScratch[w];
+      let target = groupState.target;
+      if (!groupState.targetSet) {
         const retained = wing.targetId ? navigation.byId.get(wing.targetId) : undefined;
         target =
           (!reassess.has(leader) && retained && withinPursuitTheater(leader, retained, aliveShips)
@@ -408,7 +458,8 @@ export class FighterMissionSystem {
             this.targetId(leader),
           ) ??
           undefined;
-        groupTargets.set(groupKey, target);
+        groupState.target = target;
+        groupState.targetSet = true;
       }
       if (wing.targetId !== (target?.id ?? null)) {
         wing.targetId = target?.id ?? null;
@@ -418,12 +469,22 @@ export class FighterMissionSystem {
         wing.assembledAt = undefined;
         wing.engagementStarted = undefined;
         if (!target) continue;
-        const anchor = navigation.anchorsByTeam
-          .get(wing.team)
-          ?.find((ship) => ship.hullClass === "battleship" || ship.hullClass === "cruiser");
-        const approach = vecSub(target.pos, anchor?.pos ?? leader.pos);
+        let anchor: ShipState | undefined;
+        const teamAnchors = navigation.anchorsByTeam.get(wing.team);
+        if (teamAnchors) {
+          for (let i = 0; i < teamAnchors.length; i++) {
+            const candidate = teamAnchors[i];
+            if (candidate.hullClass === "battleship" || candidate.hullClass === "cruiser") {
+              anchor = candidate;
+              break;
+            }
+          }
+        }
+        const origin = anchor?.pos ?? leader.pos;
+        const ax = target.pos[0] - origin[0];
+        const ay = target.pos[1] - origin[1];
         // Freeze each corridor's bearing for the pass, even while individual craft jink.
-        wing.heading = fighterIngressHeading(Math.atan2(approach[1], approach[0]), wing.index);
+        wing.heading = fighterIngressHeading(Math.atan2(ay, ax), wing.index);
       }
       if (!target) continue;
       const rallyKey = `${wing.team}:${wing.groupId}:${wing.index}`;
@@ -434,6 +495,8 @@ export class FighterMissionSystem {
         cachedRally &&
         cachedRally.tick !== navigation.tick &&
         (navigation.tick + shipPhaseHash(leader.id)) % SAFE_RALLY_STAGGER === 0;
+      const wingCos = Math.cos(wing.heading);
+      const wingSin = Math.sin(wing.heading);
       if (
         navigation.persistentCache &&
         cachedRally &&
@@ -446,10 +509,8 @@ export class FighterMissionSystem {
         cachedRally.standoff === FIGHTER_STANDOFF &&
         cachedRally.memberCount === members.length
       ) {
-        wing.rally = vecAdd(
-          target.pos,
-          vecScale(rotatePoint([-1, 0], wing.heading), cachedRally.distance),
-        );
+        wing.rally[0] = target.pos[0] + -wingCos * cachedRally.distance;
+        wing.rally[1] = target.pos[1] + -wingSin * cachedRally.distance;
       } else {
         wing.rally = safeRally(
           target,
@@ -466,54 +527,85 @@ export class FighterMissionSystem {
             heading: wing.heading,
             standoff: FIGHTER_STANDOFF,
             memberCount: members.length,
-            distance: vecDistance(target.pos, wing.rally),
+            distance: Math.hypot(target.pos[0] - wing.rally[0], target.pos[1] - wing.rally[1]),
           });
         }
       }
-      const healthy = members.filter(
-        (ship) =>
+      healthy.length = 0;
+      let readyCount = 0;
+      let rallyAhead = true;
+      const rallyX = wing.rally[0];
+      const rallyY = wing.rally[1];
+      for (let i = 0; i < members.length; i++) {
+        const ship = members[i];
+        if (
           !this.needsCover(ship) &&
           !ship.dogfightTargetId &&
-          (this.flakByShip.get(ship)?.length ?? 0) < 2,
-      );
-      const ready = healthy.filter(
-        (ship) => vecDistance(ship.pos, this.rallySlot(wing, ship)) <= WING_RALLY_TOLERANCE,
-      );
-      if (ready.length > 0 && wing.assembledAt === undefined) wing.assembledAt = timeElapsed;
-      const assembled = healthy.length > 0 && ready.length / healthy.length >= 0.6;
+          (this.flakByShip.get(ship)?.length ?? 0) < 2
+        ) {
+          healthy.push(ship);
+          const slot = ship.wingSlot ?? 0;
+          const lx = -Math.abs(slot) * 30;
+          const ly = slot * 50;
+          const slotX = rallyX + (lx * wingCos - ly * wingSin);
+          const slotY = rallyY + (lx * wingSin + ly * wingCos);
+          if (Math.hypot(ship.pos[0] - slotX, ship.pos[1] - slotY) <= WING_RALLY_TOLERANCE) {
+            readyCount++;
+          }
+          if (
+            rallyAhead &&
+            (slotX - ship.pos[0]) * wingCos + (slotY - ship.pos[1]) * wingSin < 0
+          ) {
+            rallyAhead = false;
+          }
+        }
+      }
+      if (readyCount > 0 && wing.assembledAt === undefined) wing.assembledAt = timeElapsed;
+      const assembled = healthy.length > 0 && readyCount / healthy.length >= 0.6;
       const elapsed = timeElapsed - wing.phaseStarted;
       let phase = wing.phase;
-      const forward = rotatePoint([1, 0], wing.heading);
-      const rallyAhead = healthy.every(
-        (ship) => vecDot(vecSub(this.rallySlot(wing, ship), ship.pos), forward) >= 0,
-      );
       // Each pilot breaks independently; a spent leader must not cancel a wingmate's shot.
       if (phase === "attack") {
-        if (
-          wing.engagementStarted === undefined &&
-          healthy.some((ship) => vecDistance(ship.pos, target.pos) <= 600)
-        )
-          wing.engagementStarted = timeElapsed;
-        for (const ship of healthy) {
-          const distance = vecDistance(ship.pos, target.pos);
-          const gunReady = ship.turrets.some((turret) => turret.cooldownTimer <= 0);
+        if (wing.engagementStarted === undefined) {
+          for (let i = 0; i < healthy.length; i++) {
+            const ship = healthy[i];
+            if (Math.hypot(ship.pos[0] - target.pos[0], ship.pos[1] - target.pos[1]) <= 600) {
+              wing.engagementStarted = timeElapsed;
+              break;
+            }
+          }
+        }
+        const targetEnvelope = shieldEnvelopeRadius(target) + 75;
+        const engagementElapsed = timeElapsed - (wing.engagementStarted ?? timeElapsed);
+        for (let i = 0; i < healthy.length; i++) {
+          const ship = healthy[i];
+          const dx = ship.pos[0] - target.pos[0];
+          const dy = ship.pos[1] - target.pos[1];
+          const distance = Math.hypot(dx, dy);
+          let gunReady = false;
+          for (let t = 0; t < ship.turrets.length; t++) {
+            if (ship.turrets[t].cooldownTimer <= 0) {
+              gunReady = true;
+              break;
+            }
+          }
           if (
             (ship.lastMissionShotTime ?? -Infinity) >= wing.phaseStarted ||
             distance < target.size + 30 ||
-            (!gunReady &&
-              (distance <= shieldEnvelopeRadius(target) + 75 ||
-                timeElapsed - (wing.engagementStarted ?? timeElapsed) >= 6)) ||
+            (!gunReady && (distance <= targetEnvelope || engagementElapsed >= 6)) ||
             (ship.maxSpeed > 0 &&
               (this.flakByShip.get(ship)?.length ?? 0) > 0 &&
               target.hullClass === "corvette" &&
-              (timeElapsed - (wing.engagementStarted ?? timeElapsed) >= 1.5 ||
-                vecDot(vecSub(target.pos, ship.pos), rotatePoint([1, 0], ship.heading)) < 0))
+              (engagementElapsed >= 1.5 ||
+                (target.pos[0] - ship.pos[0]) * Math.cos(ship.heading) +
+                  (target.pos[1] - ship.pos[1]) * Math.sin(ship.heading) <
+                  0))
           )
             this.setPhase(ship, "egress");
         }
       }
       // Keep later passes staggered even when independent echelons rejoin together.
-      const lastGroupLaunch = lastGroupLaunchByGroup.get(groupKey) ?? -Infinity;
+      const lastGroupLaunch = groupState.lastLaunch;
       if (
         phase === "staging" &&
         healthy.length > 0 &&
@@ -526,12 +618,16 @@ export class FighterMissionSystem {
         phase = "attack";
         wing.hasLaunched = true;
         wing.lastLaunchAt = timeElapsed;
-        lastGroupLaunchByGroup.set(groupKey, Math.max(lastGroupLaunch, timeElapsed));
-      } else if (
-        phase === "attack" &&
-        (healthy.length === 0 || healthy.every((ship) => ship.fighterPhase === "egress"))
-      ) {
-        phase = "egress";
+        if (timeElapsed > lastGroupLaunch) groupState.lastLaunch = timeElapsed;
+      } else if (phase === "attack") {
+        let allEgress = true;
+        for (let i = 0; i < healthy.length; i++) {
+          if (healthy[i].fighterPhase !== "egress") {
+            allEgress = false;
+            break;
+          }
+        }
+        if (healthy.length === 0 || allEgress) phase = "egress";
       } else if (phase === "egress" && elapsed >= 1.4) {
         phase = "rejoin";
       } else if (phase === "rejoin" && (assembled || elapsed >= 2.5)) {
@@ -544,13 +640,19 @@ export class FighterMissionSystem {
         wing.assembledAt = undefined;
         wing.engagementStarted = undefined;
         if (phase === "attack")
-          for (const ship of healthy)
+          for (let i = 0; i < healthy.length; i++) {
+            const ship = healthy[i];
             this.setPhase(
               ship,
-              vecDistance(ship.pos, target.pos) < target.size + 30 ? "egress" : "attack",
+              Math.hypot(ship.pos[0] - target.pos[0], ship.pos[1] - target.pos[1]) <
+                target.size + 30
+                ? "egress"
+                : "attack",
             );
+          }
       }
-      for (const ship of members)
+      for (let i = 0; i < members.length; i++) {
+        const ship = members[i];
         this.setPhase(
           ship,
           this.needsCover(ship)
@@ -563,6 +665,7 @@ export class FighterMissionSystem {
                   ? "egress"
                   : wing.phase,
         );
+      }
     }
   }
 
@@ -643,87 +746,122 @@ export class FighterMissionSystem {
         (ship.safeHavenTimer ?? 0) - (previous ? timeElapsed - previous.evaluatedAt : dt);
     }
     const isDamaged = this.needsCover(ship);
-    const targetDistance = vecDistance(ship.pos, target.pos);
-    const liningUp =
-      phase === "attack" &&
-      ship.turrets.some(
-        (turret) => turret.cooldownTimer <= 0 && targetDistance <= turret.weapon.range + 120,
-      );
+    const shipX = ship.pos[0];
+    const shipY = ship.pos[1];
+    const targetDistance = Math.hypot(shipX - target.pos[0], shipY - target.pos[1]);
+    let liningUp = false;
+    if (phase === "attack") {
+      for (let i = 0; i < ship.turrets.length; i++) {
+        const turret = ship.turrets[i];
+        if (turret.cooldownTimer <= 0 && targetDistance <= turret.weapon.range + 120) {
+          liningUp = true;
+          break;
+        }
+      }
+    }
     const attackSpeed = ship.maxSpeed;
-    let intentTarget: Vector2;
     const slot = ship.wingSlot ?? 0;
-    const rallySlot = this.rallySlot(wing, ship);
+    const wingCos = Math.cos(wing.heading);
+    const wingSin = Math.sin(wing.heading);
+    const slotLocalX = -Math.abs(slot) * 30;
+    const slotLocalY = slot * 50;
+    const rallySlotX = wing.rally[0] + (slotLocalX * wingCos - slotLocalY * wingSin);
+    const rallySlotY = wing.rally[1] + (slotLocalX * wingSin + slotLocalY * wingCos);
+    let intentTargetX = rallySlotX;
+    let intentTargetY = rallySlotY;
     switch (phase) {
       case "intercept": {
         const opponent =
           (ship.dogfightTargetId ? navigation.byId.get(ship.dogfightTargetId) : undefined) ??
           target;
-        const distance = vecDistance(ship.pos, opponent.pos);
-        const n = vecNormalize(vecSub(opponent.pos, ship.pos));
-        const pursuit = vecAdd(
-          opponent.pos,
-          vecScale(opponent.velocity, Math.min(0.8, distance / ship.maxSpeed)),
-        );
-        intentTarget =
-          distance < 160
-            ? vecAdd(
-                ship.pos,
-                vecAdd(vecScale(n, distance < 70 ? -100 : 50), vecScale([-n[1], n[0]], 180)),
-              )
-            : pursuit;
+        const ox = opponent.pos[0] - shipX;
+        const oy = opponent.pos[1] - shipY;
+        const distance = Math.hypot(ox, oy);
+        if (distance < 160) {
+          const nx = distance > 1e-6 ? ox / distance : 0;
+          const ny = distance > 1e-6 ? oy / distance : 0;
+          const forwardScale = distance < 70 ? -100 : 50;
+          intentTargetX = shipX + nx * forwardScale + -ny * 180;
+          intentTargetY = shipY + ny * forwardScale + nx * 180;
+        } else {
+          const lead = Math.min(0.8, distance / ship.maxSpeed);
+          intentTargetX = opponent.pos[0] + opponent.velocity[0] * lead;
+          intentTargetY = opponent.pos[1] + opponent.velocity[1] * lead;
+        }
         break;
       }
       case "staging":
       case "rejoin":
-        intentTarget = rallySlot;
         break;
       case "attack": {
         const standoff = shieldEnvelopeRadius(target) + 95;
-        const forward = rotatePoint([1, 0], wing.heading);
-        const toRally = vecSub(rallySlot, ship.pos);
+        const toRallyX = rallySlotX - shipX;
+        const toRallyY = rallySlotY - shipY;
         const acquiringCorridor =
-          vecDot(toRally, forward) > WING_RALLY_TOLERANCE &&
-          Math.abs(vecDot(toRally, [-forward[1], forward[0]])) > WING_RALLY_TOLERANCE;
-        intentTarget = acquiringCorridor
-          ? rallySlot
-          : isCapitalShip(target) || target.hullClass === "corvette"
-            ? fighterShieldWaypoint(ship, target, wing.index % 2 === 0 ? 1 : -1, true)
-            : vecAdd(target.pos, rotatePoint([-standoff, slot * 35], wing.heading));
+          toRallyX * wingCos + toRallyY * wingSin > WING_RALLY_TOLERANCE &&
+          Math.abs(toRallyX * -wingSin + toRallyY * wingCos) > WING_RALLY_TOLERANCE;
+        if (acquiringCorridor) {
+          intentTargetX = rallySlotX;
+          intentTargetY = rallySlotY;
+        } else if (isCapitalShip(target) || target.hullClass === "corvette") {
+          const wp = fighterShieldWaypoint(ship, target, wing.index % 2 === 0 ? 1 : -1, true);
+          intentTargetX = wp[0];
+          intentTargetY = wp[1];
+        } else {
+          const lx = -standoff;
+          const ly = slot * 35;
+          intentTargetX = target.pos[0] + (lx * wingCos - ly * wingSin);
+          intentTargetY = target.pos[1] + (lx * wingSin + ly * wingCos);
+        }
         break;
       }
       case "egress":
       case "recover": {
         const peelSign = wing.index % 2 === 0 ? 1 : -1;
-        intentTarget = safeHaven
-          ? phase === "egress" && isCapitalShip(safeHaven)
-            ? fighterShieldWaypoint(ship, safeHaven, peelSign)
-            : vecAdd(
-                safeHaven.pos,
-                rotatePoint(
-                  [-safeHaven.size - 55, slot * 28],
-                  phase === "recover" ? safeHaven.heading : wing.heading,
-                ),
-              )
-          : vecAdd(rallySlot, rotatePoint([0, peelSign * 150], wing.heading));
+        if (safeHaven) {
+          if (phase === "egress" && isCapitalShip(safeHaven)) {
+            const wp = fighterShieldWaypoint(ship, safeHaven, peelSign);
+            intentTargetX = wp[0];
+            intentTargetY = wp[1];
+          } else {
+            const lx = -safeHaven.size - 55;
+            const ly = slot * 28;
+            const hCos = phase === "recover" ? Math.cos(safeHaven.heading) : wingCos;
+            const hSin = phase === "recover" ? Math.sin(safeHaven.heading) : wingSin;
+            intentTargetX = safeHaven.pos[0] + (lx * hCos - ly * hSin);
+            intentTargetY = safeHaven.pos[1] + (lx * hSin + ly * hCos);
+          }
+        } else {
+          const ly = peelSign * 150;
+          intentTargetX = rallySlotX + -ly * wingSin;
+          intentTargetY = rallySlotY + ly * wingCos;
+        }
         break;
       }
     }
-    const toIntent = vecSub(intentTarget, ship.pos);
+    const intentTarget = this.intentTargetScratch;
+    intentTarget[0] = intentTargetX;
+    intentTarget[1] = intentTargetY;
+    const toIntentX = intentTargetX - shipX;
+    const toIntentY = intentTargetY - shipY;
+    const toIntentLen = Math.hypot(toIntentX, toIntentY);
+    const direct = this.directScratch;
+    direct[0] = toIntentLen > 1e-6 ? toIntentX / toIntentLen : 0;
+    direct[1] = toIntentLen > 1e-6 ? toIntentY / toIntentLen : 0;
     const laneAvoidance = spinalEscape(ship, aliveShips, projectiles, timeElapsed);
-    const avoid = vecAdd(
-      laneAvoidance,
-      vecAdd(separation(ship, aliveShips), this.wingDispersal(ship, aliveShips)),
-    );
+    const sep = separation(ship, aliveShips, this.separationScratch);
+    const dispersal = this.wingDispersal(ship, aliveShips);
+    const avoidX = laneAvoidance[0] + sep[0] + dispersal[0];
+    const avoidY = laneAvoidance[1] + sep[1] + dispersal[1];
     const recoveryDir =
       phase === "recover" || phase === "egress"
         ? fighterRecoveryDirection(ship, intentTarget, aliveShips, timeElapsed, undefined, navigation)
-        : friendlyShieldRecoveryDirection(
-            ship,
-            intentTarget,
-            aliveShips,
-            vecNormalize(toIntent),
-          );
-    const intentDir = vecNormalize(vecAdd(vecScale(recoveryDir, ship.maxSpeed), avoid));
+        : friendlyShieldRecoveryDirection(ship, intentTarget, aliveShips, direct);
+    const rawIntentX = recoveryDir[0] * ship.maxSpeed + avoidX;
+    const rawIntentY = recoveryDir[1] * ship.maxSpeed + avoidY;
+    const rawIntentLen = Math.hypot(rawIntentX, rawIntentY);
+    const intentDirX = rawIntentLen > 1e-6 ? rawIntentX / rawIntentLen : 0;
+    const intentDirY = rawIntentLen > 1e-6 ? rawIntentY / rawIntentLen : 0;
     // Score reachable trajectories rather than hypothetical instant maximum-speed turns.
     const SECTORS = 16;
     const candidateSpeed = Math.min(attackSpeed, vecDistance([0, 0], ship.velocity) + 120);
@@ -772,31 +910,63 @@ export class FighterMissionSystem {
     const grid = preparedGrid.ships === aliveShips ? preparedGrid : undefined;
     let maxObstacleRadius = 800;
     if (grid) {
-      const corvettes = navigation.hulls.get("corvette");
-      if (corvettes) {
-        for (let i = 0; i < corvettes.length; i++) {
-          const r = flakThreatRadius(corvettes[i]);
-          if (r > maxObstacleRadius) maxObstacleRadius = r;
+      if (
+        this.maxObstacleRadiusTick !== navigation.tick ||
+        this.maxObstacleRadiusSignature !== navigation.fleetSignature
+      ) {
+        let computed = 800;
+        const corvettes = navigation.hulls.get("corvette");
+        if (corvettes) {
+          for (let i = 0; i < corvettes.length; i++) {
+            const r = flakThreatRadius(corvettes[i]);
+            if (r > computed) computed = r;
+          }
         }
+        this.maxObstacleRadiusTick = navigation.tick;
+        this.maxObstacleRadiusSignature = navigation.fleetSignature;
+        this.maxObstacleRadiusValue = computed;
       }
+      maxObstacleRadius = this.maxObstacleRadiusValue;
       grid.query(ship, maxObstacleRadius);
     }
     const checkPd = phase === "staging" || phase === "rejoin" || phase === "recover";
     let obstacleCount = 0;
+    let peerCount = 0;
     for (
       let index = grid ? grid.nextIndex(0) : 0;
       index < aliveShips.length;
       index = grid ? grid.nextIndex(index + 1) : index + 1
     ) {
-      const obstacle = aliveShips[index];
-      if (
-        !isCombatAlive(obstacle) ||
-        obstacle.id === ship.id ||
-        (obstacle.team === ship.team && obstacle.hullClass === "strike_craft")
-      )
+      const candidate = aliveShips[index];
+      if (!candidate.isAlive || candidate.isDocked || candidate.id === ship.id) continue;
+      if (candidate.team === ship.team && candidate.hullClass === "strike_craft") {
+        const dx = candidate.pos[0] - shipX;
+        const dy = candidate.pos[1] - shipY;
+        if (Math.abs(dx) < FIGHTER_CLEARANCE && Math.abs(dy) < FIGHTER_CLEARANCE) {
+          const distance = Math.hypot(dx, dy);
+          if (distance < FIGHTER_CLEARANCE) {
+            let entry = this.peerPool[peerCount];
+            if (!entry) {
+              entry = { dirX: 0, dirY: 0, distance: 0 };
+              this.peerPool.push(entry);
+            }
+            if (distance < 1e-6) {
+              entry.dirX = 0;
+              entry.dirY = 0;
+            } else {
+              entry.dirX = dx / distance;
+              entry.dirY = dy / distance;
+            }
+            entry.distance = distance;
+            peerCount++;
+          }
+        }
         continue;
-      const relX = obstacle.pos[0] - ship.pos[0];
-      const relY = obstacle.pos[1] - ship.pos[1];
+      }
+      if (candidate.isDebris) continue;
+      const obstacle = candidate;
+      const relX = obstacle.pos[0] - shipX;
+      const relY = obstacle.pos[1] - shipY;
       const flakRadius = flakThreatRadius(obstacle);
       const limit = Math.max(800, flakRadius);
       if (relX * relX + relY * relY > limit * limit) continue;
@@ -848,41 +1018,6 @@ export class FighterMissionSystem {
       const entry = this.obstaclePool[i];
       if (entry.flak) entry.flakFear = swarmFlakFear(ship, entry.obstacle, aliveShips);
     }
-    let peerCount = 0;
-    grid?.query(ship, FIGHTER_CLEARANCE);
-    for (
-      let index = grid ? grid.nextIndex(0) : 0;
-      index < aliveShips.length;
-      index = grid ? grid.nextIndex(index + 1) : index + 1
-    ) {
-      const peer = aliveShips[index];
-      if (
-        !peer.isAlive ||
-        peer.isDocked ||
-        peer.id === ship.id ||
-        peer.team !== ship.team ||
-        peer.hullClass !== "strike_craft"
-      )
-        continue;
-      const dx = peer.pos[0] - ship.pos[0];
-      const dy = peer.pos[1] - ship.pos[1];
-      const distance = Math.hypot(dx, dy);
-      if (distance >= FIGHTER_CLEARANCE) continue;
-      let entry = this.peerPool[peerCount];
-      if (!entry) {
-        entry = { dirX: 0, dirY: 0, distance: 0 };
-        this.peerPool.push(entry);
-      }
-      if (distance < 1e-6) {
-        entry.dirX = 0;
-        entry.dirY = 0;
-      } else {
-        entry.dirX = dx / distance;
-        entry.dirY = dy / distance;
-      }
-      entry.distance = distance;
-      peerCount++;
-    }
     let bestSector = ship.lastSelectedSector ?? 0;
     let maxScore = -Infinity;
     let maxDangerObserved = 0;
@@ -902,8 +1037,8 @@ export class FighterMissionSystem {
       // Recovery values the eventual sanctuary bearing even when it requires a full turn.
       const interestScore =
         phase === "recover"
-          ? Math.cos(sectorAngle) * intentDir[0] + Math.sin(sectorAngle) * intentDir[1]
-          : candidateX * intentDir[0] + candidateY * intentDir[1];
+          ? Math.cos(sectorAngle) * intentDirX + Math.sin(sectorAngle) * intentDirY
+          : candidateX * intentDirX + candidateY * intentDirY;
       let dangerScore = 0;
       for (let i = 0; i < projectileThreatCount; i++) {
         const p = this.projectileThreatPool[i];
@@ -980,13 +1115,13 @@ export class FighterMissionSystem {
     const finalHeading = (bestSector * 2 * Math.PI) / SECTORS;
     const speed =
       maxDangerObserved > 0.4 ||
-      vecDistance([0, 0], avoid) > 1 ||
+      Math.hypot(avoidX, avoidY) > 1 ||
       phase === "attack" ||
       phase === "egress" ||
       phase === "intercept" ||
       phase === "recover"
         ? attackSpeed
-        : Math.min(ship.maxSpeed * 0.7, vecDistance(ship.pos, intentTarget) * 1.5);
+        : Math.min(ship.maxSpeed * 0.7, Math.hypot(shipX - intentTargetX, shipY - intentTargetY) * 1.5);
     const decision = {
       tick,
       phase,
