@@ -986,6 +986,7 @@ export function acquireMountTarget(
     reservedPayloadByTarget = reservations.byTarget;
   }
 
+  const navCtx = navigationContext(ships);
   if (fireControlSoA.ships === ships && fireControlSoA.count === ships.length) {
     const { posX, posY, velX, velY, damagedPriority, teamCode, flags, count } = fireControlSoA;
     const shipTeam = ship.team;
@@ -993,7 +994,19 @@ export function acquireMountTarget(
     const isPdOrFighter = weapon.weaponType === "point_defense" || shipIsStrikeCraft;
     const isSpinalOrMissile = Boolean(turret.isSpinalGimbal) || guided;
     const notPointDefense = weapon.weaponType !== "point_defense";
-    for (let i = 0; i < count; i++) {
+    const enemyCount = navCtx?.teamEnemies.get(shipTeam)?.length ?? count;
+    const grid = navCtx?.separationGrid.ships === ships ? navCtx.separationGrid : undefined;
+    const useGrid = enemyCount > 48 && grid !== undefined && weapon.range <= 900;
+    if (useGrid) {
+      const muzzleReach = Math.hypot(turret.offset[0], turret.offset[1]);
+      grid.query(ship, weapon.range + muzzleReach + grid.maxObstacleBound());
+    }
+    let evaluated = 0;
+    for (
+      let i = useGrid ? grid.nextIndex(0) : 0;
+      i < count;
+      i = useGrid ? grid.nextIndex(i + 1) : i + 1
+    ) {
       const f = flags[i];
       if ((f & FC_FLAG_ELIGIBLE) === 0 || teamCode[i] === shipTeam) continue;
       const tx = posX[i];
@@ -1080,9 +1093,10 @@ export function acquireMountTarget(
         tvx,
         tvy,
       );
+      if (useGrid && ++evaluated >= 32) break;
     }
   } else {
-    const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
+    const enemies = navCtx?.teamEnemies.get(ship.team) ?? ships;
     const resolveDefended = () => (defendedShips ??= getDefendedFleet(ships, ship));
     for (let i = 0; i < enemies.length; i++) {
       const enemy = enemies[i];

@@ -553,7 +553,7 @@ export class NavigationContext {
           (!cached.anchor || capitalSet.has(cached.anchor)) &&
           resolvedCache.tick - cached.tick < 6 &&
           (shipOrder.get(ship) ?? 0) % 6 !== resolvedCache.tick % 6 &&
-          dx * dx + dy * dy <= 324
+          dx * dx + dy * dy <= (ships.length > 48 ? 16384 : 324)
         ) {
           this.anchors.set(ship, cached.anchor);
           this.safe.set(ship, cached.safe);
@@ -849,11 +849,17 @@ export function tacticalDensity(ship: ShipState, ships: ShipState[]): TeamDensit
   return countTacticalDensity(ship, ships, grid);
 }
 
+const teamCountScratch = new Int32Array(2);
+
 function countTacticalDensity(
   ship: ShipState,
   ships: ShipState[],
   grid?: SeparationSpatialGrid,
 ): TeamDensity {
+  if (grid && ships.length > 48 && !grid.hasExtraTeams) {
+    grid.sum3x3TeamCounts(ship.pos[0], ship.pos[1], teamCountScratch);
+    return new TacticalDensityMap(teamCountScratch[0], teamCountScratch[1], undefined);
+  }
   const radius = tacticalSupportRadius(ship);
   const radiusSquared = radius ** 2;
   let team0 = 0;

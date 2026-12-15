@@ -300,24 +300,58 @@ function selectNavigationTarget(
   let hasCapital = false;
   let hasCraft = false;
   let hasCloseCapitalThreat = false;
-  for (let i = 0; i < enemies.length; i++) {
-    const enemy = enemies[i];
-    if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
-    const safe = !fighter || safeNavigationTarget(enemy, aliveShips, context);
-    if (safe && !hasSafeTarget) {
-      hasSafeTarget = true;
-      hasCapital = false;
-      hasCraft = false;
-      hasCloseCapitalThreat = false;
-      candidates.length = 0;
+  if (
+    fighter &&
+    enemies.length > 48 &&
+    context &&
+    context.separationGrid.ships === aliveShips &&
+    (!context.hasNonFighterEnemy(ship.team) || order.priority === "strike_craft")
+  ) {
+    const grid = context.separationGrid;
+    grid.query(ship, 768);
+    for (
+      let index = grid.nextIndex(0);
+      index < aliveShips.length;
+      index = grid.nextIndex(index + 1)
+    ) {
+      const enemy = aliveShips[index];
+      if (enemy.team === ship.team) continue;
+      if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
+      const safe = safeNavigationTarget(enemy, aliveShips, context);
+      if (safe && !hasSafeTarget) {
+        hasSafeTarget = true;
+        hasCapital = false;
+        hasCraft = false;
+        hasCloseCapitalThreat = false;
+        candidates.length = 0;
+      }
+      if (hasSafeTarget && !safe) continue;
+      candidates.push(enemy);
+      hasCapital ||= isCapitalShip(enemy);
+      hasCraft ||= enemy.hullClass === "strike_craft" || enemy.hullClass === "corvette";
+      if (candidates.length >= 32) break;
     }
-    if (hasSafeTarget && !safe) continue;
-    candidates.push(enemy);
-    hasCapital ||= isCapitalShip(enemy);
-    hasCraft ||= enemy.hullClass === "strike_craft" || enemy.hullClass === "corvette";
-    hasCloseCapitalThreat ||=
-      combatCapital &&
-      closeNavigationThreat(enemy, rangeSquared, navigationDistanceSquared(ship, enemy));
+  }
+  if (candidates.length === 0) {
+    for (let i = 0; i < enemies.length; i++) {
+      const enemy = enemies[i];
+      if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
+      const safe = !fighter || safeNavigationTarget(enemy, aliveShips, context);
+      if (safe && !hasSafeTarget) {
+        hasSafeTarget = true;
+        hasCapital = false;
+        hasCraft = false;
+        hasCloseCapitalThreat = false;
+        candidates.length = 0;
+      }
+      if (hasSafeTarget && !safe) continue;
+      candidates.push(enemy);
+      hasCapital ||= isCapitalShip(enemy);
+      hasCraft ||= enemy.hullClass === "strike_craft" || enemy.hullClass === "corvette";
+      hasCloseCapitalThreat ||=
+        combatCapital &&
+        closeNavigationThreat(enemy, rangeSquared, navigationDistanceSquared(ship, enemy));
+    }
   }
   const previousId = previousTargetId ?? ship.maneuverTargetId;
   const capitalPriority =

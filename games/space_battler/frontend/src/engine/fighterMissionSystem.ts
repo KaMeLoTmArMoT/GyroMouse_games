@@ -119,6 +119,7 @@ export class FighterMissionSystem {
     capital: boolean;
     relX: number;
     relY: number;
+    distSq: number;
     distance: number;
     clearance: number;
     horizon: number;
@@ -127,7 +128,7 @@ export class FighterMissionSystem {
     flakFear: number;
     pdRange: number;
   }> = [];
-  private readonly peerPool: Array<{ dirX: number; dirY: number; distance: number }> = [];
+  private readonly peerPool: Array<{ dirX: number; dirY: number; distSq: number; distance: number }> = [];
   private dispersalCenters: NavigationContext["wingCenters"] | undefined;
   private readonly dispersalTeams = new Map<
     number,
@@ -943,8 +944,15 @@ export class FighterMissionSystem {
       grid.query(ship, maxObstacleRadius);
     }
     const checkPd = phase === "staging" || phase === "rejoin" || phase === "recover";
+    const MAX_OBSTACLES = 16;
+    const MAX_PEERS = 20;
+    const fighterClearanceSq = FIGHTER_CLEARANCE * FIGHTER_CLEARANCE;
     let obstacleCount = 0;
+    let maxObstacleDistSq = -1;
+    let maxObstacleSlot = 0;
     let peerCount = 0;
+    let maxPeerDistSq = -1;
+    let maxPeerSlot = 0;
     for (
       let index = grid ? grid.nextIndex(0) : 0;
       index < aliveShips.length;
@@ -956,12 +964,14 @@ export class FighterMissionSystem {
         const dx = candidate.pos[0] - shipX;
         const dy = candidate.pos[1] - shipY;
         if (Math.abs(dx) < FIGHTER_CLEARANCE && Math.abs(dy) < FIGHTER_CLEARANCE) {
-          const distance = Math.sqrt(dx * dx + dy * dy);
-          if (distance < FIGHTER_CLEARANCE) {
-            let entry = this.peerPool[peerCount];
+          const distSq = dx * dx + dy * dy;
+          if (distSq < fighterClearanceSq && (peerCount < MAX_PEERS || distSq < maxPeerDistSq)) {
+            const distance = Math.sqrt(distSq);
+            const slot = peerCount < MAX_PEERS ? peerCount++ : maxPeerSlot;
+            let entry = this.peerPool[slot];
             if (!entry) {
-              entry = { dirX: 0, dirY: 0, distance: 0 };
-              this.peerPool.push(entry);
+              entry = { dirX: 0, dirY: 0, distSq: 0, distance: 0 };
+              this.peerPool[slot] = entry;
             }
             if (distance < 1e-6) {
               entry.dirX = 0;
@@ -970,8 +980,21 @@ export class FighterMissionSystem {
               entry.dirX = dx / distance;
               entry.dirY = dy / distance;
             }
+            entry.distSq = distSq;
             entry.distance = distance;
-            peerCount++;
+            if (peerCount === MAX_PEERS) {
+              let bestMax = -1;
+              let bestSlot = 0;
+              for (let k = 0; k < MAX_PEERS; k++) {
+                const d = this.peerPool[k].distSq;
+                if (d >= bestMax) {
+                  bestMax = d;
+                  bestSlot = k;
+                }
+              }
+              maxPeerDistSq = bestMax;
+              maxPeerSlot = bestSlot;
+            }
           }
         }
         continue;
@@ -982,7 +1005,9 @@ export class FighterMissionSystem {
       const relY = obstacle.pos[1] - shipY;
       const flakRadius = grid ? grid.flakRadius[index] : flakThreatRadius(obstacle);
       const limit = Math.max(800, flakRadius);
-      if (relX * relX + relY * relY > limit * limit) continue;
+      const distSq = relX * relX + relY * relY;
+      if (distSq > limit * limit) continue;
+      if (obstacleCount === MAX_OBSTACLES && distSq >= maxObstacleDistSq) continue;
       const capital = isCapitalShip(obstacle);
       const missionTarget = liningUp && obstacle.id === target.id;
       const isFlakCorvette = obstacle.team !== ship.team && obstacle.hullClass === "corvette";
@@ -996,13 +1021,15 @@ export class FighterMissionSystem {
           }
         }
       }
-      let entry = this.obstaclePool[obstacleCount];
+      const slot = obstacleCount < MAX_OBSTACLES ? obstacleCount++ : maxObstacleSlot;
+      let entry = this.obstaclePool[slot];
       if (!entry) {
         entry = {
           obstacle,
           capital: false,
           relX: 0,
           relY: 0,
+          distSq: 0,
           distance: 0,
           clearance: 0,
           horizon: 1,
@@ -1011,13 +1038,14 @@ export class FighterMissionSystem {
           flakFear: 1,
           pdRange: 0,
         };
-        this.obstaclePool.push(entry);
+        this.obstaclePool[slot] = entry;
       }
       entry.obstacle = obstacle;
       entry.capital = capital;
       entry.relX = relX;
       entry.relY = relY;
-      entry.distance = Math.sqrt(relX * relX + relY * relY);
+      entry.distSq = distSq;
+      entry.distance = Math.sqrt(distSq);
       entry.clearance =
         craftRadius + shieldEnvelopeRadius(obstacle) + (missionTarget ? 20 : capital ? 95 : 40);
       entry.horizon = missionTarget ? 0.25 : 1;
@@ -1025,7 +1053,19 @@ export class FighterMissionSystem {
       entry.flakDenialRadius = Math.max(0, flakRadius - obstacle.size * 3);
       entry.flakFear = 1;
       entry.pdRange = pdRange;
-      obstacleCount++;
+      if (obstacleCount === MAX_OBSTACLES) {
+        let bestMax = -1;
+        let bestSlot = 0;
+        for (let k = 0; k < MAX_OBSTACLES; k++) {
+          const d = this.obstaclePool[k].distSq;
+          if (d >= bestMax) {
+            bestMax = d;
+            bestSlot = k;
+          }
+        }
+        maxObstacleDistSq = bestMax;
+        maxObstacleSlot = bestSlot;
+      }
     }
     for (let i = 0; i < obstacleCount; i++) {
       const entry = this.obstaclePool[i];

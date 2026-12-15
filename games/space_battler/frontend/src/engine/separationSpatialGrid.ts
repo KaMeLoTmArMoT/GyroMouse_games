@@ -30,9 +30,12 @@ export class SeparationSpatialGrid {
   hullFlags = new Uint8Array(256);
   readonly shipIndexByShip = new Map<ShipState, number>();
   aliveNonStrikeCraftCount = 0;
+  hasExtraTeams = false;
   private width = 0;
   private origin = 0;
   private heads = new Int32Array(0);
+  private cellTeam0Count = new Uint16Array(0);
+  private cellTeam1Count = new Uint16Array(0);
   private cellEnvelope = new Float64Array(0);
   private cellVelocityX = new Float64Array(0);
   private cellVelocityY = new Float64Array(0);
@@ -52,6 +55,8 @@ export class SeparationSpatialGrid {
     if (width !== this.width) {
       this.width = width;
       this.heads = new Int32Array(width * width);
+      this.cellTeam0Count = new Uint16Array(width * width);
+      this.cellTeam1Count = new Uint16Array(width * width);
       this.cellEnvelope = new Float64Array(width * width);
       this.cellVelocityX = new Float64Array(width * width);
       this.cellVelocityY = new Float64Array(width * width);
@@ -76,8 +81,11 @@ export class SeparationSpatialGrid {
     }
     this.shipIndexByShip.clear();
     this.aliveNonStrikeCraftCount = 0;
+    this.hasExtraTeams = false;
     this.wordCount = Math.ceil(ships.length / 32);
     this.heads.fill(-1);
+    this.cellTeam0Count.fill(0);
+    this.cellTeam1Count.fill(0);
     this.cellEnvelope.fill(0);
     this.cellVelocityX.fill(-Infinity);
     this.cellVelocityY.fill(-Infinity);
@@ -130,6 +138,11 @@ export class SeparationSpatialGrid {
         (isEscort ? GRID_FLAG_ESCORT : 0) |
         (havenActive ? GRID_FLAG_HAVEN_ACTIVE : 0);
       const cell = this.cell(py) * width + this.cell(px);
+      if (ship.isAlive && !ship.isDocked && !ship.isDebris) {
+        if (ship.team === 0) this.cellTeam0Count[cell]++;
+        else if (ship.team === 1) this.cellTeam1Count[cell]++;
+        else this.hasExtraTeams = true;
+      }
       this.next[index] = this.heads[cell];
       this.heads[cell] = index;
       this.cellEnvelope[cell] = Math.max(this.cellEnvelope[cell], envelope);
@@ -230,6 +243,28 @@ export class SeparationSpatialGrid {
 
   maxSpeedBound(): number {
     return Math.hypot(this.maxVelocityX, this.maxVelocityY);
+  }
+
+  /** O(1) 3x3 cell-neighborhood team counts for alive, undocked, non-debris hulls. */
+  sum3x3TeamCounts(posX: number, posY: number, out: Int32Array): void {
+    const cx = this.cell(posX);
+    const cy = this.cell(posY);
+    const minX = cx > 0 ? cx - 1 : 0;
+    const maxX = cx < this.width - 1 ? cx + 1 : this.width - 1;
+    const minY = cy > 0 ? cy - 1 : 0;
+    const maxY = cy < this.width - 1 ? cy + 1 : this.width - 1;
+    let t0 = 0;
+    let t1 = 0;
+    for (let y = minY; y <= maxY; y++) {
+      const row = y * this.width;
+      for (let x = minX; x <= maxX; x++) {
+        const cell = row + x;
+        t0 += this.cellTeam0Count[cell];
+        t1 += this.cellTeam1Count[cell];
+      }
+    }
+    out[0] = t0;
+    out[1] = t1;
   }
 
   private cell(position: number): number {

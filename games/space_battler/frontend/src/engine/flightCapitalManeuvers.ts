@@ -763,6 +763,7 @@ export function dogfightTarget(
   const shipVelX = ship.velocity[0];
   const shipVelY = ship.velocity[1];
   grid?.query(ship, 600);
+  let evaluated = 0;
   for (
     let index = grid ? grid.nextIndex(0) : 0;
     index < ships.length;
@@ -818,6 +819,7 @@ export function dogfightTarget(
       best = enemy;
       bestScore = score;
     }
+    if (++evaluated >= 24) break;
   }
   if (current && bestScore <= currentScore + 0.2 * Math.max(1, Math.abs(currentScore)))
     return current;
