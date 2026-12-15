@@ -91,11 +91,12 @@ values back into combat.
 
 ### SharedArrayBuffer (Optional Future Optimization)
 Enable only if measured transport overhead justifies it and `isSecureContext && crossOriginIsolated`
-holds in both page and Worker (requires `Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp` on standalone/production, incompatible with plain HTTP
-LAN dev). Coordinate via an `Int32Array` header with atomic slot states
-`FREE -> WRITING -> READY -> READING -> FREE` using `Atomics.compareExchange`; skip publication if
-all slots are pinned and never call `Atomics.wait` on the main thread.
+holds in both page and Worker (e.g., via Cloudflare Pages `_headers` serving
+`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`,
+incompatible with plain HTTP LAN dev) for lock-free ring-buffer scaling at `>500+` ships. Coordinate
+via an `Int32Array` header with atomic slot states `FREE -> WRITING -> READY -> READING -> FREE`
+using `Atomics.compareExchange`; skip publication if all slots are pinned and never call
+`Atomics.wait` on the main thread.
 
 ## 4. Interpolation & Presentation Timing
 
@@ -156,9 +157,7 @@ throttled.
 - **Identity-sensitive caches:** Beam channels key on mounts; navigation/fire-control contexts key
   on arrays; steering, carrier fabrication, launch corridors, and contact IDs use `WeakMap`s. Keep
   ship objects in one Worker for their entire lifecycle; a render snapshot is not a savegame.
-- **Phase order & ties:** Preserve phase order (mission/support, movement, contacts, firing, shots,
-  projectile resolution, harmonic support/radiation, cleanup, winner/observer) and stable ID
-  sorting.
+- **Phase order & ties:** Preserve the 7-phase deterministic `GameLoop` order (mission/support, movement, contacts, firing, shots, projectile resolution, harmonic support/radiation, cleanup, winner/observer) and stable ID sorting.
 - **Combat-log IDs:** `addCombatLog` uses `Math.random()`, so parity checks must normalize log IDs
   and compare combat state + log contents/times separately.
 
@@ -166,7 +165,7 @@ throttled.
 
 Worker offload preserves UI responsiveness, not 60 Hz real-time compute. Proposed next-gen
 optimizations (each must be profiled and parity-tested):
-1. **60 Hz hot loops:** Move `collisionContactSolver` (N×N) and `projectileEngine` (P×N) into flat
+1. **60 Hz hot loops:** Move `collisionContactSolver` (`SeparationSpatialGrid`) and `projectileEngine` (P×N) into flat
    SoA `TypedArray`s / WebAssembly SIMD kernels while preserving collision order and bounds.
 2. **Cadence-driven scans (6–8 ticks):** Cache `NavigationContext` neighbor lists and `fireControl`
    target candidates across ~120–180 ms reaction windows with event invalidation.

@@ -6,7 +6,7 @@
 
 `viewport.ts` converts the canvas bounds through the camera into a world-space rectangle with 180 world units of padding. Conservative disc and segment bounding-box tests skip many offscreen ships, projectiles, beams and effects. Ships use the larger of twice their size and their shield envelope; selected ships bypass that test so their long-range overlays remain visible. Docked ships are skipped. Not every layer is culled: for example, haven tethers and some tactical overlays are drawn independently. Culling affects rendering, not simulation updates.
 
-`glowSprites.ts` lazily creates a 64×64 radial gradient on an HTML canvas for each color. `drawGlowLine` rotates and stretches its middle slice along a segment and draws the two half-sprite caps at its ends; a zero-length segment makes a round glow. Beams, projectile effects and shield impacts can reuse these sprites instead of repeatedly rendering a blurred line. Other effects still use their own gradients or shadows.
+`glowSprites.ts` lazily creates a 64×64 radial gradient on an HTML canvas for each color and also caches pre-baked `shieldGlowSprite`, `plasmaSprites` (blue/red), `explosionCore` (`explosionCoreSprite`), and `shieldImpact` (`shieldImpactGlowSprite`) sprites. `drawGlowLine` rotates and stretches its middle slice along a segment and draws the two half-sprite caps at its ends; a zero-length segment makes a round glow. Beams, projectile effects and shield impacts can reuse these sprites instead of repeatedly rendering a blurred line. Other effects still use their own gradients or shadows.
 
 ## Pre-rendered hull sprites
 
