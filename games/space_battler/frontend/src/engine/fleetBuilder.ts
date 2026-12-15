@@ -384,10 +384,9 @@ function buildGroup(
     );
   });
   cruisers.forEach((slot, idx) => {
-    const sign = idx % 2 === 0 ? 1 : -1;
     addShip(slot, idx, "cr", `Vanguard CR-0${counts.cruiser + idx + 1}`, [
-      (heading === 0 ? 1 : -1) * 60,
-      sign * (expandedSpacing ? 250 + Math.floor(idx / 2) * 155 : 140 + Math.floor(idx / 2) * 110),
+      forward * 60,
+      (idx - (cruisers.length - 1) / 2) * 250,
     ]);
   });
   tenders.forEach((slot, idx) => {
@@ -423,7 +422,8 @@ function buildGroup(
     const rows = Math.ceil(Math.sqrt(count));
     const row = idx % rows;
     const col = Math.floor(idx / rows);
-    return [-forward * (offset + col * spacingX), (row - (rows - 1) / 2) * spacingY];
+    const colCount = Math.min(rows, count - col * rows);
+    return [-forward * (offset + col * spacingX), (row - (colCount - 1) / 2) * spacingY];
   };
   const corvetteGridMode =
     corvettes.length > 0 &&
@@ -458,14 +458,26 @@ function buildGroup(
   });
   // Flights of eight form separate chevrons, arranged in staggered rows.
   const flightCount = Math.ceil(fighters.length / 8);
+  const oddFlightCount = flightCount % 2 === 1;
   fighters.forEach((slot, idx) => {
     const flight = Math.floor(idx / 8);
     const member = idx % 8;
     const rank = Math.ceil(member / 2);
     const side = member % 2 ? 1 : -1;
+    let col = flight % 2;
+    let row = Math.floor(flight / 2) - (Math.ceil(flightCount / 2) - 1) / 2;
+    if (oddFlightCount) {
+      if (flight === flightCount - 1) {
+        col = 0;
+        row = 0;
+      } else {
+        col = Math.floor((flight % 4) / 2);
+        row = (flight % 2 === 0 ? 1 : -1) * (Math.floor(flight / 4) + 1);
+      }
+    }
     addShip(slot, idx, "sc", `Raider F-${counts.strike_craft + idx + 1}`, [
-      forward * ((expandedSpacing ? 440 : 350) + (flight % 2) * 300 - rank * 32),
-      (Math.floor(flight / 2) - (Math.ceil(flightCount / 2) - 1) / 2) * 520 + side * rank * 56,
+      forward * ((expandedSpacing ? 440 : 350) + col * 300 - rank * 32),
+      row * 520 + side * rank * 56,
     ]);
   });
   counts.battleship += battleships.length;

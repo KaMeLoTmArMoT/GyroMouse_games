@@ -7,6 +7,7 @@ import {
   HARMONIC_RANGE,
 } from "../../engine/harmonicShieldSystem";
 import { isCapitalShip } from "../../engine/shieldGeometry";
+import { EW_JAM_RADIUS_SQ } from "../../engine/navigationContext";
 import { SHIELD_HAVEN_SLOTS } from "../../engine/shieldHaven";
 import type { ClientCombatSimulation } from "../../engine/simulation";
 import type { SimulationWorkerClient } from "../../engine/simulationWorkerClient";
@@ -30,6 +31,28 @@ const VETERANCY_BADGE_CLASS: Record<CrewVeterancy, string> = {
   ace: "border-amber-700 bg-amber-950/50 text-amber-300",
 };
 
+function isShipEwJammed(ship: ShipState, ships: readonly ShipState[]): boolean {
+  if (!ship.isAlive || ship.isDebris || ship.isDocked) return false;
+  if (ship.team !== 0 && ship.team !== 1) return false;
+  const enemyTeam = ship.team === 0 ? 1 : 0;
+  for (let i = 0; i < ships.length; i++) {
+    const other = ships[i];
+    if (
+      !other.isAlive ||
+      other.isDebris ||
+      other.isDocked ||
+      other.team !== enemyTeam ||
+      other.hullClass !== "ew_frigate"
+    ) {
+      continue;
+    }
+    const dx = ship.pos[0] - other.pos[0];
+    const dy = ship.pos[1] - other.pos[1];
+    if (dx * dx + dy * dy <= EW_JAM_RADIUS_SQ) return true;
+  }
+  return false;
+}
+
 export function VesselInspector({
   sim,
   workerClient,
@@ -40,6 +63,8 @@ export function VesselInspector({
   copiedNotification,
   onCopyTelemetry,
 }: VesselInspectorProps) {
+  const ewJammed = selectedShip ? isShipEwJammed(selectedShip, sim.ships) : false;
+
   return (
     <div className="flex-1 border border-zinc-800/80 rounded-lg p-3 bg-zinc-950/50 flex flex-col overflow-y-auto select-text">
       <div className="flex items-center justify-between mb-2">
@@ -90,11 +115,25 @@ export function VesselInspector({
                 Heading: {(selectedShip.heading * (180 / Math.PI)).toFixed(0)}°
               </span>
             </div>
-            <span
-              className={`inline-block mt-2 rounded-full border px-2 py-0.5 text-[10px] font-mono font-semibold ${VETERANCY_BADGE_CLASS[selectedVeterancy]}`}
-            >
-              {selectedVeterancy.toUpperCase()}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+              <span
+                className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-mono font-semibold ${VETERANCY_BADGE_CLASS[selectedVeterancy]}`}
+              >
+                {selectedVeterancy.toUpperCase()}
+              </span>
+              {ewJammed && (
+                <span className="inline-flex items-center rounded-full border border-amber-700/80 bg-amber-950/60 px-2 py-0.5 text-[10px] font-mono font-semibold text-amber-300">
+                  EW JAMMED
+                </span>
+              )}
+            </div>
+            {ewJammed && (
+              <div className="mt-1.5 rounded border border-amber-800/60 bg-amber-950/30 px-2 py-1 text-[10px] font-mono text-amber-300/90">
+                {selectedShip.hullClass === "strike_craft"
+                  ? "-45% Radar · -20% Turn/Track · ±0.08 rad"
+                  : "-45% Radar · -30% Missile Turn · No Datalink"}
+              </div>
+            )}
           </div>
 
           <DefenseBars ship={selectedShip} />

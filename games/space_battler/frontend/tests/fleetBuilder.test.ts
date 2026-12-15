@@ -153,6 +153,49 @@ describe("fleet spawn formations", () => {
     expect(ships[8].pos[0] - ships[0].pos[0]).toBe(300);
   });
 
+  it("centers Y centroid near zero for 200 strike_craft (25 flights) and odd-count fleets", () => {
+    const meanY = (ships: ReturnType<typeof buildFleetFromSlots>) =>
+      ships.reduce((sum, s) => sum + s.pos[1], 0) / ships.length;
+
+    const slots200: FleetSlot[] = Array.from({ length: 200 }, (_, i) => ({
+      id: `sc-200-${i}`,
+      hullClass: "strike_craft",
+      groupId: 1,
+    }));
+    const arenaRadius = computeDynamicArenaRadius(slots200, slots200);
+    configureArena(arenaRadius);
+    try {
+      const baseX = Math.round(1100 * (arenaRadius / DEFAULT_ARENA_RADIUS));
+      const blue200 = buildFleetFromSlots(slots200, 0, -baseX, 0);
+      const red200 = buildFleetFromSlots(slots200, 1, baseX, Math.PI);
+      expect(blue200).toHaveLength(200);
+      expect(Math.abs(meanY(blue200))).toBeLessThan(1);
+      expect(Math.abs(meanY(red200))).toBeLessThan(1);
+      // Top and bottom outer rows must be symmetric (96 craft above center row, 96 below, 8 in center)
+      expect(blue200.filter((s) => s.pos[1] > 250)).toHaveLength(96);
+      expect(blue200.filter((s) => s.pos[1] < -250)).toHaveLength(96);
+    } finally {
+      configureArena(DEFAULT_ARENA_RADIUS);
+    }
+
+    for (const [hullClass, count] of [
+      ["strike_craft", 24],
+      ["strike_craft", 17],
+      ["cruiser", 3],
+      ["corvette", 5],
+      ["corvette", 85],
+      ["battleship", 3],
+    ] as const) {
+      const slots: FleetSlot[] = Array.from({ length: count }, (_, i) => ({
+        id: `${hullClass}-${count}-${i}`,
+        hullClass,
+        groupId: 1,
+      }));
+      const ships = buildFleetFromSlots(slots, 0, -1100, 0);
+      expect(Math.abs(meanY(ships))).toBeLessThan(20);
+    }
+  });
+
   it("spawns 85v85 corvettes strictly on their own half-plane without overlaps within dynamic arena", () => {
     const smallSlots: FleetSlot[] = Array.from({ length: 10 }, (_, i) => ({
       id: `small-${i}`,
