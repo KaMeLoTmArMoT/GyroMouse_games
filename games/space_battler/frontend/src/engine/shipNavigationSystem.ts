@@ -290,6 +290,7 @@ export function findNavigationTarget(
 
 const candidatesScratch: ShipState[] = [];
 const coarseClusterScratch: Vector2 = [0, 0];
+const laneClusterScratch: Vector2 = [0, 0];
 
 function selectNavigationTarget(
   ship: ShipState,
@@ -739,7 +740,9 @@ export function updateShipNavigation(
         coarseClusterScratch,
       )
     ) {
-      clusterPos = coarseClusterScratch;
+      laneClusterScratch[0] = coarseClusterScratch[0];
+      laneClusterScratch[1] = ship.pos[1] * 0.75 + coarseClusterScratch[1] * 0.25;
+      clusterPos = laneClusterScratch;
     }
     const scoutVel = scoutVelocity(
       ship,
@@ -888,7 +891,9 @@ export function updateShipNavigation(
       coarseClusterScratch,
     )
   ) {
-    const toCluster = vecSub(coarseClusterScratch, ship.pos);
+    laneClusterScratch[0] = coarseClusterScratch[0];
+    laneClusterScratch[1] = ship.pos[1] * 0.75 + coarseClusterScratch[1] * 0.25;
+    const toCluster = vecSub(laneClusterScratch, ship.pos);
     const clusterDist = Math.hypot(toCluster[0], toCluster[1]);
     if (clusterDist > 1e-6) {
       const moveDir: Vector2 = [toCluster[0] / clusterDist, toCluster[1] / clusterDist];

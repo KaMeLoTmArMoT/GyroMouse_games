@@ -366,4 +366,42 @@ describe("TeamIntel & shipSlot", () => {
     expect(out[0]).toBeCloseTo(1000);
     expect(out[1]).toBeCloseTo(0);
   });
+
+  it("centers a wide 200-ship vertical wall near y ≈ 0 and keeps bottom-lane strike craft advancing forward", () => {
+    const sim = new ClientCombatSimulation("empty_void", { intelEnabled: true });
+    const blueBottomFighter = makeShip("b_bot", "strike_craft", 0, [-1200, 800], 0);
+    const blueBottomScout = makeShip("b_scout", "scout", 0, [-1200, 950], 0);
+    sim.addShip(blueBottomFighter);
+    sim.addShip(blueBottomScout);
+
+    // 25 flights x 8 ships = 200 enemy ships in a wide vertical wall at x = 1400:
+    // 16 flights in the upper half (-Y) and 8 flights in the lower half (+Y), plus 1 center flight.
+    let idx = 0;
+    for (let f = 0; f < 16; f++) {
+      const y = -1200 + f * 70;
+      for (let s = 0; s < 8; s++) {
+        sim.addShip(makeShip(`r_top_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, y], Math.PI));
+      }
+    }
+    for (let s = 0; s < 8; s++) {
+      sim.addShip(makeShip(`r_mid_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, 0], Math.PI));
+    }
+    for (let f = 0; f < 8; f++) {
+      const y = 150 + f * 150;
+      for (let s = 0; s < 8; s++) {
+        sim.addShip(makeShip(`r_bot_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, y], Math.PI));
+      }
+    }
+
+    const out: Vector2 = [0, 0];
+    expect(sim.teamIntel.getCoarseClusterPos(0, 0, sim.ships, out)).toBe(true);
+    expect(out[0]).toBeGreaterThan(1300);
+    expect(Math.abs(out[1])).toBeLessThan(350);
+
+    for (let t = 0; t < 20; t++) sim.update(STEP);
+    expect(blueBottomFighter.pos[0]).toBeGreaterThan(-1200);
+    expect(blueBottomFighter.velocity[0]).toBeGreaterThan(Math.abs(blueBottomFighter.velocity[1]));
+    expect(blueBottomScout.pos[0]).toBeGreaterThan(-1200);
+    expect(blueBottomScout.velocity[0]).toBeGreaterThan(Math.abs(blueBottomScout.velocity[1]));
+  });
 });

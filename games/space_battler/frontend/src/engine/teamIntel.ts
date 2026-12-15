@@ -437,21 +437,11 @@ export class TeamIntel {
       }
       let bestSector = -1;
       let bestWeight = 0;
-      let tieCount = 0;
-      let tiedSumX = 0;
-      let tiedSumY = 0;
       for (let s = 0; s < SECTOR_COUNT; s++) {
         const w = this.sectorWeight[s];
         if (w > bestWeight) {
           bestWeight = w;
           bestSector = s;
-          tieCount = 1;
-          tiedSumX = this.sectorSumX[s];
-          tiedSumY = this.sectorSumY[s];
-        } else if (w > 0 && w === bestWeight) {
-          tieCount++;
-          tiedSumX += this.sectorSumX[s];
-          tiedSumY += this.sectorSumY[s];
         }
       }
       const prevSector = this.clusterValid[team] ? this.clusterSector[team] : -1;
@@ -462,17 +452,39 @@ export class TeamIntel {
         this.clusterY[team] = this.sectorSumY[prevSector] / prevWeight;
         this.clusterValid[team] = 1;
       } else if (bestSector >= 0) {
-        if (tieCount === 1) {
-          this.clusterSector[team] = bestSector;
-          this.clusterX[team] = this.sectorSumX[bestSector] / bestWeight;
-          this.clusterY[team] = this.sectorSumY[bestSector] / bestWeight;
-        } else {
-          // Break sector-weight ties neutrally by averaging all tied sectors instead of favoring lower indices (-Y).
-          const totalTiedWeight = bestWeight * tieCount;
-          this.clusterSector[team] = -1;
-          this.clusterX[team] = tiedSumX / totalTiedWeight;
-          this.clusterY[team] = tiedSumY / totalTiedWeight;
+        // Mark sectors connected to bestSector through contiguous non-zero sectors so wide
+        // frontlines aggregate cleanly while disconnected rival clusters stay distinct.
+        let connectedMask = 1 << bestSector;
+        for (let step = 1; step < SECTOR_COUNT; step++) {
+          const s = (bestSector + step) & (SECTOR_COUNT - 1);
+          if (this.sectorWeight[s] <= 0) break;
+          connectedMask |= 1 << s;
         }
+        for (let step = 1; step < SECTOR_COUNT; step++) {
+          const s = (bestSector - step + SECTOR_COUNT) & (SECTOR_COUNT - 1);
+          if ((connectedMask & (1 << s)) !== 0 || this.sectorWeight[s] <= 0) break;
+          connectedMask |= 1 << s;
+        }
+        const minWeight = bestWeight * 0.35;
+        let aggCount = 0;
+        let aggWeight = 0;
+        let aggSumX = 0;
+        let aggSumY = 0;
+        for (let s = 0; s < SECTOR_COUNT; s++) {
+          const w = this.sectorWeight[s];
+          if (w < minWeight) continue;
+          const diff = Math.abs(s - bestSector);
+          const circDist = Math.min(diff, SECTOR_COUNT - diff);
+          if (circDist <= 3 || (connectedMask & (1 << s)) !== 0 || w === bestWeight) {
+            aggCount++;
+            aggWeight += w;
+            aggSumX += this.sectorSumX[s];
+            aggSumY += this.sectorSumY[s];
+          }
+        }
+        this.clusterSector[team] = aggCount === 1 ? bestSector : -1;
+        this.clusterX[team] = aggSumX / aggWeight;
+        this.clusterY[team] = aggSumY / aggWeight;
         this.clusterValid[team] = 1;
       } else {
         this.clusterSector[team] = -1;
