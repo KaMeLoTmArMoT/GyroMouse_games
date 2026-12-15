@@ -101,3 +101,4 @@ and visible) and 160 fixed simulation-step durations:
 - **Larger Tactical Wings (`6–7` craft) & Dynamic Formations:** Modest wing size increase (up to ~`6–7` craft) with lightweight dynamic formations (wedge/triangle, column, echelon) chosen situationally at minimal CPU cost.
 - **Tactical Points of Interest (POIs):** Future map objectives such as stationary AA/PD turrets (anti-missile) and shield-repair zones for medium/heavy ships.
 - **Large-Ship Scale & Range Pass (e.g. 8v8 Dreadnoughts):** Consider enlarging capital hulls relative to small craft, increasing capital weapon ranges, and slightly reducing capital maneuverability so heavy fleet engagements feel spacious and tactical (requires explicit balance approval).
+- **Lateral Strafe Reduction Pass:** Reduce lateral strafe speed by 2x+ across most/all ships (especially large capitals like battleships that currently drift sideways too fast; requires explicit balance approval).
