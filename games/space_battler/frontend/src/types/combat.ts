@@ -100,6 +100,7 @@ export interface ShipState {
   turrets: TurretMountState[];
   cost: number;
   isAlive: boolean;
+  shipSlot?: number;
   isDebris?: boolean;
   debrisLifetime?: number; // Remaining inert wreck lifetime in seconds.
   isDocked?: boolean;

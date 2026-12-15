@@ -35,6 +35,8 @@ type WeaponContext = Pick<
   | "onBeamFire"
   | "onProjectileFire"
   | "spawnCapitalWrecks"
+  | "intelEnabled"
+  | "teamIntel"
 >;
 
 const FIXED_STEP = 1 / 60;
@@ -315,6 +317,7 @@ export class ShipWeaponSystem {
     this.context.shieldHaven.refreshAmplification();
     this.context.shieldHaven.releaseGuests(ship.id);
     this.context.stats[ship.team].shipsLost += 1;
+    if (this.context.intelEnabled) this.context.teamIntel.onShipDestroyed(ship);
     this.context.onShipDestroyed?.(ship);
     const killerName =
       attackerTeam === undefined

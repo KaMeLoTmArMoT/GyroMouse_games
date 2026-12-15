@@ -219,8 +219,12 @@ async function loadEngineModules(): Promise<EngineModules> {
 
 type SimulationSpec = Pick<ScenarioSpec, "map" | "spawnX" | "fleet"> & { key: string };
 
-function createSimulation(spec: SimulationSpec, engines: EngineModules): ClientCombatSimulation {
-  const sim = new engines.ClientCombatSimulation(spec.map);
+function createSimulation(
+  spec: SimulationSpec,
+  engines: EngineModules,
+  intelEnabled = false,
+): ClientCombatSimulation {
+  const sim = new engines.ClientCombatSimulation(spec.map, { intelEnabled });
   for (const team of [0, 1]) {
     const slots: FleetSlot[] = spec.fleet.flatMap((entry, idx) =>
       Array.from({ length: entry.count }, (_, i) => ({
@@ -251,8 +255,9 @@ function runInstrumentedPass(
   engines: EngineModules,
   ticks = TICKS,
   detailedPhases = false,
+  intelEnabled = false,
 ) {
-  const sim = createSimulation(spec, engines);
+  const sim = createSimulation(spec, engines, intelEnabled);
   const subPhases = new Map<string, { phase: PhaseKey; selfMs: number; calls: number }>();
   const stack: Array<{ childMs: number }> = [];
   const restores: Array<() => void> = [];
@@ -722,6 +727,7 @@ interface SwarmOptions {
   passes: number;
   breakdown: boolean;
   json: boolean;
+  intelEnabled: boolean;
 }
 
 async function runSwarmBenchmark(opts: SwarmOptions): Promise<void> {
@@ -739,7 +745,7 @@ async function runSwarmBenchmark(opts: SwarmOptions): Promise<void> {
   };
 
   const passResults = Array.from({ length: opts.passes }, () => {
-    const sim = createSimulation(spec, engines);
+    const sim = createSimulation(spec, engines, opts.intelEnabled);
     const initialShips = sim.ships.length;
     const durations = new Array<number>(opts.ticks);
     const spikes: Array<{ tick: number; ms: number; proj: number }> = [];
@@ -786,7 +792,7 @@ async function runSwarmBenchmark(opts: SwarmOptions): Promise<void> {
     }
   }
 
-  const inst = runInstrumentedPass(spec, engines, opts.ticks, true);
+  const inst = runInstrumentedPass(spec, engines, opts.ticks, true, opts.intelEnabled);
   if (inst.aliveEnd !== first.aliveEnd) {
     throw new Error(
       `Swarm ${opts.size}v${opts.size}: instrumented aliveEnd (${inst.aliveEnd}) != uninstrumented aliveEnd (${first.aliveEnd})`,
@@ -807,6 +813,7 @@ async function runSwarmBenchmark(opts: SwarmOptions): Promise<void> {
       JSON.stringify(
         {
           mode: "swarm",
+          intelEnabled: opts.intelEnabled,
           size: opts.size,
           ticks: opts.ticks,
           passes: opts.passes,
@@ -851,7 +858,7 @@ async function runSwarmBenchmark(opts: SwarmOptions): Promise<void> {
   }
 
   console.log(
-    `Space Battler Swarm Profiler | ${opts.size}v${opts.size} strike_craft (${first.initialShips} ships) | ${opts.ticks} ticks @ 1/60s | median of ${opts.passes} pass(es) | Node ${process.version} | ${cpus()[0].model}`,
+    `Space Battler Swarm Profiler | ${opts.size}v${opts.size} strike_craft (${first.initialShips} ships) | intel=${opts.intelEnabled ? "on" : "off"} | ${opts.ticks} ticks @ 1/60s | median of ${opts.passes} pass(es) | Node ${process.version} | ${cpus()[0].model}`,
   );
   console.log("");
   const summaryHeader =
@@ -932,6 +939,7 @@ async function main(): Promise<void> {
   let swarm = false;
   let swarmSize = 500;
   let swarmTicks = 300;
+  let intelEnabled = false;
   let json = false;
   let filter: ScenarioKey | null = null;
   let saveBaselinePath: string | null = null;
@@ -952,6 +960,8 @@ async function main(): Promise<void> {
       breakdownExplicit = true;
     } else if (args[i] === "--swarm") {
       swarm = true;
+    } else if (args[i] === "--intel") {
+      intelEnabled = true;
     } else if (args[i] === "--size") {
       const val = Number(args[++i]);
       if (!Number.isInteger(val) || val < 1) {
@@ -1010,6 +1020,7 @@ async function main(): Promise<void> {
       passes: passesOverride ?? 1,
       breakdown: breakdownExplicit ? breakdown : true,
       json,
+      intelEnabled,
     });
     return;
   }
