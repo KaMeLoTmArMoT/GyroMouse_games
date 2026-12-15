@@ -14,6 +14,7 @@ import type { SimulationPresentationMetadata } from "./simulationPresentationMet
 
 export interface SimulationWorkerConfig {
   selectedMap?: BattleMapId;
+  arenaRadius?: number;
   ships?: ShipState[];
   fleets: Array<{
     slots: FleetSlot[];

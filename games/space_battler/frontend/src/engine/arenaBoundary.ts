@@ -6,7 +6,8 @@ import { type NavigationContext, navigationContext } from "./navigationContext";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { HULL_PROFILES } from "./shipProfiles";
 
-export let ARENA_RADIUS = 1900;
+export const DEFAULT_ARENA_RADIUS = 1900;
+export let ARENA_RADIUS = DEFAULT_ARENA_RADIUS;
 // Legacy telemetry/configuration marker only: no force or speed clamp acts at this radius.
 export let ARENA_HARD_PULL_RADIUS = 2200;
 export const RADIATION_SHIELD_DECAY = 0.1;

@@ -1,3 +1,4 @@
+import { configureArena, DEFAULT_ARENA_RADIUS } from "./arenaBoundary";
 import { FleetBreakdown } from "./fleetBreakdown";
 import { buildFleetFromSlots } from "./fleetBuilder";
 import { ClientCombatSimulation } from "./simulation";
@@ -57,6 +58,7 @@ export class SimulationWorkerHost {
         this.epoch = message.epoch;
         this.buffers = message.buffers;
         for (const buffer of this.buffers) prepareSimulationSnapshotBuffer(buffer);
+        configureArena(message.config.arenaRadius ?? DEFAULT_ARENA_RADIUS);
         const sim = new ClientCombatSimulation(message.config.selectedMap, {
           intelEnabled: message.config.intelEnabled,
         });

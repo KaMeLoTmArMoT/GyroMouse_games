@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { SimulationPresenter } from "../../canvas/simulationPresenter";
+import { ARENA_RADIUS } from "../../engine/arenaBoundary";
 import type { ClientCombatSimulation } from "../../engine/simulation";
 import { SimulationWorkerClient } from "../../engine/simulationWorkerClient";
 import type { PerformanceSamples } from "../PerformanceHud";
@@ -17,6 +18,7 @@ export function useWorkerSimulation(
   useLayoutEffect(() => {
     const client = new SimulationWorkerClient({
       selectedMap: sim.selectedMap,
+      arenaRadius: ARENA_RADIUS,
       crewVeterancy: sim.crewVeterancy,
       fleets: [],
       ships: sim.ships,

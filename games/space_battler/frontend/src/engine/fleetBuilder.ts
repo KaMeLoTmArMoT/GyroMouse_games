@@ -1,7 +1,7 @@
 // Assembly builder for translating abstract compositions into concrete positioned ShipStates
 
 import type { HullClass, ShipState, Vector2 } from "../types/combat";
-import { ARENA_RADIUS } from "./arenaBoundary";
+import { ARENA_RADIUS, DEFAULT_ARENA_RADIUS } from "./arenaBoundary";
 import { storeCarrierAuxiliaries } from "./carrierHangar";
 import { clamp } from "./math2d";
 import { shieldEnvelopeRadius } from "./shieldGeometry";
@@ -27,10 +27,11 @@ export function fleetSlotCost(slot: FleetSlot): number {
 export function redeployFleetRemnants(ships: ShipState[]): void {
   for (const team of [0, 1]) {
     const survivors = ships.filter((ship) => ship.team === team);
+    const baseX = Math.round(1100 * (ARENA_RADIUS / DEFAULT_ARENA_RADIUS));
     const formation = buildFleetFromSlots(
       survivors,
       team,
-      team === 0 ? -1100 : 1100,
+      team === 0 ? -baseX : baseX,
       team === 0 ? 0 : Math.PI,
     );
     const remaining = [...survivors];
@@ -108,6 +109,47 @@ export const GROUP_ANCHORS: Record<number, Vector2> = {
   10: [250, -450],
 };
 
+const MIN_HALF_PLANE_STANDOFF = 100;
+const DYNAMIC_ARENA_SHIP_THRESHOLD = 150;
+const DYNAMIC_ARENA_FOOTPRINT_THRESHOLD = 420_000;
+
+function fleetMetrics(slots: FleetSlot[]): { count: number; footprint: number } {
+  let count = 0;
+  let footprint = 0;
+  const addHull = (hullClass: HullClass, n: number) => {
+    if (n <= 0) return;
+    count += n;
+    const radius = shieldEnvelopeRadius({ hullClass, size: HULL_PROFILES[hullClass].size }) + 12;
+    footprint += n * radius * radius;
+  };
+  for (const slot of slots) {
+    addHull(slot.hullClass, 1);
+    if (slot.hullClass === "carrier") {
+      addHull("strike_craft", slot.wingSize ?? 0);
+      addHull("corvette", slot.escortCount ?? 0);
+    }
+  }
+  return { count, footprint };
+}
+
+/** Keep default 1900 radius for standard fleets; scale up for massive engagements. */
+export function computeDynamicArenaRadius(slotsA: FleetSlot[], slotsB: FleetSlot[]): number {
+  const a = fleetMetrics(slotsA);
+  const b = fleetMetrics(slotsB);
+  const totalShips = a.count + b.count;
+  const totalFootprint = a.footprint + b.footprint;
+  if (
+    totalShips <= DYNAMIC_ARENA_SHIP_THRESHOLD &&
+    totalFootprint <= DYNAMIC_ARENA_FOOTPRINT_THRESHOLD
+  ) {
+    return DEFAULT_ARENA_RADIUS;
+  }
+  const countScale = Math.sqrt(totalShips / DYNAMIC_ARENA_SHIP_THRESHOLD);
+  const massScale = Math.sqrt(totalFootprint / DYNAMIC_ARENA_FOOTPRINT_THRESHOLD);
+  const scaled = DEFAULT_ARENA_RADIUS * Math.max(1, countScale, massScale);
+  return Math.max(DEFAULT_ARENA_RADIUS, Math.ceil(scaled / 50) * 50);
+}
+
 export function buildFleetFromSlots(
   slots: FleetSlot[],
   team: number,
@@ -132,32 +174,58 @@ export function buildFleetFromSlots(
     strike_craft: 0,
   };
   const direction = team === 0 ? 1 : -1;
+  const enforceHalfPlane = (team === 0 && baseX <= -400) || (team === 1 && baseX >= 400);
   const placed: ShipState[] = [];
   for (const [groupId, group] of [...groups].sort(([a], [b]) => a - b)) {
     const [anchorX, y] = GROUP_ANCHORS[groupId] ?? [0, 0];
     const x = anchorX * direction;
     const ships = buildGroup(group, team, heading, counts, expandedSpacing);
     if (ships.length === 0) continue;
-    const centerX =
-      (Math.min(...ships.map((s) => s.pos[0])) + Math.max(...ships.map((s) => s.pos[0]))) / 2;
+    const minLocalX = Math.min(...ships.map((s) => s.pos[0]));
+    const maxLocalX = Math.max(...ships.map((s) => s.pos[0]));
+    const centerX = (minLocalX + maxLocalX) / 2;
     const centerY =
       (Math.min(...ships.map((s) => s.pos[1])) + Math.max(...ships.map((s) => s.pos[1]))) / 2;
+    let offsetX = baseX + x - centerX;
+    if (enforceHalfPlane) {
+      offsetX =
+        team === 0
+          ? Math.min(offsetX, -MIN_HALF_PLANE_STANDOFF - maxLocalX)
+          : Math.max(offsetX, MIN_HALF_PLANE_STANDOFF - minLocalX);
+    }
     for (const ship of ships) {
-      ship.pos[0] += baseX + x - centerX;
+      ship.pos[0] += offsetX;
       ship.pos[1] += y - centerY;
       const safeRadius = ARENA_RADIUS - shieldEnvelopeRadius(ship) - 25;
       const distance = Math.hypot(...ship.pos);
       if (distance > safeRadius) {
         ship.pos = [(ship.pos[0] * safeRadius) / distance, (ship.pos[1] * safeRadius) / distance];
       }
+      if (enforceHalfPlane) {
+        ship.pos[0] =
+          team === 0
+            ? Math.min(ship.pos[0], -MIN_HALF_PLANE_STANDOFF)
+            : Math.max(ship.pos[0], MIN_HALF_PLANE_STANDOFF);
+      }
       const [startX, startY] = ship.pos;
-      const clear = () =>
-        Math.hypot(...ship.pos) <= safeRadius &&
-        placed.every(
-          (other) =>
-            Math.hypot(ship.pos[0] - other.pos[0], ship.pos[1] - other.pos[1]) >
-            shieldEnvelopeRadius(ship) + shieldEnvelopeRadius(other) + 20,
+      const clear = () => {
+        if (
+          enforceHalfPlane &&
+          (team === 0
+            ? ship.pos[0] > -MIN_HALF_PLANE_STANDOFF
+            : ship.pos[0] < MIN_HALF_PLANE_STANDOFF)
+        ) {
+          return false;
+        }
+        return (
+          Math.hypot(...ship.pos) <= safeRadius &&
+          placed.every(
+            (other) =>
+              Math.hypot(ship.pos[0] - other.pos[0], ship.pos[1] - other.pos[1]) >
+              shieldEnvelopeRadius(ship) + shieldEnvelopeRadius(other) + 20,
+          )
         );
+      };
       for (let ring = 1; !clear(); ring++) {
         for (let step = 0; step < 16 && !clear(); step++) {
           const angle = (step * Math.PI) / 8;
@@ -306,28 +374,53 @@ function buildGroup(
       (idx - (tenders.length - 1) / 2) * 120,
     ]);
   });
-  const escortPosition = (idx: number, offset: number): Vector2 => {
-    const anchor = ships.find((ship) => ship.id === anchorIds[idx % anchorIds.length]);
-    const pair = Math.floor(idx / Math.max(1, anchorIds.length));
-    const side = pair % 2 === 0 ? 1 : -1;
-    const rank = Math.floor(pair / 2);
-    return [
-      (anchor?.pos[0] ?? 0) - forward * (offset + rank * 100),
-      (anchor?.pos[1] ?? 0) + side * (220 + rank * 90),
-    ];
+  const escortPosition = (
+    idx: number,
+    count: number,
+    offset: number,
+    spacingX: number,
+    spacingY: number,
+  ): Vector2 => {
+    const perAnchor = anchorIds.length > 0 ? Math.ceil(count / anchorIds.length) : count;
+    if (anchorIds.length > 0 && perAnchor <= 4) {
+      const anchor = ships.find((ship) => ship.id === anchorIds[idx % anchorIds.length]);
+      const pair = Math.floor(idx / anchorIds.length);
+      const side = pair % 2 === 0 ? 1 : -1;
+      const rank = Math.floor(pair / 2);
+      return [
+        (anchor?.pos[0] ?? 0) - forward * (offset + rank * 100),
+        (anchor?.pos[1] ?? 0) + side * (220 + rank * 90),
+      ];
+    }
+    const rows = Math.ceil(Math.sqrt(count));
+    const row = idx % rows;
+    const col = Math.floor(idx / rows);
+    return [-forward * (offset + col * spacingX), (row - (rows - 1) / 2) * spacingY];
   };
+  const corvetteGridMode =
+    corvettes.length > 0 &&
+    (anchorIds.length === 0 || Math.ceil(corvettes.length / anchorIds.length) > 4);
+  const frigateOffset = corvetteGridMode
+    ? 95 + Math.ceil(corvettes.length / Math.ceil(Math.sqrt(corvettes.length))) * 90 + 40
+    : 180;
   frigates.forEach((slot, idx) => {
     addShip(
       slot,
       idx,
       "mf",
       `Quiver MF-${counts.missile_frigate + idx + 1}`,
-      escortPosition(idx, 180),
+      escortPosition(idx, frigates.length, frigateOffset, 120, 120),
     );
   });
-  // 3. Corvette escort columns; shield clearance is applied after assembly.
+  // 3. Corvette escort columns/grid; shield clearance is applied after assembly.
   corvettes.forEach((slot, idx) => {
-    addShip(slot, idx, "cv", `Aegis CV-0${counts.corvette + idx + 1}`, escortPosition(idx, 95));
+    addShip(
+      slot,
+      idx,
+      "cv",
+      `Aegis CV-0${counts.corvette + idx + 1}`,
+      escortPosition(idx, corvettes.length, 95, 90, 90),
+    );
   });
   // Flights of eight form separate chevrons, arranged in staggered rows.
   const flightCount = Math.ceil(fighters.length / 8);

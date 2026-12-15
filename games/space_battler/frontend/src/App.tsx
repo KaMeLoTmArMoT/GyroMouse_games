@@ -24,9 +24,14 @@ import { useWorkerSimulation } from "./components/hud/useWorkerSimulation";
 import { VictoryModal } from "./components/hud/VictoryModal";
 import { PerformanceHud, PerformanceSamples } from "./components/PerformanceHud";
 import { spaceAudio } from "./engine/audioEngine";
+import { configureArena, DEFAULT_ARENA_RADIUS } from "./engine/arenaBoundary";
 import type { BattleMapId } from "./engine/battleMaps";
 import { FleetBreakdown } from "./engine/fleetBreakdown";
-import { buildFleetFromSlots, type FleetSlot } from "./engine/fleetBuilder";
+import {
+  buildFleetFromSlots,
+  computeDynamicArenaRadius,
+  type FleetSlot,
+} from "./engine/fleetBuilder";
 import { FLEET_PRESETS } from "./engine/fleetPresets";
 import { SCENARIOS } from "./engine/scenarios";
 import { isCapitalShip } from "./engine/shieldGeometry";
@@ -41,11 +46,14 @@ function assembleSimulation(
   crewVeterancy: Record<"blue" | "red", CrewVeterancy>,
   intelEnabled = false,
 ): ClientCombatSimulation {
+  const arenaRadius = computeDynamicArenaRadius(blueSlots, redSlots);
+  configureArena(arenaRadius);
+  const baseX = Math.round(1100 * (arenaRadius / DEFAULT_ARENA_RADIUS));
   const s = new ClientCombatSimulation(selectedMap, { intelEnabled });
   s.crewVeterancy = { 0: crewVeterancy.blue, 1: crewVeterancy.red };
 
-  for (const ship of buildFleetFromSlots(blueSlots, 0, -1100, 0)) s.addShip(ship);
-  for (const ship of buildFleetFromSlots(redSlots, 1, 1100, Math.PI)) s.addShip(ship);
+  for (const ship of buildFleetFromSlots(blueSlots, 0, -baseX, 0)) s.addShip(ship);
+  for (const ship of buildFleetFromSlots(redSlots, 1, baseX, Math.PI)) s.addShip(ship);
 
   s.observer = new FleetBreakdown(s);
   return s;

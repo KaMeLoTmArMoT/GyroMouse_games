@@ -12,11 +12,20 @@ import {
   updateSlotsForStackCount,
 } from "../src/components/FleetBuilder";
 import { GroupPreview, useDelayedPreview } from "../src/components/FleetPreviews";
-import { ARENA_RADIUS } from "../src/engine/arenaBoundary";
+import {
+  ARENA_RADIUS,
+  configureArena,
+  DEFAULT_ARENA_RADIUS,
+} from "../src/engine/arenaBoundary";
 import { FleetBreakdown } from "../src/engine/fleetBreakdown";
 import { fleetAdvantage } from "../src/engine/fleetAdvantage";
 import { inMountArc, mountPosition, slewTurret } from "../src/engine/fireControl";
-import { buildFleetFromSlots, type FleetSlot, GROUP_ANCHORS } from "../src/engine/fleetBuilder";
+import {
+  buildFleetFromSlots,
+  computeDynamicArenaRadius,
+  type FleetSlot,
+  GROUP_ANCHORS,
+} from "../src/engine/fleetBuilder";
 import { capitalIntent } from "../src/engine/flightControl";
 import { normalizeAngle } from "../src/engine/math2d";
 import { shieldEnvelopeRadius } from "../src/engine/shieldGeometry";
@@ -117,6 +126,68 @@ describe("fleet spawn formations", () => {
       expect(right.pos[1] - leader.pos[1]).toBe(-56);
     }
     expect(ships[8].pos[0] - ships[0].pos[0]).toBe(300);
+  });
+
+  it("spawns 85v85 corvettes strictly on their own half-plane without overlaps within dynamic arena", () => {
+    const smallSlots: FleetSlot[] = Array.from({ length: 10 }, (_, i) => ({
+      id: `small-${i}`,
+      hullClass: "corvette",
+      groupId: 1,
+    }));
+    expect(computeDynamicArenaRadius(smallSlots, smallSlots)).toBe(DEFAULT_ARENA_RADIUS);
+
+    const corvetteSlots = (prefix: string): FleetSlot[] =>
+      Array.from({ length: 85 }, (_, i) => ({
+        id: `${prefix}-cv-${i}`,
+        hullClass: "corvette",
+        groupId: 1,
+      }));
+    const blueSlots = corvetteSlots("blue");
+    const redSlots = corvetteSlots("red");
+    const arenaRadius = computeDynamicArenaRadius(blueSlots, redSlots);
+    expect(arenaRadius).toBeGreaterThan(DEFAULT_ARENA_RADIUS);
+
+    const swarmSlots: FleetSlot[] = Array.from({ length: 500 }, (_, i) => ({
+      id: `sc-${i}`,
+      hullClass: "strike_craft",
+      groupId: 1,
+    }));
+    expect(computeDynamicArenaRadius(swarmSlots, swarmSlots)).toBeGreaterThan(arenaRadius);
+
+    configureArena(arenaRadius);
+    try {
+      const baseX = Math.round(1100 * (arenaRadius / DEFAULT_ARENA_RADIUS));
+      const blue = buildFleetFromSlots(blueSlots, 0, -baseX, 0);
+      const red = buildFleetFromSlots(redSlots, 1, baseX, Math.PI);
+      expect(blue).toHaveLength(85);
+      expect(red).toHaveLength(85);
+
+      for (const ship of blue) {
+        expect(ship.pos[0]).toBeLessThan(0);
+        expect(Math.hypot(...ship.pos)).toBeLessThanOrEqual(
+          arenaRadius - shieldEnvelopeRadius(ship) - 25 + 1e-9,
+        );
+      }
+      for (const ship of red) {
+        expect(ship.pos[0]).toBeGreaterThan(0);
+        expect(Math.hypot(...ship.pos)).toBeLessThanOrEqual(
+          arenaRadius - shieldEnvelopeRadius(ship) - 25 + 1e-9,
+        );
+      }
+
+      const all = [...blue, ...red];
+      for (let i = 0; i < all.length; i++) {
+        for (let j = 0; j < i; j++) {
+          const a = all[i];
+          const b = all[j];
+          expect(Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1])).toBeGreaterThan(
+            shieldEnvelopeRadius(a) + shieldEnvelopeRadius(b) + 20,
+          );
+        }
+      }
+    } finally {
+      configureArena(DEFAULT_ARENA_RADIUS);
+    }
   });
 });
 
