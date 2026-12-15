@@ -7,14 +7,14 @@
 | Dev server (LAN, port 5175) | `npm run dev` |
 | Build (typecheck + bundle) | `npm run build` |
 | Preview production build | `npm run preview` |
-| Type-check only | `npx tsc --noEmit` |
-| Lint / Format (Biome) | `npm run lint` / `npm run format` |
-| Space Battler fast tests | `npm run test:fast --prefix games/space_battler/frontend` |
+| Type-check only | `npx tsc --noEmit` (root) |
+| Lint / Format | `npm run lint` / `npm run format` (Biome, root) |
+| Space Battler | `npm run lint` (oxlint), `npm run test:fast` (vitest), `npm run build` (`tsc -b`) via `--prefix games/space_battler/frontend` |
 
 ## Rules
 
 - Do not run `npm run build` or `npm run dev` unless explicitly asked.
-- **STRICTLY FORBIDDEN:** Never add mouse/cursor tilt controls (`mouseEnabled`, `pointermove` steering) unless explicitly requested. Controls must remain strictly keyboard-driven (WASD / Arrow keys / Space).
+- **STRICTLY FORBIDDEN (gyro/keyboard-driven games):** Never add mouse/cursor tilt controls (`mouseEnabled`, `pointermove` steering) unless explicitly requested; controls must remain strictly keyboard-driven (WASD / Arrow keys / Space). Does not apply to `space_battler`'s `TacticalCanvas` camera pan/tilt/selection.
 - **CAB Delegation (`cab.cmd`):**
   `cab.cmd --engine opencode --model <model> --effort <effort> --repo . --mode execute --timeout <seconds> --prompt-file scratch/<task_file>.md`
   - **Astra** (`azure/gpt-6-astra`): simulation balance, math specs, economic modeling
@@ -33,7 +33,7 @@
 
 ## Structure & Architecture
 
-- **Vite multi-page app:** `/index.html` (hub) and `games/{marble_maze,subway_runner,crane_tower,artillery_siege,cyber_pong,wormix}/index.html`.
+- **Vite multi-page app:** `/index.html` (hub) and `games/{marble_maze,subway_runner,crane_tower,artillery_siege,cyber_pong,wormix,void_dungeon}/index.html` (`games/space_battler/frontend` currently has its own `package.json` pending unification).
 - **Not an npm workspaces monorepo:** `shared/` is imported via relative paths from `games/`.
 - **Physics tilt:** Gravity vector rotation on Rapier3D (not board rotation); marble body requires `setSleeping(false)` or it freezes on low input.
 - **Input (`shared/inputManager.ts`, `SharedInputManager`):** WASD/Arrows with `blur` cleanup; auto-connects to `ws://127.0.0.1:5006`; `GyroInputState`, `reCenter()` via `KeyC` (never `Space` — used in games) or `calibrate` payload, `getSteeringValue()`.
