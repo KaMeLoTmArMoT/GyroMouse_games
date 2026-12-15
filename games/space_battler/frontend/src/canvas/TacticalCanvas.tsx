@@ -73,6 +73,8 @@ export function TacticalCanvas({
   }, [intelView, fogOfWarEnabled, selectedShipId]);
   const effectsRef = useRef<VisualEffectsManager>(new VisualEffectsManager());
   const pendingIngressRef = useRef(false);
+  const pendingWarpIngressRef = useRef(false);
+  const userMovedCameraRef = useRef(false);
   const presenter = useMemo(
     () => workerPresenter ?? new SimulationPresenter(sim, workerClient),
     [sim, workerClient, workerPresenter],
@@ -97,6 +99,10 @@ export function TacticalCanvas({
   useEffect(() => {
     effectsRef.current = new VisualEffectsManager();
     pendingIngressRef.current = sim.timeElapsed === 0;
+    pendingWarpIngressRef.current = sim.timeElapsed === 0;
+    if (sim.timeElapsed === 0) {
+      userMovedCameraRef.current = false;
+    }
   }, [sim, ingressRevision]);
 
   useEffect(() => {
@@ -118,6 +124,7 @@ export function TacticalCanvas({
         cameraRef.current.x = -ship.pos[0] * cameraRef.current.zoom;
         cameraRef.current.y = -ship.pos[1] * cameraRef.current.zoom;
         followRef.current = true;
+        userMovedCameraRef.current = true;
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -197,20 +204,13 @@ export function TacticalCanvas({
       }
       const simState = presenter.state;
 
-      if (speed > 0 && focused && !document.hidden) {
-        if (pendingIngressRef.current && simState.ships.length > 0) {
-          if (!workerClient) {
-            effectsRef.current.triggerFleetWarpIn(simState.ships);
-            if (
-              directSimulation.drainAudioEvents().some((event) => event.type === "warp_ingress")
-            ) {
-              spaceAudio.playCombatEvent("warp_ingress");
-            }
-          }
+      if (pendingIngressRef.current && simState.ships.length > 0) {
+        const canvas = canvasRef.current;
+        if (userMovedCameraRef.current) {
           pendingIngressRef.current = false;
-          const canvas = canvasRef.current;
+        } else if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+          pendingIngressRef.current = false;
           if (
-            canvas &&
             fitCameraToFleet(
               cameraRef.current,
               simState.ships,
@@ -220,6 +220,20 @@ export function TacticalCanvas({
           ) {
             followRef.current = false;
           }
+        }
+      }
+
+      if (speed > 0 && focused && !document.hidden) {
+        if (pendingWarpIngressRef.current && simState.ships.length > 0) {
+          if (!workerClient) {
+            effectsRef.current.triggerFleetWarpIn(simState.ships);
+            if (
+              directSimulation.drainAudioEvents().some((event) => event.type === "warp_ingress")
+            ) {
+              spaceAudio.playCombatEvent("warp_ingress");
+            }
+          }
+          pendingWarpIngressRef.current = false;
         }
         if (!workerClient) presenter.frame(now, Math.max(0, rawDt), speed, performanceSamples);
         const simulationDelta = Math.max(0, simState.timeElapsed - previousTime);
@@ -328,7 +342,10 @@ export function TacticalCanvas({
       camera.pitchDeg = clampCameraPitch(camera.pitchDeg + dy * 0.35);
       setPitchDeg(camera.pitchDeg);
     } else {
-      if (dx !== 0 || dy !== 0) followRef.current = false;
+      if (dx !== 0 || dy !== 0) {
+        followRef.current = false;
+        userMovedCameraRef.current = true;
+      }
       const canvas = canvasRef.current;
       const rect = canvas?.getBoundingClientRect();
       camera.x += dx * (canvas && rect ? canvas.clientWidth / rect.width : 1);
@@ -391,6 +408,7 @@ export function TacticalCanvas({
       cameraRef.current.x = -ship.pos[0] * cameraRef.current.zoom;
       cameraRef.current.y = -ship.pos[1] * cameraRef.current.zoom;
       followRef.current = true;
+      userMovedCameraRef.current = true;
       onSelectShip?.(ship.id);
     } else if (
       !pickProjectileAtClientPoint(
@@ -410,6 +428,7 @@ export function TacticalCanvas({
         setPitchDeg(90);
       } else {
         followRef.current = false;
+        userMovedCameraRef.current = true;
         cameraRef.current.x = 0;
         cameraRef.current.y = 0;
       }
@@ -434,6 +453,7 @@ export function TacticalCanvas({
       camera.x = x - (x - camera.x) * ratio;
       camera.y = y - (y - camera.y) * ratio;
       camera.zoom = zoom;
+      userMovedCameraRef.current = true;
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
@@ -448,6 +468,7 @@ export function TacticalCanvas({
     const [worldX, worldY] = minimapToWorldPoint(mx, my, MINIMAP_SIZE);
     panCameraToWorldPoint(cameraRef.current, worldX, worldY);
     followRef.current = false;
+    userMovedCameraRef.current = true;
   };
 
   const handleMinimapPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
