@@ -86,6 +86,12 @@ export class ClientCombatSimulation {
     string,
     { pos: Vector2; velocity: Vector2; heading: number; angularVelocity: number }
   >();
+  private readonly movementPool: Array<{
+    pos: Vector2;
+    velocity: Vector2;
+    heading: number;
+    angularVelocity: number;
+  }> = [];
   private readonly shots: Array<() => void> = [];
   private readonly missileLocks: Array<{ targetId: string; weapon: TurretMountState["weapon"] }> =
     [];
@@ -312,6 +318,7 @@ export class ClientCombatSimulation {
     this.projectileShipsBuffer.length = 0;
     this.navigationTargets.clear();
     this.previousTargets.clear();
+    for (const entry of this.movements.values()) this.movementPool.push(entry);
     this.movements.clear();
     this.shots.length = 0;
     this.missileLocks.length = 0;
@@ -358,7 +365,12 @@ export class ClientCombatSimulation {
   private tick(dt: number): void {
     this.timeElapsed += dt;
     updateMapObstacles(this.mapObstacles, this.timeElapsed);
-    this.ships = this.ships.filter((ship) => !ship.isDebris || ship.isAlive);
+    let write = 0;
+    for (let i = 0; i < this.ships.length; i++) {
+      const ship = this.ships[i];
+      if (!ship.isDebris || ship.isAlive) this.ships[write++] = ship;
+    }
+    this.ships.length = write;
     updateCarrierHangars(this.ships, this.timeElapsed, (ship, amount) =>
       this.observer?.onShieldRegen(ship, amount),
     );
@@ -427,6 +439,7 @@ export class ClientCombatSimulation {
     const movements = this.movements;
     const previousTargets = this.previousTargets;
     navigationTargets.clear();
+    for (const entry of movements.values()) this.movementPool.push(entry);
     movements.clear();
     previousTargets.clear();
     // Allocate small focus squads in stable order, independent of the render/storage order.
@@ -464,12 +477,21 @@ export class ClientCombatSimulation {
       const prevHeading = ship.heading;
       if (!moveCarrierRecovery(ship, aliveShips, dt, this.timeElapsed, this.projectiles))
         this.updateShipMovement(ship, target, aliveShips, dt);
-      movements.set(ship.id, {
-        pos: ship.pos,
-        velocity: ship.velocity,
-        heading: ship.heading,
-        angularVelocity: normalizeAngle(ship.heading - prevHeading) / dt,
-      });
+      let move = this.movementPool.pop();
+      if (move) {
+        move.pos = ship.pos;
+        move.velocity = ship.velocity;
+        move.heading = ship.heading;
+        move.angularVelocity = normalizeAngle(ship.heading - prevHeading) / dt;
+      } else {
+        move = {
+          pos: ship.pos,
+          velocity: ship.velocity,
+          heading: ship.heading,
+          angularVelocity: normalizeAngle(ship.heading - prevHeading) / dt,
+        };
+      }
+      movements.set(ship.id, move);
       ship.pos = prevPos;
       ship.velocity = prevVel;
       ship.heading = prevHeading;
@@ -577,15 +599,20 @@ export class ClientCombatSimulation {
       if (ship.hullCurrent <= 0) this.weapons.destroyShip(ship);
     }
     this.shieldHaven.cleanup(combatShips);
-    this.activeBeams = [
-      ...this.beamLaserSystem.collectActiveBeams(),
-      ...this.harmonicShields.collectActiveBeams(),
-    ];
+    const activeBeams = this.activeBeams;
+    activeBeams.length = 0;
+    const laserBeams = this.beamLaserSystem.collectActiveBeams();
+    for (let i = 0; i < laserBeams.length; i++) activeBeams.push(laserBeams[i]);
+    const harmonicBeams = this.harmonicShields.collectActiveBeams();
+    for (let i = 0; i < harmonicBeams.length; i++) activeBeams.push(harmonicBeams[i]);
     const cutoff = this.timeElapsed - 2.5;
-    for (const team of [0, 1]) {
-      this.stats[team].recentDamageWindow = this.stats[team].recentDamageWindow.filter(
-        (w) => w.time > cutoff,
-      );
+    for (let team = 0; team <= 1; team++) {
+      const window = this.stats[team].recentDamageWindow;
+      let write = 0;
+      for (let i = 0; i < window.length; i++) {
+        if (window[i].time > cutoff) window[write++] = window[i];
+      }
+      window.length = write;
     }
     this.updateWinnerState();
     this.observer?.onTick(this.timeElapsed, dt, this.ships, this.projectiles);

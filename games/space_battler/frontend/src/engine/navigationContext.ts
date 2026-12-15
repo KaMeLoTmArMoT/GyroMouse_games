@@ -131,6 +131,7 @@ export class NavigationNeighborhoodCache {
   readonly separationGrid = new SeparationSpatialGrid();
   readonly neighborhoods = new WeakMap<ShipState, CachedNeighborhood>();
   readonly nonFighterTargets = new WeakMap<ShipState, CachedTargetDecision>();
+  reusableContext?: NavigationContext;
   tick = 0;
   fleetSignature = 0;
   private members: Array<{
@@ -187,57 +188,140 @@ export class NavigationContext {
   readonly navigationAssignments: AssignmentCounts = new Map();
   readonly dogfightAssignments: AssignmentCounts = new Map();
   wingCenters: WingCenters | undefined;
-  readonly activeWrecks: ShipState[];
-  readonly separationGrid: SeparationSpatialGrid;
-  readonly tick: number;
-  readonly fleetSignature: number;
-  readonly cache: NavigationNeighborhoodCache;
-  readonly persistentCache: boolean;
+  activeWrecks!: ShipState[];
+  separationGrid!: SeparationSpatialGrid;
+  tick!: number;
+  fleetSignature!: number;
+  cache!: NavigationNeighborhoodCache;
+  persistentCache!: boolean;
   private readonly wreckClusters = new Map<number, WreckCluster[]>();
+  private readonly activeWrecksScratch: ShipState[] = [];
+  private readonly activeShipsScratch: ShipState[] = [];
+  private readonly shipOrderScratch = new Map<ShipState, number>();
+  private readonly capitalsScratch: ShipState[] = [];
+  private readonly capitalSetScratch = new Set<ShipState>();
+  private readonly flakScratch: ShipState[] = [];
+  private readonly arrayPool: ShipState[][] = [];
+  private readonly stringNumberMapPool: Map<string, number>[] = [];
+  private readonly groupMapPool: Map<number, Map<string, number>>[] = [];
 
   constructor(
     ships: ShipState[],
     cache?: NavigationNeighborhoodCache,
     activeWrecks?: ShipState[],
   ) {
+    this.reset(ships, cache, activeWrecks);
+  }
+
+  private clearShipArrayMap(map: Map<unknown, ShipState[]>): void {
+    for (const arr of map.values()) {
+      arr.length = 0;
+      this.arrayPool.push(arr);
+    }
+    map.clear();
+  }
+
+  private clearStringNumberMapMap(map: Map<number, Map<string, number>>): void {
+    for (const inner of map.values()) {
+      inner.clear();
+      this.stringNumberMapPool.push(inner);
+    }
+    map.clear();
+  }
+
+  private clearAssignmentCounts(counts: AssignmentCounts): void {
+    for (const groups of counts.values()) {
+      for (const targets of groups.values()) {
+        targets.clear();
+        this.stringNumberMapPool.push(targets);
+      }
+      groups.clear();
+      this.groupMapPool.push(groups);
+    }
+    counts.clear();
+  }
+
+  reset(
+    ships: ShipState[],
+    cache?: NavigationNeighborhoodCache,
+    activeWrecks?: ShipState[],
+  ): void {
+    this.byId.clear();
+    this.clearShipArrayMap(this.teams);
+    this.clearShipArrayMap(this.teamEnemies);
+    this.clearShipArrayMap(this.teamEnemyCapitals);
+    this.clearShipArrayMap(this.hulls);
+    this.anchors.clear();
+    this.clearShipArrayMap(this.anchorsByTeam);
+    this.clearStringNumberMapMap(this.havenOccupancyByTeam);
+    this.safe.clear();
+    this.isolated.clear();
+    this.localDensity.clear();
+    this.packs.clear();
+    this.clearStringNumberMapMap(this.capitalAssignments);
+    this.clearAssignmentCounts(this.navigationAssignments);
+    this.clearAssignmentCounts(this.dogfightAssignments);
+    this.wingCenters = undefined;
+    this.wreckClusters.clear();
+
     this.persistentCache = cache !== undefined;
     const resolvedCache = cache ?? new NavigationNeighborhoodCache();
     this.cache = resolvedCache;
     this.separationGrid = resolvedCache.separationGrid;
     this.separationGrid.rebuild(ships);
-    this.activeWrecks = activeWrecks ?? [];
-    const activeShips: ShipState[] = [];
+    if (activeWrecks) {
+      this.activeWrecks = activeWrecks;
+    } else {
+      this.activeWrecksScratch.length = 0;
+      this.activeWrecks = this.activeWrecksScratch;
+    }
+    const activeShips = this.activeShipsScratch;
+    activeShips.length = 0;
     for (const ship of ships) {
       this.byId.set(ship.id, ship);
       if (!ship.isAlive) continue;
       if (ship.isDebris && !activeWrecks) this.activeWrecks.push(ship);
       if (!ship.isDebris) {
         if (isCapitalShip(ship) || ship.hullClass === "corvette") {
-          const anchors = this.anchorsByTeam.get(ship.team) ?? [];
+          let anchors = this.anchorsByTeam.get(ship.team);
+          if (!anchors) {
+            anchors = this.arrayPool.pop() ?? [];
+            this.anchorsByTeam.set(ship.team, anchors);
+          }
           anchors.push(ship);
-          this.anchorsByTeam.set(ship.team, anchors);
         }
         if (ship.safeHavenId !== undefined && ship.safeHavenId !== null) {
-          const occupancy = this.havenOccupancyByTeam.get(ship.team) ?? new Map<string, number>();
+          let occupancy = this.havenOccupancyByTeam.get(ship.team);
+          if (!occupancy) {
+            occupancy = this.stringNumberMapPool.pop() ?? new Map<string, number>();
+            this.havenOccupancyByTeam.set(ship.team, occupancy);
+          }
           occupancy.set(ship.safeHavenId, (occupancy.get(ship.safeHavenId) ?? 0) + 1);
-          this.havenOccupancyByTeam.set(ship.team, occupancy);
         }
       }
       this.adjust(this.dogfightAssignments, ship, ship.dogfightTargetId, 1);
       if (ship.isDocked || ship.isDebris) continue;
       activeShips.push(ship);
-      const team = this.teams.get(ship.team) ?? [];
+      let team = this.teams.get(ship.team);
+      if (!team) {
+        team = this.arrayPool.pop() ?? [];
+        this.teams.set(ship.team, team);
+      }
       team.push(ship);
-      this.teams.set(ship.team, team);
-      const hull = this.hulls.get(ship.hullClass) ?? [];
+      let hull = this.hulls.get(ship.hullClass);
+      if (!hull) {
+        hull = this.arrayPool.pop() ?? [];
+        this.hulls.set(ship.hullClass, hull);
+      }
       hull.push(ship);
-      this.hulls.set(ship.hullClass, hull);
       this.adjust(this.navigationAssignments, ship, ship.navigationTargetId, 1);
     }
     resolvedCache.advance(activeShips);
     this.tick = resolvedCache.tick;
     this.fleetSignature = resolvedCache.fleetSignature;
-    const shipOrder = new Map(activeShips.map((ship, index) => [ship, index]));
+    const shipOrder = this.shipOrderScratch;
+    shipOrder.clear();
+    for (let i = 0; i < activeShips.length; i++) shipOrder.set(activeShips[i], i);
     // Pre-sort friendly team/anchor lists by deterministic ASCII ID once per tick.
     // Preserve source order on teamEnemies/teamEnemyCapitals for equal-score priority ties.
     // Eligibility remains live: a hull can dock or die after this context is prepared.
@@ -248,19 +332,36 @@ export class NavigationContext {
       anchors.sort(compareById);
     }
     for (const team of this.teams.keys()) {
-      this.teamEnemies.set(
-        team,
-        ships.filter((ship) => ship.team !== team),
-      );
-      this.teamEnemyCapitals.set(
-        team,
-        activeShips.filter((ship) => ship.team !== team && isCapitalShip(ship)),
-      );
+      const enemies = this.arrayPool.pop() ?? [];
+      for (let i = 0; i < ships.length; i++) {
+        if (ships[i].team !== team) enemies.push(ships[i]);
+      }
+      this.teamEnemies.set(team, enemies);
+
+      const enemyCapitals = this.arrayPool.pop() ?? [];
+      for (let i = 0; i < activeShips.length; i++) {
+        const s = activeShips[i];
+        if (s.team !== team && isCapitalShip(s)) enemyCapitals.push(s);
+      }
+      this.teamEnemyCapitals.set(team, enemyCapitals);
     }
+    const capitals = this.capitalsScratch;
+    const capitalSet = this.capitalSetScratch;
+    const flak = this.flakScratch;
     for (const team of this.teams.values()) {
-      const capitals = team.filter(isCapitalShip);
-      const capitalSet = new Set(capitals);
-      const flak = team.filter((ship) => ship.hullClass === "corvette");
+      capitals.length = 0;
+      capitalSet.clear();
+      flak.length = 0;
+      for (let i = 0; i < team.length; i++) {
+        const s = team[i];
+        if (isCapitalShip(s)) {
+          capitals.push(s);
+          capitalSet.add(s);
+        }
+        if (s.hullClass === "corvette") {
+          flak.push(s);
+        }
+      }
       for (const ship of team) {
         const cached = resolvedCache.neighborhoods.get(ship);
         const dx = ship.pos[0] - (cached?.posX ?? 0);
@@ -347,11 +448,14 @@ export class NavigationContext {
 
   setSafeHaven(ship: ShipState, targetId: string | null): void {
     if (ship.safeHavenId === targetId) return;
-    const occupancy = this.havenOccupancyByTeam.get(ship.team) ?? new Map<string, number>();
+    let occupancy = this.havenOccupancyByTeam.get(ship.team);
+    if (!occupancy) {
+      occupancy = this.stringNumberMapPool.pop() ?? new Map<string, number>();
+      this.havenOccupancyByTeam.set(ship.team, occupancy);
+    }
     if (ship.safeHavenId !== undefined && ship.safeHavenId !== null)
       occupancy.set(ship.safeHavenId, (occupancy.get(ship.safeHavenId) ?? 0) - 1);
     if (targetId !== null) occupancy.set(targetId, (occupancy.get(targetId) ?? 0) + 1);
-    this.havenOccupancyByTeam.set(ship.team, occupancy);
     ship.safeHavenId = targetId;
   }
 
@@ -362,18 +466,27 @@ export class NavigationContext {
     delta: number,
   ): void {
     if (!targetId) return;
-    const groups = counts.get(ship.team) ?? new Map<number, Map<string, number>>();
-    const targets = groups.get(ship.groupId) ?? new Map<string, number>();
+    let groups = counts.get(ship.team);
+    if (!groups) {
+      groups = this.groupMapPool.pop() ?? new Map<number, Map<string, number>>();
+      counts.set(ship.team, groups);
+    }
+    let targets = groups.get(ship.groupId);
+    if (!targets) {
+      targets = this.stringNumberMapPool.pop() ?? new Map<string, number>();
+      groups.set(ship.groupId, targets);
+    }
     targets.set(targetId, (targets.get(targetId) ?? 0) + delta);
-    groups.set(ship.groupId, targets);
-    counts.set(ship.team, groups);
     if (
       counts === this.navigationAssignments &&
       (ship.hullClass === "dreadnought" || ship.hullClass === "battleship")
     ) {
-      const team = this.capitalAssignments.get(ship.team) ?? new Map<string, number>();
+      let team = this.capitalAssignments.get(ship.team);
+      if (!team) {
+        team = this.stringNumberMapPool.pop() ?? new Map<string, number>();
+        this.capitalAssignments.set(ship.team, team);
+      }
       team.set(targetId, (team.get(targetId) ?? 0) + delta);
-      this.capitalAssignments.set(ship.team, team);
     }
   }
 
@@ -487,7 +600,17 @@ export function prepareNavigationContext(
   activeWrecks?: ShipState[],
   sourceShips?: ShipState[],
 ): NavigationContext {
-  const context = new NavigationContext(ships, cache, activeWrecks);
+  let context: NavigationContext;
+  if (cache) {
+    if (!cache.reusableContext) {
+      cache.reusableContext = new NavigationContext(ships, cache, activeWrecks);
+    } else {
+      cache.reusableContext.reset(ships, cache, activeWrecks);
+    }
+    context = cache.reusableContext;
+  } else {
+    context = new NavigationContext(ships, undefined, activeWrecks);
+  }
   contexts.set(ships, context);
   if (sourceShips) contexts.set(sourceShips, context);
   return context;

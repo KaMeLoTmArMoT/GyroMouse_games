@@ -49,6 +49,10 @@ export function wreckImpactDamage(wreck: ShipState, relativeSpeed: number): numb
 export class CollisionContactSolver {
   private readonly hotLoops = new WasmHotLoops();
   private contacts = new Set<number>();
+  private nextContacts = new Set<number>();
+  private readonly idsScratch: number[] = [];
+  private readonly envelopesScratch: number[] = [];
+  private readonly cruisersScratch: ShipState[] = [];
   private readonly contactIds = new WeakMap<ShipState, number>();
   private nextContactId = 0;
   private readonly context: Pick<
@@ -67,6 +71,7 @@ export class CollisionContactSolver {
 
   clear(): void {
     this.contacts.clear();
+    this.nextContacts.clear();
   }
 
   resolveShipCollisions(
@@ -75,19 +80,27 @@ export class CollisionContactSolver {
     tetheredPass: boolean,
     repulsorSteps = new Map<string, number>(),
   ): void {
-    const contacts = tetheredPass ? new Set(this.contacts) : new Set<number>();
-    const ids = aliveShips.map((ship) => {
+    const contacts = this.nextContacts;
+    contacts.clear();
+    if (tetheredPass) {
+      for (const pair of this.contacts) contacts.add(pair);
+    }
+    const ids = this.idsScratch;
+    ids.length = aliveShips.length;
+    const envelopes = this.envelopesScratch;
+    envelopes.length = aliveShips.length;
+    for (let i = 0; i < aliveShips.length; i++) {
+      const ship = aliveShips[i];
       let id = this.contactIds.get(ship);
       if (id === undefined) {
         id = this.nextContactId++;
         this.contactIds.set(ship, id);
       }
-      return id;
-    });
-    // Conservative bounds include shield pressure, contact hysteresis and telemetry.
-    const envelopes = aliveShips.map(
-      (ship) => Math.max(isCapitalShip(ship) ? 210 : 0, ship.size, shieldEnvelopeRadius(ship)) + 25,
-    );
+      ids[i] = id;
+      // Conservative bounds include shield pressure, contact hysteresis and telemetry.
+      envelopes[i] =
+        Math.max(isCapitalShip(ship) ? 210 : 0, ship.size, shieldEnvelopeRadius(ship)) + 25;
+    }
     const hotLoops = this.hotLoops;
     hotLoops.ensureCapacity(aliveShips.length);
     const positions = hotLoops.collisionShips;
@@ -254,6 +267,7 @@ export class CollisionContactSolver {
         if (b.hullCurrent <= 0) this.destroyShip(b, a.team);
       }
     }
+    this.nextContacts = this.contacts;
     this.contacts = contacts;
   }
 
@@ -282,9 +296,15 @@ export class CollisionContactSolver {
   }
 
   resolveCruiserClearance(aliveShips: ShipState[]): void {
-    const cruisers = aliveShips
-      .filter((ship) => ship.isAlive && !ship.isDebris && ship.hullClass === "cruiser")
-      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const cruisers = this.cruisersScratch;
+    cruisers.length = 0;
+    for (let i = 0; i < aliveShips.length; i++) {
+      const ship = aliveShips[i];
+      if (ship.isAlive && !ship.isDebris && ship.hullClass === "cruiser") {
+        cruisers.push(ship);
+      }
+    }
+    cruisers.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     // Revisit crowded chains because resolving one pair can compress a previous pair.
     for (let pass = 0; pass < Math.max(32, cruisers.length * 8); pass++) {
       let corrected = false;

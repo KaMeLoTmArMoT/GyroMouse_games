@@ -14,27 +14,44 @@ const fabrication = new WeakMap<
   ShipState,
   { started: number; serial: number; ships: ShipState[] }
 >();
+const carriersScratch: ShipState[] = [];
 
 export function carrierFabricationProgress(carrier: ShipState, time: number) {
   const state = fabrication.get(carrier);
-  return {
-    timerRemaining: carrier.isAlive
-      ? Math.max(0, CARRIER_FABRICATION_INTERVAL - (time - (state?.started ?? time)))
-      : 0,
-    currentWings: (state?.ships ?? []).filter(
-      (ship) =>
+  let currentWings = 0;
+  const ships = state?.ships;
+  if (ships) {
+    for (let i = 0; i < ships.length; i++) {
+      const ship = ships[i];
+      if (
         ship.isAlive &&
         !ship.isDebris &&
         ship.team === carrier.team &&
         ship.flagshipId === carrier.id &&
-        ship.hullClass === "strike_craft",
-    ).length,
+        ship.hullClass === "strike_craft"
+      ) {
+        currentWings++;
+      }
+    }
+  }
+  return {
+    timerRemaining: carrier.isAlive
+      ? Math.max(0, CARRIER_FABRICATION_INTERVAL - (time - (state?.started ?? time)))
+      : 0,
+    currentWings,
     maxWings: CARRIER_WING_CAPACITY,
   };
 }
 
 function fabricateCarrierWings(ships: ShipState[], time: number): void {
-  for (const carrier of ships.filter((ship) => ship.hullClass === "carrier" && !ship.isDebris)) {
+  const carriers = carriersScratch;
+  carriers.length = 0;
+  for (let i = 0; i < ships.length; i++) {
+    const ship = ships[i];
+    if (ship.hullClass === "carrier" && !ship.isDebris) carriers.push(ship);
+  }
+  for (let c = 0; c < carriers.length; c++) {
+    const carrier = carriers[c];
     if (!carrier.isAlive) continue;
     let state = fabrication.get(carrier);
     if (!state || time < state.started) {

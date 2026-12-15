@@ -361,7 +361,12 @@ export class ProjectileEngine {
         active.push(p);
       }
     }
-    this.projectiles = active.filter((p) => p.hp > 0);
+    const out = this.projectiles;
+    out.length = 0;
+    for (let i = 0; i < active.length; i++) {
+      const p = active[i];
+      if (p.hp > 0) out.push(p);
+    }
   }
 
   private refreshDamagedShip(

@@ -117,6 +117,9 @@ export class ShieldHavenSystem {
   private tenders = new Map<number, ShipState[]>();
   private amplificationTenders = new Map<number, ShipState[]>();
   private amplificationFleet: ShipState[] = [];
+  private readonly sortedGuestsScratch: ShipState[] = [];
+  private readonly parentsScratch: ShipState[] = [];
+  private readonly occupiedSlotsScratch = new Set<ShieldHavenSlotId>();
 
   private tenderTeams(
     ships: Iterable<ShipState>,
@@ -225,6 +228,9 @@ export class ShieldHavenSystem {
     this.tenders.clear();
     this.amplificationTenders.clear();
     this.amplificationFleet.length = 0;
+    this.sortedGuestsScratch.length = 0;
+    this.parentsScratch.length = 0;
+    this.occupiedSlotsScratch.clear();
   }
 
   /** Remove unsafe leases immediately after combat, without starting new episodes. */
@@ -287,21 +293,31 @@ export class ShieldHavenSystem {
       guest.recoveryStarted = time;
     }
     guest.havenState = "seeking";
-    const parents = ships
-      .filter(
-        (parent) => eligibleParent(guest, parent) && parent.shieldCurrent > parent.shieldMax * 0.15,
-      )
-      .sort(
-        (a, b) =>
-          vecDistance(guest.pos, a.pos) - vecDistance(guest.pos, b.pos) || a.id.localeCompare(b.id),
-      );
+    const parents = this.parentsScratch;
+    parents.length = 0;
+    for (let i = 0; i < ships.length; i++) {
+      const parent = ships[i];
+      if (eligibleParent(guest, parent) && parent.shieldCurrent > parent.shieldMax * 0.15) {
+        parents.push(parent);
+      }
+    }
+    parents.sort(
+      (a, b) =>
+        vecDistance(guest.pos, a.pos) - vecDistance(guest.pos, b.pos) || a.id.localeCompare(b.id),
+    );
+    const occupied = this.occupiedSlotsScratch;
     for (const parent of parents) {
-      const occupied = new Set(
-        [...this.leases.values()]
-          .filter((lease) => lease.parentId === parent.id)
-          .map((lease) => lease.slotId),
-      );
-      const slot = SLOT_IDS.find((candidate) => !occupied.has(candidate));
+      occupied.clear();
+      for (const lease of this.leases.values()) {
+        if (lease.parentId === parent.id) occupied.add(lease.slotId);
+      }
+      let slot: ShieldHavenSlotId | undefined;
+      for (let i = 0; i < SLOT_IDS.length; i++) {
+        if (!occupied.has(SLOT_IDS[i])) {
+          slot = SLOT_IDS[i];
+          break;
+        }
+      }
       if (!slot) continue;
       const lease = Object.freeze({ guestId: guest.id, parentId: parent.id, slotId: slot });
       this.leases.set(guest.id, lease);
@@ -316,7 +332,12 @@ export class ShieldHavenSystem {
 
   update(ships: readonly ShipState[], time: number): void {
     this.cleanup(ships);
-    for (const guest of [...ships].sort((a, b) => a.id.localeCompare(b.id))) {
+    const sortedGuests = this.sortedGuestsScratch;
+    sortedGuests.length = 0;
+    for (let i = 0; i < ships.length; i++) sortedGuests.push(ships[i]);
+    sortedGuests.sort((a, b) => a.id.localeCompare(b.id));
+    for (let i = 0; i < sortedGuests.length; i++) {
+      const guest = sortedGuests[i];
       if (!eligibleGuest(guest)) continue;
       if (guest.havenState === "releasing") continue;
       if (
