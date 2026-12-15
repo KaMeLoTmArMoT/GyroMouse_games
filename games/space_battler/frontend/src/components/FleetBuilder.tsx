@@ -197,7 +197,7 @@ export function FleetBuilderPanel({
       }
     >
       {/* Left: Ship Catalog & Group Selection */}
-      <div className={isActive ? "flex-1 min-w-0 space-y-2 overflow-y-auto pr-1" : "hidden"}>
+      <div className={isActive ? "flex-1 min-w-0 flex flex-col gap-2 overflow-y-auto pr-1" : "hidden"}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold tracking-wide flex items-center gap-2 select-text">
             <Shield className={`w-5 h-5 ${redTeam ? "text-red-400" : "text-cyan-400"}`} /> Fleet
@@ -345,7 +345,7 @@ export function FleetBuilderPanel({
         </div>
 
         {/* Ship Catalog */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        <div className="flex-1 grid grid-cols-1 md:grid-cols-2 auto-rows-fr gap-2">
           {HULL_CATALOG.map((hull) =>
             renderHullCatalogCard({
               hull,

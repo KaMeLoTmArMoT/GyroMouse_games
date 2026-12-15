@@ -54,7 +54,7 @@ export function renderHullCatalogCard({
     <div
       key={hull}
       onClick={(event) => onInspectCard(event, hull)}
-      className={`p-2 rounded-xl border transition-all flex flex-col justify-between select-text relative ${
+      className={`p-2.5 rounded-xl border transition-all flex flex-col justify-between gap-2 select-text relative ${
         isInspecting
           ? redTeam
             ? "border-red-900/40 bg-zinc-900/90 shadow-md shadow-red-950/40"
@@ -63,71 +63,61 @@ export function renderHullCatalogCard({
       }`}
     >
       {isInspecting && <ShipPreview hull={hull} team={previewTeam} />}
-      <div>
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="font-semibold text-sm text-zinc-100 select-all truncate" title={spec.name}>
-              {spec.name}
-            </div>
-            <span
-              className={`block truncate text-[11px] uppercase font-mono ${redTeam ? "text-red-300" : "text-cyan-300"}`}
-              title={spec.role}
-            >
-              {spec.role}
-            </span>
-          </div>
-          <div className="flex flex-col items-end gap-0.5 shrink-0">
-            <div className="flex items-center gap-1.5">
+      <div className="flex items-stretch gap-2.5 flex-1">
+        <button
+          type="button"
+          onClick={() => onInspectShip(hull)}
+          onKeyDown={(event) => event.stopPropagation()}
+          onMouseEnter={() => onShowPreview(hull)}
+          onMouseLeave={onHidePreview}
+          onFocus={() => onShowPreview(hull)}
+          onBlur={onHidePreview}
+          aria-label={`Inspect ${spec.name}`}
+          title={`${spec.desc} Size: ${HULL_PROFILES[hull].size}u`}
+          className={`w-24 sm:w-28 self-stretch rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0 cursor-pointer ${redTeam ? "text-red-400" : "text-cyan-400"}`}
+        >
+          <ShipSilhouette hullClass={hull} team={previewTeam} className="w-16 h-16 sm:w-20 sm:h-20" />
+        </button>
+
+        <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="font-semibold text-sm text-zinc-100 select-all truncate" title={spec.name}>
+                {spec.name}
+              </div>
               <span
-                className={`text-[10px] font-mono px-1.5 py-0.5 rounded border font-bold transition-colors ${
-                  counts.group > 0
-                    ? `${activeTheme.bg} ${activeTheme.border} ${activeTheme.text}`
-                    : "bg-zinc-950/60 border-zinc-800 text-zinc-500"
-                }`}
-                title={`Assigned to Group ${selectedGroup}`}
+                className={`block truncate text-[11px] uppercase font-mono ${redTeam ? "text-red-300" : "text-cyan-300"}`}
+                title={spec.role}
               >
-                GRP {selectedGroup}: {counts.group}
-              </span>
-              <span
-                className="text-[10px] font-mono text-zinc-400"
-                title="Total across all groups"
-              >
-                ({counts.total} total)
+                {spec.role}
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onOpenDoctrine(hull)}
-                aria-label={`View doctrine and stances for ${spec.name}`}
-                className={`rounded border px-2 py-0.5 text-[11px] font-medium cursor-pointer ${redTeam ? "border-red-900/40 text-red-400 hover:bg-red-950 hover:text-rose-300" : "border-cyan-800/70 text-cyan-400 hover:bg-cyan-950 hover:text-cyan-200"}`}
-              >
-                Doctrine &amp; Stances
-              </button>
+            <div className="flex flex-col items-end gap-0.5 shrink-0">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded border font-bold transition-colors ${
+                    counts.group > 0
+                      ? `${activeTheme.bg} ${activeTheme.border} ${activeTheme.text}`
+                      : "bg-zinc-950/60 border-zinc-800 text-zinc-500"
+                  }`}
+                  title={`Assigned to Group ${selectedGroup}`}
+                >
+                  GRP {selectedGroup}: {counts.group}
+                </span>
+                <span
+                  className="text-[10px] font-mono text-zinc-400"
+                  title="Total across all groups"
+                >
+                  ({counts.total} total)
+                </span>
+              </div>
               <span className="text-right text-xs font-mono font-bold text-zinc-200 select-all whitespace-nowrap">
                 {spec.cost.toLocaleString("en-US")} CR
               </span>
             </div>
           </div>
-        </div>
 
-        {/* Enlarged Ship Icon & Compact Stats Row */}
-        <div className="flex items-stretch gap-1.5 mt-1.5 pt-1.5 border-t border-zinc-800/80">
-          <button
-            type="button"
-            onClick={() => onInspectShip(hull)}
-            onKeyDown={(event) => event.stopPropagation()}
-            onMouseEnter={() => onShowPreview(hull)}
-            onMouseLeave={onHidePreview}
-            onFocus={() => onShowPreview(hull)}
-            onBlur={onHidePreview}
-            aria-label={`Inspect ${spec.name}`}
-            title={`${spec.desc} Size: ${HULL_PROFILES[hull].size}u`}
-            className={`w-20 h-12 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0 cursor-pointer ${redTeam ? "text-red-400" : "text-cyan-400"}`}
-          >
-            <ShipSilhouette hullClass={hull} team={previewTeam} className="w-11 h-11" />
-          </button>
-          <div className="flex-1 min-w-0 grid grid-cols-5 gap-1 text-[10px] font-mono">
+          <div className="grid grid-cols-5 gap-1 pt-1.5 border-t border-zinc-800/80 text-[10px] font-mono">
             <div className="bg-zinc-950/60 px-1 py-0.5 rounded border border-zinc-800/60 flex flex-col items-center justify-center">
               <span className="text-zinc-400 block">SHIELD</span>
               <span className={`font-semibold ${redTeam ? "text-red-400" : "text-cyan-400"}`}>
@@ -159,20 +149,34 @@ export function renderHullCatalogCard({
         </div>
       </div>
 
-      <button
-        type="button"
-        disabled={!canAfford}
-        onClick={() => onAddShip(hull)}
-        className={`mt-1.5 w-full py-1 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
-          canAfford
-            ? redTeam
-              ? "bg-red-950/50 border border-red-900/40 hover:bg-red-900/60 text-red-300 cursor-pointer font-semibold"
-              : "bg-cyan-500/10 border border-cyan-500/30 hover:bg-cyan-500 text-cyan-300 hover:text-zinc-950 cursor-pointer font-semibold"
-            : "bg-zinc-900 border border-zinc-800 text-zinc-600 cursor-not-allowed"
-        }`}
-      >
-        <Plus className="w-3.5 h-3.5" /> Enlist in Group {selectedGroup}
-      </button>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={!canAfford}
+          onClick={() => onAddShip(hull)}
+          className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
+            canAfford
+              ? redTeam
+                ? "bg-red-950/50 border border-red-900/40 hover:bg-red-900/60 text-red-300 cursor-pointer font-semibold"
+                : "bg-cyan-500/10 border border-cyan-500/30 hover:bg-cyan-500 text-cyan-300 hover:text-zinc-950 cursor-pointer font-semibold"
+              : "bg-zinc-900 border border-zinc-800 text-zinc-600 cursor-not-allowed"
+          }`}
+        >
+          <Plus className="w-3.5 h-3.5" /> Enlist in Group {selectedGroup}
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenDoctrine(hull)}
+          aria-label={`View doctrine and stances for ${spec.name}`}
+          className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+            redTeam
+              ? "border-red-900/40 text-red-400 hover:bg-red-950 hover:text-rose-300"
+              : "border-cyan-800/70 text-cyan-400 hover:bg-cyan-950 hover:text-cyan-200"
+          }`}
+        >
+          Doctrine &amp; Stances
+        </button>
+      </div>
     </div>
   );
 }
