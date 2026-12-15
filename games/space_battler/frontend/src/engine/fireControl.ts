@@ -1030,6 +1030,7 @@ export function acquireMountTarget(
           (existingTarget.shipSlot !== undefined &&
             intelStore.status[existingTarget.shipSlot] === INTEL_SPOTTED)) &&
         (existingTarget.hullClass === "strike_craft" ||
+          existingTarget.hullClass === "scout" ||
           (ship.fighterPhase === "attack" && existingTarget.id === primaryId))
       ) {
         const tx = existingTarget.pos[0];
@@ -1158,6 +1159,7 @@ export function acquireMountTarget(
       if (
         shipIsStrikeCraft &&
         !isEnemyStrikeCraft &&
+        enemy.hullClass !== "scout" &&
         (ship.fighterPhase !== "attack" || enemy.id !== primaryId)
       )
         continue;
@@ -1276,6 +1278,7 @@ export function acquireMountTarget(
       if (
         ship.hullClass === "strike_craft" &&
         enemy.hullClass !== "strike_craft" &&
+        enemy.hullClass !== "scout" &&
         (ship.fighterPhase !== "attack" || enemy.id !== primaryId)
       )
         continue;

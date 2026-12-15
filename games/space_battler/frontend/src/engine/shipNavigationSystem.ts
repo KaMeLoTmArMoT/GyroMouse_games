@@ -804,12 +804,16 @@ export function updateShipNavigation(
     const maneuver = fighterCycle(ship, target, dt, aliveShips, navContext);
     targetHeading = maneuver.heading;
     desiredSpeed = maneuver.speed;
+    const aimTarget =
+      ship.fighterPhase === "intercept" && ship.dogfightTargetId
+        ? (navContext?.byId.get(ship.dogfightTargetId) ?? target)
+        : target;
     if (
-      ship.fighterPhase === "attack" &&
+      (ship.fighterPhase === "attack" || ship.fighterPhase === "intercept") &&
       ship.turrets.some(
         (turret) =>
           turret.cooldownTimer <= 0 &&
-          vecDistance(ship.pos, target.pos) <=
+          vecDistance(ship.pos, aimTarget.pos) <=
             turret.weapon.range + ship.maxSpeed * (120 / HULL_PROFILES.strike_craft.speed),
       )
     ) {
@@ -818,7 +822,7 @@ export function updateShipNavigation(
         Math.cos(maneuver.heading) * desiredSpeed,
         Math.sin(maneuver.heading) * desiredSpeed,
       ];
-      const aim = vecSub(target.pos, ship.pos);
+      const aim = vecSub(aimTarget.pos, ship.pos);
       targetHeading = Math.atan2(aim[1], aim[0]);
     }
   } else if (target) {

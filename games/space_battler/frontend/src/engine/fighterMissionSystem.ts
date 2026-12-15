@@ -559,7 +559,8 @@ export class FighterMissionSystem {
         wing.targetId = target?.id ?? null;
         wing.phase = "staging";
         wing.phaseStarted = timeElapsed;
-        wing.launchAt = timeElapsed + groupIndex * WING_WAVE_DELAY;
+        wing.launchAt =
+          target?.hullClass === "scout" ? timeElapsed : timeElapsed + groupIndex * WING_WAVE_DELAY;
         wing.assembledAt = undefined;
         wing.engagementStarted = undefined;
         if (!target) continue;
@@ -625,7 +626,7 @@ export class FighterMissionSystem {
           });
         }
       }
-      if (wing.phase === "staging" || wing.phase === "rejoin") {
+      if (target.hullClass !== "scout" && (wing.phase === "staging" || wing.phase === "rejoin")) {
         const ewAnchor = nearestEwAnchor(leader.pos, wing.team, aliveShips, navigation);
         if (ewAnchor && isEwBaitAllowed(leader.pos, ewAnchor, wing.team, navigation)) {
           const dx = wing.rally[0] - ewAnchor.pos[0];
@@ -645,7 +646,9 @@ export class FighterMissionSystem {
         const ship = members[i];
         if (
           !this.needsCover(ship) &&
-          !ship.dogfightTargetId &&
+          (!ship.dogfightTargetId ||
+            target.hullClass === "scout" ||
+            wing.targetId === ship.dogfightTargetId) &&
           (this.flakByShip.get(ship)?.length ?? 0) < 2
         ) {
           healthy.push(ship);
@@ -723,11 +726,12 @@ export class FighterMissionSystem {
       if (
         phase === "staging" &&
         healthy.length > 0 &&
-        (!wing.hasLaunched ||
-          rallyAhead ||
-          assembled ||
-          timeElapsed - (wing.assembledAt ?? wing.phaseStarted) >= 2.5) &&
-        timeElapsed + 1e-9 >= Math.max(wing.launchAt, lastGroupLaunch + WING_WAVE_DELAY)
+        (target.hullClass === "scout" ||
+          ((!wing.hasLaunched ||
+            rallyAhead ||
+            assembled ||
+            timeElapsed - (wing.assembledAt ?? wing.phaseStarted) >= 2.5) &&
+            timeElapsed + 1e-9 >= Math.max(wing.launchAt, lastGroupLaunch + WING_WAVE_DELAY)))
       ) {
         phase = "attack";
         wing.hasLaunched = true;
@@ -746,7 +750,8 @@ export class FighterMissionSystem {
         phase = "rejoin";
       } else if (phase === "rejoin" && (assembled || elapsed >= 2.5)) {
         phase = "staging";
-        wing.launchAt = timeElapsed + WING_RELAUNCH_DELAY;
+        wing.launchAt =
+          target.hullClass === "scout" ? timeElapsed : timeElapsed + WING_RELAUNCH_DELAY;
       }
       if (phase !== wing.phase) {
         wing.phase = phase;
@@ -865,11 +870,16 @@ export class FighterMissionSystem {
     const shipX = ship.pos[0];
     const shipY = ship.pos[1];
     const targetDistance = Math.hypot(shipX - target.pos[0], shipY - target.pos[1]);
+    let gunReady = false;
     let liningUp = false;
-    if (phase === "attack") {
-      for (let i = 0; i < ship.turrets.length; i++) {
-        const turret = ship.turrets[i];
-        if (turret.cooldownTimer <= 0 && targetDistance <= turret.weapon.range + 120) {
+    for (let i = 0; i < ship.turrets.length; i++) {
+      const turret = ship.turrets[i];
+      if (turret.cooldownTimer <= 0) {
+        gunReady = true;
+        if (
+          phase === "intercept" ||
+          (phase === "attack" && targetDistance <= turret.weapon.range + 120)
+        ) {
           liningUp = true;
           break;
         }
@@ -892,14 +902,18 @@ export class FighterMissionSystem {
         const ox = opponent.pos[0] - shipX;
         const oy = opponent.pos[1] - shipY;
         const distance = Math.hypot(ox, oy);
-        if (distance < 160) {
-          const nx = distance > 1e-6 ? ox / distance : 0;
-          const ny = distance > 1e-6 ? oy / distance : 0;
-          const forwardScale = distance < 70 ? -100 : 50;
-          intentTargetX = shipX + nx * forwardScale + -ny * 180;
-          intentTargetY = shipY + ny * forwardScale + nx * 180;
+        if (gunReady && distance > 75) {
+          const lead = Math.min(0.8, distance / Math.max(1, ship.maxSpeed));
+          intentTargetX = opponent.pos[0] + opponent.velocity[0] * lead;
+          intentTargetY = opponent.pos[1] + opponent.velocity[1] * lead;
+        } else if ((!gunReady && distance < 190) || distance <= 75) {
+          const nx = distance > 1e-6 ? ox / distance : Math.cos(ship.heading);
+          const ny = distance > 1e-6 ? oy / distance : Math.sin(ship.heading);
+          const peelSide = shipPhaseHash(ship.id) % 2 === 0 ? 1 : -1;
+          intentTargetX = shipX + nx * -60 + -ny * (180 * peelSide);
+          intentTargetY = shipY + ny * -60 + nx * (180 * peelSide);
         } else {
-          const lead = Math.min(0.8, distance / ship.maxSpeed);
+          const lead = Math.min(0.8, distance / Math.max(1, ship.maxSpeed));
           intentTargetX = opponent.pos[0] + opponent.velocity[0] * lead;
           intentTargetY = opponent.pos[1] + opponent.velocity[1] * lead;
         }
@@ -1132,7 +1146,10 @@ export class FighterMissionSystem {
       if (distSq > limit * limit) continue;
       if (obstacleCount === MAX_OBSTACLES && distSq >= maxObstacleDistSq) continue;
       const capital = isCapitalShip(obstacle);
-      const missionTarget = liningUp && obstacle.id === target.id;
+      const missionTarget =
+        liningUp &&
+        (obstacle.id === target.id ||
+          (phase === "intercept" && obstacle.id === ship.dogfightTargetId));
       const isFlakCorvette = obstacle.team !== ship.team && obstacle.hullClass === "corvette";
       let pdRange = 0;
       if (checkPd && obstacle.team !== ship.team) {

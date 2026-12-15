@@ -821,3 +821,41 @@ describe("missile frigate containment", () => {
     }
   });
 });
+
+
+describe("strike craft scout interception", () => {
+  it("leaves staging immediately and destroys a 185 u/s scout instead of circling", () => {
+    const sim = new ClientCombatSimulation();
+    const scout = buildFleetFromSlots([{ id: "blue-scout", hullClass: "scout", groupId: 1 }], 0, 0, 0)[0];
+    scout.pos = [0, 0];
+    scout.heading = Math.PI / 2;
+    scout.velocity = [0, 185];
+    sim.addShip(scout);
+
+    const fighters = buildFleetFromSlots(
+      [
+        { id: "red-sc-1", hullClass: "strike_craft", groupId: 2 },
+        { id: "red-sc-2", hullClass: "strike_craft", groupId: 2 },
+        { id: "red-sc-3", hullClass: "strike_craft", groupId: 2 },
+        { id: "red-sc-4", hullClass: "strike_craft", groupId: 2 },
+      ],
+      1,
+      1200,
+      0,
+    );
+    fighters.forEach((f, idx) => {
+      f.pos = [1200, (idx - 1.5) * 60];
+      f.heading = Math.PI;
+      f.velocity = [-f.maxSpeed, 0];
+      sim.addShip(f);
+    });
+
+    sim.update(1 / 60);
+    expect(fighters.some((f) => f.fighterPhase === "intercept")).toBe(true);
+
+    for (let tick = 1; tick < 1200 && scout.isAlive; tick++) {
+      sim.update(1 / 60);
+    }
+    expect(scout.isAlive).toBe(false);
+  });
+});
