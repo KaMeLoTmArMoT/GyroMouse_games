@@ -18,9 +18,9 @@ describe("performance frame sampling", () => {
       samples.addFrame(duration);
     }
     expect(samples.frames).toEqual([250]);
-    expect(samples.graphFrames).toEqual([250, 250, 250, 250, 250]);
+    expect(samples.graphFrames).toEqual([250]);
     for (let i = 0; i < 4; i++) samples.addFrame(12.5);
-    expect(samples.graphFrames).toEqual([250, 250, 250, 250, 250, 12.5]);
+    expect(samples.graphFrames).toEqual([250, 12.5]);
   });
 
   it("smooths refresh-phase aliasing while preserving actual slow frames", () => {

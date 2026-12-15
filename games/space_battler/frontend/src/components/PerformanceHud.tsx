@@ -51,9 +51,6 @@ export class PerformanceSamples {
       this.graphSlowestFrame = 0;
       const fullWindows = Math.floor(remaining / GRAPH_SAMPLE_MS);
       remaining -= fullWindows * GRAPH_SAMPLE_MS;
-      for (let i = 0; i < Math.min(fullWindows, HISTORY_SIZE); i++) {
-        this.addGraphWindow(GRAPH_SAMPLE_MS / duration, duration);
-      }
     }
   };
 
@@ -78,6 +75,9 @@ export class PerformanceSamples {
   resetSimulationClock = () => {
     this.rtfStart = null;
     this.realTimeFactor = null;
+    this.graphElapsed = 0;
+    this.graphFrameCount = 0;
+    this.graphSlowestFrame = 0;
   };
 
   addSimulationTime = (wallMs: number, simTime: number) => {
