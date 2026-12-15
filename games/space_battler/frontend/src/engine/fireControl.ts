@@ -268,6 +268,56 @@ function missileWeight(target: ShipState, heavy: boolean): number {
 const defendedContexts = new WeakMap<ShipState[], Map<ShipState, ShipState[]>>();
 const missileContexts = new WeakMap<ShipState[], MissileContext>();
 
+const FC_FLAG_ELIGIBLE = 1 << 0;
+const FC_FLAG_CAPITAL = 1 << 1;
+const FC_FLAG_STRIKE_CRAFT = 1 << 2;
+const FC_FLAG_FIGHTER_ATTACK = 1 << 3;
+
+interface FireControlShipSoA {
+  ships: ShipState[] | undefined;
+  count: number;
+  capacity: number;
+  posX: Float64Array;
+  posY: Float64Array;
+  velX: Float64Array;
+  velY: Float64Array;
+  radius: Float64Array;
+  hpRatio: Float64Array;
+  damagedPriority: Float64Array;
+  teamCode: Uint8Array;
+  flags: Uint8Array;
+}
+
+const fireControlSoA: FireControlShipSoA = {
+  ships: undefined,
+  count: 0,
+  capacity: 256,
+  posX: new Float64Array(256),
+  posY: new Float64Array(256),
+  velX: new Float64Array(256),
+  velY: new Float64Array(256),
+  radius: new Float64Array(256),
+  hpRatio: new Float64Array(256),
+  damagedPriority: new Float64Array(256),
+  teamCode: new Uint8Array(256),
+  flags: new Uint8Array(256),
+};
+
+function ensureFireControlSoACapacity(length: number): void {
+  if (length <= fireControlSoA.capacity) return;
+  const capacity = Math.max(length, fireControlSoA.capacity * 2);
+  fireControlSoA.capacity = capacity;
+  fireControlSoA.posX = new Float64Array(capacity);
+  fireControlSoA.posY = new Float64Array(capacity);
+  fireControlSoA.velX = new Float64Array(capacity);
+  fireControlSoA.velY = new Float64Array(capacity);
+  fireControlSoA.radius = new Float64Array(capacity);
+  fireControlSoA.hpRatio = new Float64Array(capacity);
+  fireControlSoA.damagedPriority = new Float64Array(capacity);
+  fireControlSoA.teamCode = new Uint8Array(capacity);
+  fireControlSoA.flags = new Uint8Array(capacity);
+}
+
 interface MissileGrid {
   originX: number;
   originY: number;
@@ -401,19 +451,41 @@ export function prepareFireControlContext(
   stablePayloads = false,
 ): Map<ShipState, ShipState[]> {
   const teams = new Map<number, ShipState[]>();
-  const byId = new Map(ships.map((ship) => [ship.id, ship]));
-  for (const ship of ships) {
-    if (!ship.isAlive) continue;
-    if (
-      ship.hullClass !== "carrier" &&
-      ship.hullClass !== "battleship" &&
-      ship.hullClass !== "dreadnought" &&
-      ship.hullClass !== "cruiser"
-    )
-      continue;
+  const byId = new Map<string, ShipState>();
+  if (cache) ensureFireControlSoACapacity(ships.length);
+  const { posX, posY, velX, velY, radius, hpRatio, damagedPriority, teamCode, flags } =
+    fireControlSoA;
+  for (let i = 0; i < ships.length; i++) {
+    const ship = ships[i];
+    byId.set(ship.id, ship);
+    const capital =
+      ship.hullClass === "carrier" ||
+      ship.hullClass === "battleship" ||
+      ship.hullClass === "dreadnought" ||
+      ship.hullClass === "cruiser";
+    if (cache) {
+      posX[i] = ship.pos[0];
+      posY[i] = ship.pos[1];
+      velX[i] = ship.velocity[0];
+      velY[i] = ship.velocity[1];
+      radius[i] = ship.size;
+      hpRatio[i] = ship.hullCurrent / Math.max(1, ship.hullMax);
+      damagedPriority[i] = damagedTargetPriority(ship);
+      teamCode[i] = ship.team;
+      flags[i] =
+        (ship.isAlive && !ship.isDocked && !ship.isDebris ? FC_FLAG_ELIGIBLE : 0) |
+        (capital ? FC_FLAG_CAPITAL : 0) |
+        (ship.hullClass === "strike_craft" ? FC_FLAG_STRIKE_CRAFT : 0) |
+        (ship.fighterPhase === "attack" ? FC_FLAG_FIGHTER_ATTACK : 0);
+    }
+    if (!ship.isAlive || !capital) continue;
     const team = teams.get(ship.team) ?? [];
     team.push(ship);
     teams.set(ship.team, team);
+  }
+  if (cache) {
+    fireControlSoA.ships = ships;
+    fireControlSoA.count = ships.length;
   }
   const defended = new Map<ShipState, ShipState[]>();
   for (const ship of ships) {
@@ -683,30 +755,28 @@ export function acquireMountTarget(
   };
   const clearLineOfSight = (x: number, y: number) =>
     hasClearLineOfSight(muzzle, x, y, guided, launchSpread, turnRadius, mapObstacles);
-  const evaluate = (
+  const evaluateScalar = (
     target: ShipState | ProjectileState,
     kind: "ship" | "missile",
     role: number,
-    priority = 0,
+    priority: number,
+    tx: number,
+    ty: number,
+    tvx: number,
+    tvy: number,
   ) => {
     // Callers have already checked range and the current-position arc before scoring.
-    if (!clearLineOfSight(target.pos[0], target.pos[1])) return;
-    const dx = target.pos[0] - muzzleX;
-    const dy = target.pos[1] - muzzleY;
+    if (!clearLineOfSight(tx, ty)) return;
+    const dx = tx - muzzleX;
+    const dy = ty - muzzleY;
     const distance = Math.sqrt(dx * dx + dy * dy);
-    let aimX = target.pos[0];
-    let aimY = target.pos[1];
+    let aimX = tx;
+    let aimY = ty;
     if (weapon.projectileSpeed > 0) {
-      const t = interceptTimeScalar(
-        dx,
-        dy,
-        target.velocity[0],
-        target.velocity[1],
-        weapon.projectileSpeed,
-      );
+      const t = interceptTimeScalar(dx, dy, tvx, tvy, weapon.projectileSpeed);
       if (t === null || t > lifetime) return;
-      aimX += target.velocity[0] * t;
-      aimY += target.velocity[1] * t;
+      aimX += tvx * t;
+      aimY += tvy * t;
       if (!inArc(aimX, aimY)) return;
       if (!clearLineOfSight(aimX, aimY)) return;
     }
@@ -754,6 +824,22 @@ export function acquireMountTarget(
       currentPriority = priority;
     }
   };
+  const evaluate = (
+    target: ShipState | ProjectileState,
+    kind: "ship" | "missile",
+    role: number,
+    priority = 0,
+  ) =>
+    evaluateScalar(
+      target,
+      kind,
+      role,
+      priority,
+      target.pos[0],
+      target.pos[1],
+      target.velocity[0],
+      target.velocity[1],
+    );
 
   // Snapshot live payloads once; append firing reservations in mount order.
   let missileIndex = missileContexts.get(ships);
@@ -779,34 +865,95 @@ export function acquireMountTarget(
     reservedPayloadByTarget = reservations.byTarget;
   }
 
-  const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
-  for (const enemy of enemies) {
-    if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team) continue;
-    if (!inRange(enemy)) continue;
-    if (!inArc(enemy.pos[0], enemy.pos[1])) continue;
-    if (
-      weapon.weaponType === "missile" &&
-      !canAllocateGuidedMissile(enemy, weapon, indexedMissiles(), reservedPayloadByTarget)
-    )
-      continue;
-    if (
-      ship.hullClass === "strike_craft" &&
-      enemy.hullClass !== "strike_craft" &&
-      (ship.fighterPhase !== "attack" || enemy.id !== primary?.id)
-    )
-      continue;
-    const { role, priority } = scoreShipCandidate(
-      ship,
-      turret,
-      enemy,
-      primary,
-      ships,
-      muzzleX,
-      muzzleY,
-      defense,
-      defendedFleet,
-    );
-    evaluate(enemy, "ship", role, priority);
+  if (fireControlSoA.ships === ships && fireControlSoA.count === ships.length) {
+    const { posX, posY, velX, velY, damagedPriority, teamCode, flags, count } = fireControlSoA;
+    const shipTeam = ship.team;
+    const shipIsStrikeCraft = ship.hullClass === "strike_craft";
+    const isPdOrFighter = weapon.weaponType === "point_defense" || shipIsStrikeCraft;
+    const isSpinalOrMissile = Boolean(turret.isSpinalGimbal) || guided;
+    const notPointDefense = weapon.weaponType !== "point_defense";
+    const primaryId = primary?.id;
+    for (let i = 0; i < count; i++) {
+      const f = flags[i];
+      if ((f & FC_FLAG_ELIGIBLE) === 0 || teamCode[i] === shipTeam) continue;
+      const tx = posX[i];
+      const ty = posY[i];
+      const dxMuzzle = muzzleX - tx;
+      const dyMuzzle = muzzleY - ty;
+      if (dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle > rangeSq) continue;
+      if (!inArc(tx, ty)) continue;
+      const enemy = ships[i];
+      if (
+        guided &&
+        !canAllocateGuidedMissile(enemy, weapon, indexedMissiles(), reservedPayloadByTarget)
+      )
+        continue;
+      const isEnemyStrikeCraft = (f & FC_FLAG_STRIKE_CRAFT) !== 0;
+      if (
+        shipIsStrikeCraft &&
+        !isEnemyStrikeCraft &&
+        (ship.fighterPhase !== "attack" || enemy.id !== primaryId)
+      )
+        continue;
+      const tvx = velX[i];
+      const tvy = velY[i];
+      let role = enemy.id === primaryId ? 2 : 0;
+      if (isSpinalOrMissile && (f & FC_FLAG_CAPITAL) !== 0) role += 3;
+      if (isPdOrFighter && isEnemyStrikeCraft) role += 3;
+      role += damagedPriority[i];
+      if (notPointDefense) role += capitalFinishPriority(ship, enemy, ships);
+      let priority = 0;
+      if (isEnemyStrikeCraft) {
+        if (defense === "flak" && Math.sqrt(dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle) < 350)
+          priority = 3;
+        if (defense === "rotary") {
+          if ((f & FC_FLAG_FIGHTER_ATTACK) !== 0) priority = 2;
+          else {
+            for (const defended of defendedFleet()) {
+              if (
+                (tx - defended.pos[0]) * (tvx - defended.velocity[0]) +
+                  (ty - defended.pos[1]) * (tvy - defended.velocity[1]) <
+                0
+              ) {
+                priority = 2;
+                break;
+              }
+            }
+          }
+        }
+      }
+      evaluateScalar(enemy, "ship", role, priority, tx, ty, tvx, tvy);
+    }
+  } else {
+    const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
+    for (const enemy of enemies) {
+      if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team) continue;
+      if (!inRange(enemy)) continue;
+      if (!inArc(enemy.pos[0], enemy.pos[1])) continue;
+      if (
+        weapon.weaponType === "missile" &&
+        !canAllocateGuidedMissile(enemy, weapon, indexedMissiles(), reservedPayloadByTarget)
+      )
+        continue;
+      if (
+        ship.hullClass === "strike_craft" &&
+        enemy.hullClass !== "strike_craft" &&
+        (ship.fighterPhase !== "attack" || enemy.id !== primary?.id)
+      )
+        continue;
+      const { role, priority } = scoreShipCandidate(
+        ship,
+        turret,
+        enemy,
+        primary,
+        ships,
+        muzzleX,
+        muzzleY,
+        defense,
+        defendedFleet,
+      );
+      evaluate(enemy, "ship", role, priority);
+    }
   }
 
   const defensiveBeam =

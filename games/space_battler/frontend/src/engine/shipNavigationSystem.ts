@@ -48,6 +48,7 @@ import {
   tacticalSupportRadius,
 } from "./navigationContext";
 import { obstacleCourseCorrection } from "./obstacleNavigation";
+import { GRID_FLAG_ALIVE, GRID_FLAG_CAPITAL } from "./separationSpatialGrid";
 import { activeShieldRadius, isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { SHIP_DOCTRINES } from "./shipDoctrines";
 import { CORVETTE_FLAK_THREAT_RADIUS, flakThreatRadius, HULL_PROFILES } from "./shipProfiles";
@@ -859,36 +860,61 @@ export function updateShipNavigation(
   if (ship.hullClass === "strike_craft") {
     const preparedGrid = (navContext ?? navigationContext(aliveShips))?.separationGrid;
     const grid = preparedGrid?.ships === aliveShips ? preparedGrid : undefined;
-    const neighborhoodRadius = grid
-      ? grid.maxObstacleBound() +
-        shieldEnvelopeRadius(ship) +
-        ship.size * 3 +
-        0.5 * (Math.hypot(controlledX, controlledY) + grid.maxSpeedBound())
-      : 0;
-    grid?.query(ship, neighborhoodRadius);
-    for (
-      let index = grid ? grid.nextIndex(0) : 0;
-      index < aliveShips.length;
-      index = grid ? grid.nextIndex(index + 1) : index + 1
-    ) {
-      const capital = aliveShips[index];
-      if (!capital.isAlive || !isCapitalShip(capital)) continue;
-      const dx = capital.pos[0] - ship.pos[0];
-      const dy = capital.pos[1] - ship.pos[1];
-      const distance = Math.sqrt(dx * dx + dy * dy);
-      if (distance < 1e-6) continue;
-      const clearance = shieldEnvelopeRadius(capital) + shieldEnvelopeRadius(ship) + ship.size * 3;
-      const inverseDistance = 1 / distance;
-      const towardX = dx * inverseDistance;
-      const towardY = dy * inverseDistance;
-      const closing =
-        (controlledX - capital.velocity[0]) * towardX +
-        (controlledY - capital.velocity[1]) * towardY;
-      const safeClosing = Math.max(0, (distance - clearance) / 0.5);
-      if (closing > safeClosing) {
-        const excessClosing = closing - safeClosing;
-        controlledX = controlledX - towardX * excessClosing;
-        controlledY = controlledY - towardY * excessClosing;
+    const shipPosX = ship.pos[0];
+    const shipPosY = ship.pos[1];
+    const shipClearanceBase = shieldEnvelopeRadius(ship) + ship.size * 3;
+    if (grid) {
+      const neighborhoodRadius =
+        grid.maxObstacleBound() +
+        shipClearanceBase +
+        0.5 * (Math.hypot(controlledX, controlledY) + grid.maxSpeedBound());
+      grid.query(ship, neighborhoodRadius);
+      const { posX, posY, velX, velY, radius, hullFlags } = grid;
+      const aliveCapitalMask = GRID_FLAG_ALIVE | GRID_FLAG_CAPITAL;
+      for (
+        let index = grid.nextIndex(0);
+        index < aliveShips.length;
+        index = grid.nextIndex(index + 1)
+      ) {
+        if ((hullFlags[index] & aliveCapitalMask) !== aliveCapitalMask) continue;
+        const dx = posX[index] - shipPosX;
+        const dy = posY[index] - shipPosY;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        if (distance < 1e-6) continue;
+        const clearance = radius[index] + shipClearanceBase;
+        const inverseDistance = 1 / distance;
+        const towardX = dx * inverseDistance;
+        const towardY = dy * inverseDistance;
+        const closing =
+          (controlledX - velX[index]) * towardX + (controlledY - velY[index]) * towardY;
+        const safeClosing = Math.max(0, (distance - clearance) / 0.5);
+        if (closing > safeClosing) {
+          const excessClosing = closing - safeClosing;
+          controlledX = controlledX - towardX * excessClosing;
+          controlledY = controlledY - towardY * excessClosing;
+        }
+      }
+    } else {
+      for (let index = 0; index < aliveShips.length; index++) {
+        const capital = aliveShips[index];
+        if (!capital.isAlive || !isCapitalShip(capital)) continue;
+        const dx = capital.pos[0] - shipPosX;
+        const dy = capital.pos[1] - shipPosY;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        if (distance < 1e-6) continue;
+        const clearance = shieldEnvelopeRadius(capital) + shipClearanceBase;
+        const inverseDistance = 1 / distance;
+        const towardX = dx * inverseDistance;
+        const towardY = dy * inverseDistance;
+        const closing =
+          (controlledX - capital.velocity[0]) * towardX +
+          (controlledY - capital.velocity[1]) * towardY;
+        const safeClosing = Math.max(0, (distance - clearance) / 0.5);
+        if (closing > safeClosing) {
+          const excessClosing = closing - safeClosing;
+          controlledX = controlledX - towardX * excessClosing;
+          controlledY = controlledY - towardY * excessClosing;
+        }
       }
     }
   }

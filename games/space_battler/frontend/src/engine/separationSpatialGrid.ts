@@ -1,13 +1,24 @@
 import type { ShipState } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
-import { shieldEnvelopeRadius } from "./shieldGeometry";
+import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 
 // Index geometry only; this does not change any physical clearance or arena bound.
 const CELL_SIZE = 256;
 
+export const GRID_FLAG_ALIVE = 1 << 0;
+export const GRID_FLAG_CAPITAL = 1 << 1;
+export const GRID_FLAG_STRIKE_CRAFT = 1 << 2;
+
 /** Battle-local scratch storage. Rebuild once per movement snapshot, query without allocating. */
 export class SeparationSpatialGrid {
   ships: ShipState[] | undefined;
+  posX = new Float64Array(256);
+  posY = new Float64Array(256);
+  velX = new Float64Array(256);
+  velY = new Float64Array(256);
+  radius = new Float64Array(256);
+  teamCode = new Uint8Array(256);
+  hullFlags = new Uint8Array(256);
   private width = 0;
   private origin = 0;
   private heads = new Int32Array(0);
@@ -41,6 +52,13 @@ export class SeparationSpatialGrid {
       const capacity = Math.max(ships.length, this.next.length * 2);
       this.next = new Int32Array(capacity);
       this.candidates = new Uint32Array(Math.ceil(capacity / 32));
+      this.posX = new Float64Array(capacity);
+      this.posY = new Float64Array(capacity);
+      this.velX = new Float64Array(capacity);
+      this.velY = new Float64Array(capacity);
+      this.radius = new Float64Array(capacity);
+      this.teamCode = new Uint8Array(capacity);
+      this.hullFlags = new Uint8Array(capacity);
     }
     this.wordCount = Math.ceil(ships.length / 32);
     this.heads.fill(-1);
@@ -56,22 +74,34 @@ export class SeparationSpatialGrid {
     // Include docked, debris and dead entries: separation's eligibility remains live.
     for (let index = 0; index < ships.length; index++) {
       const ship = ships[index];
-      const cell = this.cell(ship.pos[1]) * width + this.cell(ship.pos[0]);
+      const px = ship.pos[0];
+      const py = ship.pos[1];
+      const vx = ship.velocity[0];
+      const vy = ship.velocity[1];
+      const shieldRadius = shieldEnvelopeRadius(ship);
+      const envelope = Math.max(ship.size, shieldRadius);
+      this.posX[index] = px;
+      this.posY[index] = py;
+      this.velX[index] = vx;
+      this.velY[index] = vy;
+      this.radius[index] = shieldRadius;
+      this.teamCode[index] = ship.team;
+      this.hullFlags[index] =
+        (ship.isAlive ? GRID_FLAG_ALIVE : 0) |
+        (isCapitalShip(ship) ? GRID_FLAG_CAPITAL : 0) |
+        (ship.hullClass === "strike_craft" ? GRID_FLAG_STRIKE_CRAFT : 0);
+      const cell = this.cell(py) * width + this.cell(px);
       this.next[index] = this.heads[cell];
       this.heads[cell] = index;
-      this.cellEnvelope[cell] = Math.max(
-        this.cellEnvelope[cell],
-        ship.size,
-        shieldEnvelopeRadius(ship),
-      );
-      this.cellVelocityX[cell] = Math.max(this.cellVelocityX[cell], ship.velocity[0]);
-      this.cellVelocityY[cell] = Math.max(this.cellVelocityY[cell], ship.velocity[1]);
-      this.cellMinVelocityX[cell] = Math.min(this.cellMinVelocityX[cell], ship.velocity[0]);
-      this.cellMinVelocityY[cell] = Math.min(this.cellMinVelocityY[cell], ship.velocity[1]);
+      this.cellEnvelope[cell] = Math.max(this.cellEnvelope[cell], envelope);
+      this.cellVelocityX[cell] = Math.max(this.cellVelocityX[cell], vx);
+      this.cellVelocityY[cell] = Math.max(this.cellVelocityY[cell], vy);
+      this.cellMinVelocityX[cell] = Math.min(this.cellMinVelocityX[cell], vx);
+      this.cellMinVelocityY[cell] = Math.min(this.cellMinVelocityY[cell], vy);
       this.maxSize = Math.max(this.maxSize, ship.size);
-      this.maxEnvelope = Math.max(this.maxEnvelope, ship.size, shieldEnvelopeRadius(ship));
-      this.maxVelocityX = Math.max(this.maxVelocityX, Math.abs(ship.velocity[0]));
-      this.maxVelocityY = Math.max(this.maxVelocityY, Math.abs(ship.velocity[1]));
+      this.maxEnvelope = Math.max(this.maxEnvelope, envelope);
+      this.maxVelocityX = Math.max(this.maxVelocityX, Math.abs(vx));
+      this.maxVelocityY = Math.max(this.maxVelocityY, Math.abs(vy));
     }
   }
 
