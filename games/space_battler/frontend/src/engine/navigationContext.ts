@@ -1,10 +1,18 @@
-import type { ShipState, Vector2 } from "../types/combat";
+import type { ShipState, TurretMountState, Vector2 } from "../types/combat";
 import { compareById, vecDistanceSqCoords } from "./math2d";
 import { SeparationSpatialGrid } from "./separationSpatialGrid";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { flakThreatRadius, HULL_PROFILES } from "./shipProfiles";
 
 export { CORVETTE_FLAK_THREAT_RADIUS } from "./shipProfiles";
+
+export function shipPhaseHash(id: string): number {
+  let seed = 2166136261;
+  for (let i = 0; i < id.length; i++) seed = Math.imul(seed ^ id.charCodeAt(i), 16777619);
+  seed = Math.imul(seed ^ (seed >>> 16), 0x85ebca6b);
+  seed = Math.imul(seed ^ (seed >>> 13), 0xc2b2ae35);
+  return (seed ^ (seed >>> 16)) >>> 0;
+}
 
 const contexts = new WeakMap<ShipState[], NavigationContext>();
 
@@ -126,11 +134,80 @@ export interface CachedTargetDecision {
   target: ShipState | null;
 }
 
+export interface CachedSupportDecision {
+  tick: number;
+  fleetSignature: number;
+  rescueTick: number;
+  rescueTarget: ShipState | undefined;
+  anchor: ShipState | undefined;
+  threat: ShipState | undefined;
+  routeRisk: number;
+  hasRescueTarget: boolean;
+  rescueTargetId: string | undefined;
+}
+
+export interface CachedEscortDecision {
+  tick: number;
+  fleetSignature: number;
+  anchor: ShipState | undefined;
+  standoff: number;
+  flakChecked: boolean;
+  flakCapital: ShipState | undefined;
+  flakThreat: ShipState | undefined;
+  flakStandoff: number;
+}
+
+export interface CachedCapitalIntentDecision {
+  tick: number;
+  fleetSignature: number;
+  target: ShipState;
+  orderPriority: string;
+  orderStance: string;
+  damagedWeight: number;
+  gun: TurretMountState | undefined;
+  radius: number;
+  standoffThreshold: number;
+  hasHostileDreadnought: boolean;
+  hasNonFighterEnemy: boolean;
+}
+
+export interface CachedSafeRally {
+  tick: number;
+  fleetSignature: number;
+  target: ShipState;
+  heading: number;
+  standoff: number;
+  memberCount: number;
+  distance: number;
+}
+
+export interface TeamCentroid {
+  enemySumX: number;
+  enemySumY: number;
+  enemyCount: number;
+  hasHostileDreadnought: boolean;
+  hasNonFighterEnemy: boolean;
+  enemyCombatSumX: number;
+  enemyCombatSumY: number;
+  enemyCombatCount: number;
+  capitalSumX: number;
+  capitalSumY: number;
+  capitalVx: number;
+  capitalVy: number;
+  capitalCount: number;
+  weaveCount: number;
+  skirmishLeaders: Map<ShipState["hullClass"], ShipState>;
+}
+
 /** Battle-local cadence and exact membership invalidation, including same-count replacements. */
 export class NavigationNeighborhoodCache {
   readonly separationGrid = new SeparationSpatialGrid();
   readonly neighborhoods = new WeakMap<ShipState, CachedNeighborhood>();
   readonly nonFighterTargets = new WeakMap<ShipState, CachedTargetDecision>();
+  readonly supportDecisions = new WeakMap<ShipState, CachedSupportDecision>();
+  readonly escortDecisions = new WeakMap<ShipState, CachedEscortDecision>();
+  readonly capitalIntentDecisions = new WeakMap<ShipState, CachedCapitalIntentDecision>();
+  readonly safeRallyCache = new Map<string, CachedSafeRally>();
   reusableContext?: NavigationContext;
   tick = 0;
   fleetSignature = 0;
@@ -204,6 +281,8 @@ export class NavigationContext {
   private readonly arrayPool: ShipState[][] = [];
   private readonly stringNumberMapPool: Map<string, number>[] = [];
   private readonly groupMapPool: Map<number, Map<string, number>>[] = [];
+  private readonly teamCentroids = new Map<number, TeamCentroid>();
+  private readonly teamCentroidPool: TeamCentroid[] = [];
 
   constructor(
     ships: ShipState[],
@@ -263,6 +342,11 @@ export class NavigationContext {
     this.clearAssignmentCounts(this.dogfightAssignments);
     this.wingCenters = undefined;
     this.wreckClusters.clear();
+    for (const centroid of this.teamCentroids.values()) {
+      centroid.skirmishLeaders.clear();
+      this.teamCentroidPool.push(centroid);
+    }
+    this.teamCentroids.clear();
 
     this.persistentCache = cache !== undefined;
     const resolvedCache = cache ?? new NavigationNeighborhoodCache();
@@ -509,6 +593,92 @@ export class NavigationContext {
       this.wreckClusters.set(key, cached);
     }
     return cached;
+  }
+
+  getTeamCentroid(team: number): TeamCentroid {
+    let centroid = this.teamCentroids.get(team);
+    if (centroid) return centroid;
+    centroid = this.teamCentroidPool.pop() ?? {
+      enemySumX: 0,
+      enemySumY: 0,
+      enemyCount: 0,
+      hasHostileDreadnought: false,
+      hasNonFighterEnemy: false,
+      enemyCombatSumX: 0,
+      enemyCombatSumY: 0,
+      enemyCombatCount: 0,
+      capitalSumX: 0,
+      capitalSumY: 0,
+      capitalVx: 0,
+      capitalVy: 0,
+      capitalCount: 0,
+      weaveCount: 0,
+      skirmishLeaders: new Map<ShipState["hullClass"], ShipState>(),
+    };
+    centroid.enemySumX = 0;
+    centroid.enemySumY = 0;
+    centroid.enemyCount = 0;
+    centroid.hasHostileDreadnought = false;
+    centroid.hasNonFighterEnemy = false;
+    centroid.enemyCombatSumX = 0;
+    centroid.enemyCombatSumY = 0;
+    centroid.enemyCombatCount = 0;
+    centroid.capitalSumX = 0;
+    centroid.capitalSumY = 0;
+    centroid.capitalVx = 0;
+    centroid.capitalVy = 0;
+    centroid.capitalCount = 0;
+    centroid.weaveCount = 0;
+    centroid.skirmishLeaders.clear();
+
+    const enemies = this.teamEnemies.get(team);
+    if (enemies) {
+      for (let i = 0; i < enemies.length; i++) {
+        const peer = enemies[i];
+        if (!peer.isAlive) continue;
+        centroid.enemySumX += peer.pos[0];
+        centroid.enemySumY += peer.pos[1];
+        centroid.enemyCount++;
+        centroid.hasHostileDreadnought ||= peer.hullClass === "dreadnought";
+        centroid.hasNonFighterEnemy ||=
+          !peer.isDocked && !peer.isDebris && peer.hullClass !== "strike_craft";
+        if (!peer.isDocked && !peer.isDebris && peer.team !== team) {
+          centroid.enemyCombatSumX += peer.pos[0];
+          centroid.enemyCombatSumY += peer.pos[1];
+          centroid.enemyCombatCount++;
+        }
+      }
+    }
+
+    const allies = this.teams.get(team);
+    if (allies) {
+      for (let i = 0; i < allies.length; i++) {
+        const peer = allies[i];
+        if (!peer.isAlive) continue;
+        if (peer.hullClass === "missile_frigate" && !centroid.skirmishLeaders.has(peer.hullClass)) {
+          centroid.skirmishLeaders.set(peer.hullClass, peer);
+        }
+        if (peer.hullClass === "dreadnought" || peer.hullClass === "battleship") {
+          centroid.weaveCount++;
+        }
+        if (
+          !peer.isDocked &&
+          !peer.isDebris &&
+          peer.team === team &&
+          (peer.hullClass === "battleship" ||
+            peer.hullClass === "dreadnought" ||
+            peer.hullClass === "cruiser")
+        ) {
+          centroid.capitalSumX += peer.pos[0];
+          centroid.capitalSumY += peer.pos[1];
+          centroid.capitalVx += peer.velocity[0];
+          centroid.capitalVy += peer.velocity[1];
+          centroid.capitalCount++;
+        }
+      }
+    }
+    this.teamCentroids.set(team, centroid);
+    return centroid;
   }
 }
 

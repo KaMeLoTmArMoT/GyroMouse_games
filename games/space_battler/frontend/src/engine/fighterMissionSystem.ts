@@ -27,7 +27,12 @@ import {
   vecScale,
   vecSub,
 } from "./math2d";
-import { type NavigationContext, navigationContext, prepareNavigationContext } from "./navigationContext";
+import {
+  type NavigationContext,
+  navigationContext,
+  prepareNavigationContext,
+  shipPhaseHash,
+} from "./navigationContext";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { fighterShieldWaypoint, fighterTacticalTick, findNavigationTarget } from "./shipNavigationSystem";
 import { flakThreatRadius } from "./shipProfiles";
@@ -39,6 +44,7 @@ const WING_SIZE = 4;
 export const WING_WAVE_DELAY = 1.7;
 const WING_RELAUNCH_DELAY = 0.25;
 const WING_RALLY_TOLERANCE = 65;
+const SAFE_RALLY_STAGGER = 4;
 
 export { swarmFlakFear };
 
@@ -346,13 +352,50 @@ export class FighterMissionSystem {
         wing.heading = fighterIngressHeading(Math.atan2(approach[1], approach[0]), wing.index);
       }
       if (!target) continue;
-      wing.rally = safeRally(
-        target,
-        wing.heading,
-        members,
-        navigation.teamEnemies.get(wing.team) ?? aliveShips,
-        FIGHTER_STANDOFF,
-      );
+      const rallyKey = `${wing.team}:${wing.groupId}:${wing.index}`;
+      const cachedRally = navigation.persistentCache
+        ? navigation.cache.safeRallyCache.get(rallyKey)
+        : undefined;
+      const refreshRally =
+        cachedRally &&
+        cachedRally.tick !== navigation.tick &&
+        (navigation.tick + shipPhaseHash(leader.id)) % SAFE_RALLY_STAGGER === 0;
+      if (
+        navigation.persistentCache &&
+        cachedRally &&
+        !refreshRally &&
+        navigation.tick - cachedRally.tick < SAFE_RALLY_STAGGER &&
+        cachedRally.fleetSignature === navigation.fleetSignature &&
+        cachedRally.target === target &&
+        isCombatAlive(target) &&
+        cachedRally.heading === wing.heading &&
+        cachedRally.standoff === FIGHTER_STANDOFF &&
+        cachedRally.memberCount === members.length
+      ) {
+        wing.rally = vecAdd(
+          target.pos,
+          vecScale(rotatePoint([-1, 0], wing.heading), cachedRally.distance),
+        );
+      } else {
+        wing.rally = safeRally(
+          target,
+          wing.heading,
+          members,
+          navigation.teamEnemies.get(wing.team) ?? aliveShips,
+          FIGHTER_STANDOFF,
+        );
+        if (navigation.persistentCache) {
+          navigation.cache.safeRallyCache.set(rallyKey, {
+            tick: navigation.tick,
+            fleetSignature: navigation.fleetSignature,
+            target,
+            heading: wing.heading,
+            standoff: FIGHTER_STANDOFF,
+            memberCount: members.length,
+            distance: vecDistance(target.pos, wing.rally),
+          });
+        }
+      }
       const healthy = members.filter(
         (ship) =>
           !this.needsCover(ship) &&

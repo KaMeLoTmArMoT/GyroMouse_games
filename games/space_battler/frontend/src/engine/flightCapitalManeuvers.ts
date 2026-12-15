@@ -39,7 +39,12 @@ import {
   vecScale,
   vecSub,
 } from "./math2d";
-import { distanceSquared, type NavigationContext, navigationContext } from "./navigationContext";
+import {
+  distanceSquared,
+  type NavigationContext,
+  navigationContext,
+  shipPhaseHash,
+} from "./navigationContext";
 import { isCapitalShip } from "./shieldGeometry";
 import { type CapitalFlightDoctrine, SHIP_DOCTRINES } from "./shipDoctrines";
 
@@ -306,38 +311,60 @@ function fleetBearing(
 
 export function carrierStandoffVelocity(ship: ShipState, ships: ShipState[]): Vector2 {
   const context = navigationContext(ships);
-  const enemies = (context?.teamEnemies.get(ship.team) ?? ships).filter(
-    (peer) => isCombatAlive(peer) && peer.team !== ship.team,
-  );
-  if (!enemies.length) return [0, 0];
-  const capitals = (context?.teams.get(ship.team) ?? ships).filter(
-    (peer) =>
-      isCombatAlive(peer) &&
-      peer.team === ship.team &&
-      ["battleship", "dreadnought", "cruiser"].includes(peer.hullClass),
-  );
-  const center = (peers: ShipState[]) =>
-    vecScale(
-      peers.reduce<Vector2>((sum, peer) => vecAdd(sum, peer.pos), [0, 0]),
-      1 / peers.length,
+  let enemyCenter: Vector2;
+  let anchor: Vector2;
+  let drift: Vector2;
+  let enemies: readonly ShipState[];
+  if (context) {
+    const centroid = context.getTeamCentroid(ship.team);
+    if (centroid.enemyCombatCount === 0) return [0, 0];
+    const invEnemy = 1 / centroid.enemyCombatCount;
+    enemyCenter = [centroid.enemyCombatSumX * invEnemy, centroid.enemyCombatSumY * invEnemy];
+    if (centroid.capitalCount > 0) {
+      const invCap = 1 / centroid.capitalCount;
+      anchor = [centroid.capitalSumX * invCap, centroid.capitalSumY * invCap];
+      drift = [centroid.capitalVx * invCap, centroid.capitalVy * invCap];
+    } else {
+      anchor = enemyCenter;
+      drift = [0, 0];
+    }
+    enemies = context.teamEnemies.get(ship.team) ?? ships;
+  } else {
+    const filteredEnemies = ships.filter(
+      (peer) => isCombatAlive(peer) && peer.team !== ship.team,
     );
-  const enemyCenter = center(enemies);
-  const anchor = capitals.length ? center(capitals) : enemyCenter;
-  const forward = vecNormalize(vecSub(enemyCenter, capitals.length ? anchor : ship.pos));
+    if (!filteredEnemies.length) return [0, 0];
+    const capitals = ships.filter(
+      (peer) =>
+        isCombatAlive(peer) &&
+        peer.team === ship.team &&
+        ["battleship", "dreadnought", "cruiser"].includes(peer.hullClass),
+    );
+    const center = (peers: ShipState[]) =>
+      vecScale(
+        peers.reduce<Vector2>((sum, peer) => vecAdd(sum, peer.pos), [0, 0]),
+        1 / peers.length,
+      );
+    enemyCenter = center(filteredEnemies);
+    anchor = capitals.length ? center(capitals) : enemyCenter;
+    drift = capitals.length
+      ? vecScale(
+          capitals.reduce<Vector2>((sum, peer) => vecAdd(sum, peer.velocity), [0, 0]),
+          1 / capitals.length,
+        )
+      : ([0, 0] as Vector2);
+    enemies = filteredEnemies;
+  }
+  const hasCapitals = context ? context.getTeamCentroid(ship.team).capitalCount > 0 : anchor !== enemyCenter;
+  const forward = vecNormalize(vecSub(enemyCenter, hasCapitals ? anchor : ship.pos));
   const direction: Vector2 =
     vecDistance([0, 0], forward) > 1e-6
       ? forward
       : [Math.cos(ship.heading), Math.sin(ship.heading)];
   const station = vecSub(anchor, vecScale(direction, 1400));
-  const drift = capitals.length
-    ? vecScale(
-        capitals.reduce<Vector2>((sum, peer) => vecAdd(sum, peer.velocity), [0, 0]),
-        1 / capitals.length,
-      )
-    : ([0, 0] as Vector2);
   let velocity = vecAdd(drift, vecScale(vecSub(station, ship.pos), 0.6));
   for (const enemy of enemies) {
-    if (!isCapitalShip(enemy)) continue;
+    if (!isCombatAlive(enemy) || enemy.team === ship.team || !isCapitalShip(enemy)) continue;
     const distance = vecDistance(ship.pos, enemy.pos);
     if (distance >= 1500) continue;
     const toward =
@@ -362,6 +389,7 @@ interface TeamCapitalStats {
 
 const teamCapitalStatsCache = new WeakMap<NavigationContext, Map<number, TeamCapitalStats>>();
 const missileTubesScratch: TurretMountState[] = [];
+const CAPITAL_INTENT_STAGGER = 4;
 
 function getTeamCapitalStats(context: NavigationContext, team: number): TeamCapitalStats {
   let byTeam = teamCapitalStatsCache.get(context);
@@ -371,23 +399,7 @@ function getTeamCapitalStats(context: NavigationContext, team: number): TeamCapi
   }
   let stats = byTeam.get(team);
   if (stats) return stats;
-  let enemySumX = 0;
-  let enemySumY = 0;
-  let enemyCount = 0;
-  let hasHostileDreadnought = false;
-  let hasNonFighterEnemy = false;
-  const enemies = context.teamEnemies.get(team);
-  if (enemies) {
-    for (let i = 0; i < enemies.length; i++) {
-      const peer = enemies[i];
-      if (!peer.isAlive) continue;
-      enemySumX += peer.pos[0];
-      enemySumY += peer.pos[1];
-      enemyCount++;
-      hasHostileDreadnought ||= peer.hullClass === "dreadnought";
-      hasNonFighterEnemy ||= !peer.isDocked && !peer.isDebris && peer.hullClass !== "strike_craft";
-    }
-  }
+  const centroid = context.getTeamCentroid(team);
   let weaveCount = 0;
   const skirmishLeaders = new Map<ShipState["hullClass"], ShipState>();
   const allies = context.teams.get(team);
@@ -405,11 +417,11 @@ function getTeamCapitalStats(context: NavigationContext, team: number): TeamCapi
     }
   }
   stats = {
-    enemySumX,
-    enemySumY,
-    enemyCount,
-    hasHostileDreadnought,
-    hasNonFighterEnemy,
+    enemySumX: centroid.enemySumX,
+    enemySumY: centroid.enemySumY,
+    enemyCount: centroid.enemyCount,
+    hasHostileDreadnought: centroid.hasHostileDreadnought,
+    hasNonFighterEnemy: centroid.hasNonFighterEnemy,
     weaveCount,
     skirmishLeaders,
   };
@@ -487,10 +499,30 @@ export function capitalIntent(
     flight.kind === "capital" || flight.kind === "skirmish"
       ? flight
       : (SHIP_DOCTRINES.cruiser.flight as CapitalFlightDoctrine);
-  const gun = primaryGun(ship, doctrine.primaryMount);
+  const damagedWeight = damageStandoffWeight(ship);
+  const cachedDecision = context?.persistentCache
+    ? context.cache.capitalIntentDecisions.get(ship)
+    : undefined;
+  const refreshDecision =
+    cachedDecision &&
+    cachedDecision.tick !== context!.tick &&
+    (context!.tick + shipPhaseHash(ship.id)) % CAPITAL_INTENT_STAGGER === 0;
+  const useCachedDecision = Boolean(
+    context?.persistentCache &&
+      cachedDecision &&
+      !refreshDecision &&
+      context.tick - cachedDecision.tick < CAPITAL_INTENT_STAGGER &&
+      cachedDecision.fleetSignature === context.fleetSignature &&
+      cachedDecision.target === target &&
+      isCombatAlive(target) &&
+      cachedDecision.orderPriority === order.priority &&
+      cachedDecision.orderStance === order.stance &&
+      cachedDecision.damagedWeight === damagedWeight,
+  );
+  const gun = useCachedDecision ? cachedDecision!.gun : primaryGun(ship, doctrine.primaryMount);
   const distance = Math.sqrt(dx * dx + dy * dy);
   const aimBearing = interceptBearing(ship, target, gun, dx, dy);
-  if (closeToKillTarget(ship, target) && damageStandoffWeight(ship) === 0) {
+  if (closeToKillTarget(ship, target) && damagedWeight === 0) {
     const clearance = ship.size + target.size + 120;
     const approach = StandoffApproachBlock(ship, target, clearance, 0, {
       ...doctrine.approach,
@@ -632,13 +664,35 @@ export function capitalIntent(
   }
   updateBroadsideManeuver(ship, target, gun, aimBearing, doctrine, dx, dy, distance);
   const side = ship.broadsideCycle?.side ?? 1;
-  const radius = Math.max(
-    standoffDistance(ship, target, gun, order, doctrine),
-    ship.hullClass === "battleship" && hasHostileDreadnought ? (gun?.weapon.range ?? 0) * 0.85 : 0,
-  );
-  const threshold = doctrine.standoffThreshold;
-  const standoffThreshold =
-    "distance" in threshold ? threshold.distance : radius + threshold.margin;
+  let radius: number;
+  let standoffThreshold: number;
+  if (useCachedDecision) {
+    radius = cachedDecision!.radius;
+    standoffThreshold = cachedDecision!.standoffThreshold;
+  } else {
+    radius = Math.max(
+      standoffDistance(ship, target, gun, order, doctrine),
+      ship.hullClass === "battleship" && hasHostileDreadnought ? (gun?.weapon.range ?? 0) * 0.85 : 0,
+    );
+    const threshold = doctrine.standoffThreshold;
+    standoffThreshold =
+      "distance" in threshold ? threshold.distance : radius + threshold.margin;
+    if (context?.persistentCache) {
+      context.cache.capitalIntentDecisions.set(ship, {
+        tick: context.tick,
+        fleetSignature: context.fleetSignature,
+        target,
+        orderPriority: order.priority,
+        orderStance: order.stance,
+        damagedWeight,
+        gun,
+        radius,
+        standoffThreshold,
+        hasHostileDreadnought,
+        hasNonFighterEnemy,
+      });
+    }
+  }
   const rangePhase = classifyRange(distance, standoffThreshold);
   const closing = rangePhase === "approach";
   const boundary = clamp((vecDistance([0, 0], ship.pos) - (ARENA_RADIUS - 200)) / 200, 0, 1);

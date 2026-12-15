@@ -17,7 +17,12 @@ import {
   vecScale,
   vecSub,
 } from "./math2d";
-import { antiKitePursuitLimit, distanceSquared, navigationContext } from "./navigationContext";
+import {
+  antiKitePursuitLimit,
+  distanceSquared,
+  navigationContext,
+  shipPhaseHash,
+} from "./navigationContext";
 import { activeShieldRadius, escortCapitalStandoff, isCapitalShip, isHeavyCapitalShip } from "./shieldGeometry";
 import { SHIP_DOCTRINES } from "./shipDoctrines";
 
@@ -43,7 +48,36 @@ export function orbitVelocity(ship: ShipState, target: ShipState, radius = 300):
   return vecAdd(vecScale(target.velocity, 0.35), approach.velocity);
 }
 
+const SUPPORT_CADENCE = 5;
+const ESCORT_CADENCE = 5;
+
 export function tenderRescueTarget(ship: ShipState, ships: ShipState[]): ShipState | undefined {
+  const context = navigationContext(ships);
+  if (context?.persistentCache) {
+    const cached = context.cache.supportDecisions.get(ship);
+    const refreshTick =
+      cached &&
+      cached.rescueTick !== context.tick &&
+      (context.tick + shipPhaseHash(ship.id)) % SUPPORT_CADENCE === 0;
+    const rt = cached?.rescueTarget;
+    if (
+      cached &&
+      !refreshTick &&
+      cached.rescueTick > 0 &&
+      context.tick - cached.rescueTick < SUPPORT_CADENCE &&
+      cached.fleetSignature === context.fleetSignature &&
+      (!rt ||
+        (context.byId.get(rt.id) === rt &&
+          isCombatAlive(rt) &&
+          rt.team === ship.team &&
+          ((isCapitalShip(rt) && rt.shieldCurrent < rt.shieldMax) ||
+            rt.shieldCurrent <= 0 ||
+            rt.hullCurrent < rt.hullMax ||
+            (rt.shieldDelayTimer > 0 && rt.shieldCurrent < rt.shieldMax * 0.4))))
+    ) {
+      return rt;
+    }
+  }
   let best: ShipState | undefined;
   let bestScore = -Infinity;
   let capital: ShipState | undefined;
@@ -98,7 +132,28 @@ export function tenderRescueTarget(ship: ShipState, ships: ShipState[]): ShipSta
       bestScore = score;
     }
   }
-  return capital ?? (hasCapital ? undefined : best);
+  const result = capital ?? (hasCapital ? undefined : best);
+  if (context?.persistentCache) {
+    const existing = context.cache.supportDecisions.get(ship);
+    if (existing) {
+      existing.fleetSignature = context.fleetSignature;
+      existing.rescueTick = context.tick;
+      existing.rescueTarget = result;
+    } else {
+      context.cache.supportDecisions.set(ship, {
+        tick: 0,
+        fleetSignature: context.fleetSignature,
+        rescueTick: context.tick,
+        rescueTarget: result,
+        anchor: undefined,
+        threat: undefined,
+        routeRisk: 0,
+        hasRescueTarget: false,
+        rescueTargetId: undefined,
+      });
+    }
+  }
+  return result;
 }
 
 /** Allocation-free exposure along the rendezvous segment. */
@@ -142,57 +197,115 @@ export function supportVelocity(
   if (doctrine.kind !== "support") return [0, 0];
   const context = navigationContext(ships);
   let anchor: ShipState | undefined = rescueTarget;
-  if (!anchor) {
-    const teamAllies = context?.teams.get(ship.team) ?? ships;
-    let bestIsCapital = false;
-    let bestIsFlagship = false;
-    let bestShieldDamaged = false;
-    let bestDist = Infinity;
-    for (let i = 0; i < teamAllies.length; i++) {
-      const peer = teamAllies[i];
-      if (
-        !isCombatAlive(peer) ||
-        peer.team !== ship.team ||
-        peer.id === ship.id ||
-        peer.hullClass === "tender" ||
-        (peer.hullClass === "strike_craft" && peer.shieldCurrent >= peer.shieldMax)
-      )
-        continue;
-      const peerIsCapital = isCapitalShip(peer);
-      if (!peerIsCapital) {
-        if (bestIsCapital) continue;
-        if (rescueRouteRisk(ship, peer, ships) >= 1.5) continue;
-      }
-      const peerIsFlagship = peer.id === ship.flagshipId;
-      const peerShieldDamaged = peer.shieldCurrent < peer.shieldMax;
-      const peerDist = vecDistance(ship.pos, peer.pos);
-      let better = !anchor;
-      if (!better && anchor) {
-        if (peerIsCapital !== bestIsCapital) better = peerIsCapital;
-        else if (peerIsFlagship !== bestIsFlagship) better = peerIsFlagship;
-        else if (peerShieldDamaged !== bestShieldDamaged) better = peerShieldDamaged;
-        else if (peerDist !== bestDist) better = peerDist < bestDist;
-        else better = compareById(peer, anchor) < 0;
-      }
-      if (better) {
-        anchor = peer;
-        bestIsCapital = peerIsCapital;
-        bestIsFlagship = peerIsFlagship;
-        bestShieldDamaged = peerShieldDamaged;
-        bestDist = peerDist;
-      }
+  let threat: ShipState | undefined;
+  let cachedRouteRisk: number | undefined;
+
+  if (context?.persistentCache) {
+    const cached = context.cache.supportDecisions.get(ship);
+    const refreshTick =
+      cached &&
+      cached.tick !== context.tick &&
+      (context.tick + shipPhaseHash(ship.id)) % SUPPORT_CADENCE === 0;
+    if (
+      cached &&
+      !refreshTick &&
+      cached.tick > 0 &&
+      context.tick - cached.tick < SUPPORT_CADENCE &&
+      cached.fleetSignature === context.fleetSignature &&
+      cached.hasRescueTarget === Boolean(rescueTarget) &&
+      cached.rescueTargetId === rescueTarget?.id &&
+      (!cached.anchor ||
+        (context.byId.get(cached.anchor.id) === cached.anchor &&
+          isCombatAlive(cached.anchor) &&
+          cached.anchor.team === ship.team)) &&
+      (!cached.threat ||
+        (context.byId.get(cached.threat.id) === cached.threat &&
+          cached.threat.isAlive &&
+          cached.threat.team !== ship.team))
+    ) {
+      anchor = rescueTarget ?? cached.anchor;
+      threat = cached.threat;
+      cachedRouteRisk = cached.routeRisk;
     }
   }
-  const teamEnemies = context?.teamEnemies.get(ship.team) ?? ships;
-  let threat: ShipState | undefined;
-  let threatDist = Infinity;
-  for (let i = 0; i < teamEnemies.length; i++) {
-    const peer = teamEnemies[i];
-    if (!peer.isAlive || peer.team === ship.team) continue;
-    const dist = vecDistance(ship.pos, peer.pos);
-    if (!threat || dist < threatDist || (dist === threatDist && compareById(peer, threat) < 0)) {
-      threat = peer;
-      threatDist = dist;
+
+  if (cachedRouteRisk === undefined) {
+    if (!anchor) {
+      const teamAllies = context?.teams.get(ship.team) ?? ships;
+      let bestIsCapital = false;
+      let bestIsFlagship = false;
+      let bestShieldDamaged = false;
+      let bestDist = Infinity;
+      for (let i = 0; i < teamAllies.length; i++) {
+        const peer = teamAllies[i];
+        if (
+          !isCombatAlive(peer) ||
+          peer.team !== ship.team ||
+          peer.id === ship.id ||
+          peer.hullClass === "tender" ||
+          (peer.hullClass === "strike_craft" && peer.shieldCurrent >= peer.shieldMax)
+        )
+          continue;
+        const peerIsCapital = isCapitalShip(peer);
+        if (!peerIsCapital) {
+          if (bestIsCapital) continue;
+          if (rescueRouteRisk(ship, peer, ships) >= 1.5) continue;
+        }
+        const peerIsFlagship = peer.id === ship.flagshipId;
+        const peerShieldDamaged = peer.shieldCurrent < peer.shieldMax;
+        const peerDist = vecDistance(ship.pos, peer.pos);
+        let better = !anchor;
+        if (!better && anchor) {
+          if (peerIsCapital !== bestIsCapital) better = peerIsCapital;
+          else if (peerIsFlagship !== bestIsFlagship) better = peerIsFlagship;
+          else if (peerShieldDamaged !== bestShieldDamaged) better = peerShieldDamaged;
+          else if (peerDist !== bestDist) better = peerDist < bestDist;
+          else better = compareById(peer, anchor) < 0;
+        }
+        if (better) {
+          anchor = peer;
+          bestIsCapital = peerIsCapital;
+          bestIsFlagship = peerIsFlagship;
+          bestShieldDamaged = peerShieldDamaged;
+          bestDist = peerDist;
+        }
+      }
+    }
+    const teamEnemies = context?.teamEnemies.get(ship.team) ?? ships;
+    let threatDist = Infinity;
+    for (let i = 0; i < teamEnemies.length; i++) {
+      const peer = teamEnemies[i];
+      if (!peer.isAlive || peer.team === ship.team) continue;
+      const dist = vecDistance(ship.pos, peer.pos);
+      if (!threat || dist < threatDist || (dist === threatDist && compareById(peer, threat) < 0)) {
+        threat = peer;
+        threatDist = dist;
+      }
+    }
+    cachedRouteRisk = anchor && isCapitalShip(anchor) ? rescueRouteRisk(ship, anchor, ships) : 0;
+    if (context?.persistentCache) {
+      const existing = context.cache.supportDecisions.get(ship);
+      if (existing) {
+        existing.tick = context.tick;
+        existing.fleetSignature = context.fleetSignature;
+        existing.anchor = anchor;
+        existing.threat = threat;
+        existing.routeRisk = cachedRouteRisk;
+        existing.hasRescueTarget = Boolean(rescueTarget);
+        existing.rescueTargetId = rescueTarget?.id;
+      } else {
+        context.cache.supportDecisions.set(ship, {
+          tick: context.tick,
+          fleetSignature: context.fleetSignature,
+          rescueTick: 0,
+          rescueTarget: undefined,
+          anchor,
+          threat,
+          routeRisk: cachedRouteRisk,
+          hasRescueTarget: Boolean(rescueTarget),
+          rescueTargetId: rescueTarget?.id,
+        });
+      }
     }
   }
   const isolated = !anchor;
@@ -203,7 +316,7 @@ export function supportVelocity(
     (rescueTarget ||
       damaged ||
       ship.shieldCurrent < ship.shieldMax ||
-      rescueRouteRisk(ship, anchor, ships) > 0)
+      cachedRouteRisk > 0)
   ) {
     ship.flagshipId = anchor.id;
     return formationVelocity(ship, anchor, tenderShieldShadowStation(ship, anchor, ships));
@@ -294,100 +407,161 @@ export function escortVelocity(
   const context = navigationContext(ships);
   const allies = context?.teams.get(ship.team) ?? ships;
   const enemies = context?.teamEnemies.get(ship.team) ?? ships;
-  if (
+  const flakEligible =
     ship.hullClass === "corvette" &&
     ship.shieldCurrent / Math.max(1, ship.shieldMax) >= 0.4 &&
     ship.turrets.some(
       (turret) => turret.weapon.weaponType === "point_defense" && turret.weapon.flak,
-    )
-  ) {
-    let capital: ShipState | undefined;
-    let threat: ShipState | undefined;
-    let bestDistance = Infinity;
-    let threatDistance = Infinity;
-    for (const ally of allies) {
-      if (
-        !isCombatAlive(ally) ||
-        ally.team !== ship.team ||
-        (ally.hullClass !== "carrier" &&
-          ally.hullClass !== "battleship" &&
-          ally.hullClass !== "dreadnought")
-      )
-        continue;
-      const dx = ship.pos[0] - ally.pos[0];
-      const dy = ship.pos[1] - ally.pos[1];
-      const distanceSquared = dx * dx + dy * dy;
-      if (distanceSquared > 1440000) continue;
-      const distance = Math.sqrt(distanceSquared);
-      if (distance > bestDistance) continue;
-      for (const enemy of enemies) {
-        if (!isCombatAlive(enemy) || enemy.team === ship.team || enemy.hullClass !== "strike_craft")
-          continue;
-        const proxX = ally.pos[0] - enemy.pos[0];
-        const proxY = ally.pos[1] - enemy.pos[1];
-        const proximitySquared = proxX * proxX + proxY * proxY;
-        if (proximitySquared > 810000) continue;
-        const proximity = Math.sqrt(proximitySquared);
+    );
+  let anchor: ShipState | undefined;
+  let cachedStandoff = 0;
+  let flakCapital: ShipState | undefined;
+  let flakThreat: ShipState | undefined;
+  let flakStandoff = 0;
+  let usedCache = false;
+
+  if (context?.persistentCache) {
+    const cached = context.cache.escortDecisions.get(ship);
+    const refreshTick =
+      cached &&
+      cached.tick !== context.tick &&
+      (context.tick + shipPhaseHash(ship.id)) % ESCORT_CADENCE === 0;
+    if (
+      cached &&
+      !refreshTick &&
+      context.tick - cached.tick < ESCORT_CADENCE &&
+      cached.fleetSignature === context.fleetSignature &&
+      cached.flakChecked === flakEligible &&
+      (!cached.flakCapital ||
+        (context.byId.get(cached.flakCapital.id) === cached.flakCapital &&
+          isCombatAlive(cached.flakCapital) &&
+          cached.flakCapital.team === ship.team)) &&
+      (!cached.flakThreat ||
+        (context.byId.get(cached.flakThreat.id) === cached.flakThreat &&
+          isCombatAlive(cached.flakThreat) &&
+          cached.flakThreat.team !== ship.team)) &&
+      (!cached.anchor ||
+        (context.byId.get(cached.anchor.id) === cached.anchor &&
+          isCombatAlive(cached.anchor) &&
+          cached.anchor.team === ship.team &&
+          isCapitalShip(cached.anchor)))
+    ) {
+      usedCache = true;
+      anchor = cached.anchor;
+      cachedStandoff = cached.standoff;
+      flakCapital = cached.flakCapital;
+      flakThreat = cached.flakThreat;
+      flakStandoff = cached.flakStandoff;
+    }
+  }
+
+  if (!usedCache) {
+    if (flakEligible) {
+      let bestDistance = Infinity;
+      let threatDistance = Infinity;
+      for (const ally of allies) {
         if (
-          distance < bestDistance ||
-          (distance === bestDistance &&
-            (proximity < threatDistance ||
-              (proximity === threatDistance && enemy.id < (threat?.id ?? "\uffff"))))
-        ) {
-          capital = ally;
-          threat = enemy;
-          bestDistance = distance;
-          threatDistance = proximity;
+          !isCombatAlive(ally) ||
+          ally.team !== ship.team ||
+          (ally.hullClass !== "carrier" &&
+            ally.hullClass !== "battleship" &&
+            ally.hullClass !== "dreadnought")
+        )
+          continue;
+        const dx = ship.pos[0] - ally.pos[0];
+        const dy = ship.pos[1] - ally.pos[1];
+        const distSq = dx * dx + dy * dy;
+        if (distSq > 1440000) continue;
+        const distance = Math.sqrt(distSq);
+        if (distance > bestDistance) continue;
+        for (const enemy of enemies) {
+          if (!isCombatAlive(enemy) || enemy.team === ship.team || enemy.hullClass !== "strike_craft")
+            continue;
+          const proxX = ally.pos[0] - enemy.pos[0];
+          const proxY = ally.pos[1] - enemy.pos[1];
+          const proximitySquared = proxX * proxX + proxY * proxY;
+          if (proximitySquared > 810000) continue;
+          const proximity = Math.sqrt(proximitySquared);
+          if (
+            distance < bestDistance ||
+            (distance === bestDistance &&
+              (proximity < threatDistance ||
+                (proximity === threatDistance && enemy.id < (flakThreat?.id ?? "\uffff"))))
+          ) {
+            flakCapital = ally;
+            flakThreat = enemy;
+            bestDistance = distance;
+            threatDistance = proximity;
+          }
         }
       }
+      if (flakCapital && flakThreat) {
+        flakStandoff = clamp(escortCapitalStandoff(ship, flakCapital), 300, 400);
+      }
     }
-    if (capital && threat) {
-      // Lead the incoming vector in the capital's frame, while keeping the screen tethered.
-      const predicted = vecAdd(
-        vecSub(threat.pos, capital.pos),
-        vecScale(vecSub(threat.velocity, capital.velocity), 2),
+    if (!flakCapital || !flakThreat) {
+      anchor = allies.find(
+        (s) =>
+          isCombatAlive(s) && s.team === ship.team && s.id === ship.flagshipId && isCapitalShip(s),
       );
-      const bearing =
-        vecDistance([0, 0], predicted) > 1e-6
-          ? vecNormalize(predicted)
-          : vecNormalize(vecSub(threat.pos, capital.pos));
-      const direction =
-        vecDistance([0, 0], bearing) > 1e-6
-          ? bearing
-          : ([Math.cos(capital.heading), Math.sin(capital.heading)] as Vector2);
-      const radius = clamp(escortCapitalStandoff(ship, capital), 300, 400);
-      const station = vecAdd(capital.pos, vecScale(direction, radius));
-      return limitVelocity(formationVelocity(ship, capital, station), ship.maxSpeed);
+      if (!anchor) {
+        flagshipCountsScratch.clear();
+        for (let i = 0; i < allies.length; i++) {
+          const peer = allies[i];
+          if (peer.flagshipId !== undefined) {
+            flagshipCountsScratch.set(
+              peer.flagshipId,
+              (flagshipCountsScratch.get(peer.flagshipId) ?? 0) + 1,
+            );
+          }
+        }
+        const candidateCapitals = context?.anchorsByTeam.get(ship.team) ?? allies;
+        let bestCount = Infinity;
+        for (let i = 0; i < candidateCapitals.length; i++) {
+          const s = candidateCapitals[i];
+          if (!isCombatAlive(s) || s.team !== ship.team || !isCapitalShip(s)) continue;
+          const count = flagshipCountsScratch.get(s.id) ?? 0;
+          if (!anchor || count < bestCount || (count === bestCount && compareById(s, anchor) < 0)) {
+            anchor = s;
+            bestCount = count;
+          }
+        }
+        ship.flagshipId = anchor?.id;
+      }
+      cachedStandoff = anchor ? escortCapitalStandoff(ship, anchor) : 0;
     }
+    if (context?.persistentCache) {
+      context.cache.escortDecisions.set(ship, {
+        tick: context.tick,
+        fleetSignature: context.fleetSignature,
+        anchor,
+        standoff: cachedStandoff,
+        flakChecked: flakEligible,
+        flakCapital,
+        flakThreat,
+        flakStandoff,
+      });
+    }
+  }
+
+  if (flakCapital && flakThreat) {
+    // Lead the incoming vector in the capital's frame, while keeping the screen tethered.
+    const predicted = vecAdd(
+      vecSub(flakThreat.pos, flakCapital.pos),
+      vecScale(vecSub(flakThreat.velocity, flakCapital.velocity), 2),
+    );
+    const bearing =
+      vecDistance([0, 0], predicted) > 1e-6
+        ? vecNormalize(predicted)
+        : vecNormalize(vecSub(flakThreat.pos, flakCapital.pos));
+    const direction =
+      vecDistance([0, 0], bearing) > 1e-6
+        ? bearing
+        : ([Math.cos(flakCapital.heading), Math.sin(flakCapital.heading)] as Vector2);
+    const station = vecAdd(flakCapital.pos, vecScale(direction, flakStandoff));
+    return limitVelocity(formationVelocity(ship, flakCapital, station), ship.maxSpeed);
   }
   if (target && !withinPursuitTheater(ship, target, ships)) target = null;
-  let anchor = allies.find(
-    (s) => isCombatAlive(s) && s.team === ship.team && s.id === ship.flagshipId && isCapitalShip(s),
-  );
-  if (!anchor) {
-    flagshipCountsScratch.clear();
-    for (let i = 0; i < allies.length; i++) {
-      const peer = allies[i];
-      if (peer.flagshipId !== undefined) {
-        flagshipCountsScratch.set(
-          peer.flagshipId,
-          (flagshipCountsScratch.get(peer.flagshipId) ?? 0) + 1,
-        );
-      }
-    }
-    const candidateCapitals = context?.anchorsByTeam.get(ship.team) ?? allies;
-    let bestCount = Infinity;
-    for (let i = 0; i < candidateCapitals.length; i++) {
-      const s = candidateCapitals[i];
-      if (!isCombatAlive(s) || s.team !== ship.team || !isCapitalShip(s)) continue;
-      const count = flagshipCountsScratch.get(s.id) ?? 0;
-      if (!anchor || count < bestCount || (count === bestCount && compareById(s, anchor) < 0)) {
-        anchor = s;
-        bestCount = count;
-      }
-    }
-    ship.flagshipId = anchor?.id;
-  }
   const pack = corvetteWolfpack(ship, ships);
   if (!anchor && !target) {
     const hunter = pack[0] ?? ship;
@@ -438,7 +612,7 @@ export function escortVelocity(
   const offset = vecAdd(vecScale(closeOffset, 1 - sortie), vecScale(screenOffset, sortie));
   const stationOffset = vecScale(
     vecNormalize(offset),
-    Math.max(vecDistance([0, 0], offset), escortCapitalStandoff(ship, anchor)),
+    Math.max(vecDistance([0, 0], offset), cachedStandoff),
   );
   const station = vecAdd(anchor.pos, rotatePoint(stationOffset, anchor.heading));
   const doctrine = SHIP_DOCTRINES[ship.hullClass].flight;
