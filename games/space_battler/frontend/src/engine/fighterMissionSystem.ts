@@ -81,6 +81,7 @@ export interface FighterWingVisual {
 }
 
 type MissionContext = Pick<ClientCombatSimulation, "timeElapsed" | "orders" | "projectiles"> &
+  Partial<Pick<ClientCombatSimulation, "mapObstacles">> &
   CrewContext;
 
 const EMPTY_FLAK: ShipState[] = [];
@@ -465,6 +466,7 @@ export class FighterMissionSystem {
             aliveShips,
             undefined,
             this.targetId(leader),
+            navigation,
           ) ??
           undefined;
         groupState.target = target;
@@ -928,7 +930,12 @@ export class FighterMissionSystem {
         this.maxObstacleRadiusTick !== navigation.tick ||
         this.maxObstacleRadiusSignature !== navigation.fleetSignature
       ) {
-        let computed = 800;
+        const noLargeObstacles =
+          !navigation.hasCapitalObstacles &&
+          navigation.corvettes.length === 0 &&
+          navigation.maxNonCapitalObstacleSize < 24 &&
+          (!this.context.mapObstacles || this.context.mapObstacles.length === 0);
+        let computed = noLargeObstacles ? FIGHTER_CLEARANCE + 24 : 800;
         const corvettes = navigation.hulls.get("corvette");
         if (corvettes) {
           for (let i = 0; i < corvettes.length; i++) {

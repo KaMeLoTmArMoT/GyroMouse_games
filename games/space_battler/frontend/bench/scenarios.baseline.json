@@ -2,7 +2,7 @@
   "version": 1,
   "ticks": 900,
   "passes": 3,
-  "generatedAt": "2026-12-15T14:58:19.682Z",
+  "generatedAt": "2026-12-15T15:08:38.624Z",
   "node": "v24.16.0",
   "cpu": "AMD Ryzen 7 7700 8-Core Processor              ",
   "scenarios": {
@@ -10,19 +10,19 @@
       "key": "A",
       "name": "Missiles & Fighters",
       "initialShips": 108,
-      "aliveEnd": 95,
+      "aliveEnd": 90,
       "maxProj": 77,
-      "avg": 1.4894,
-      "p50": 1.5187,
-      "p95": 2.1586,
-      "max": 3.3979,
+      "avg": 1.3453,
+      "p50": 1.3365,
+      "p95": 1.9098,
+      "max": 2.5293,
       "subPhasesMsPerTick": {
-        "nav.prepCtx": 0.0929,
-        "nav.shipNav": 0.3654,
-        "FighterSys": 0.2819,
-        "fc.acquire": 0.2589,
-        "col": 0.0912,
-        "proj": 0.0315
+        "nav.prepCtx": 0.0889,
+        "nav.shipNav": 0.3534,
+        "FighterSys": 0.2663,
+        "fc.acquire": 0.1931,
+        "col": 0.0897,
+        "proj": 0.0307
       }
     },
     "B": {
@@ -31,17 +31,17 @@
       "initialShips": 30,
       "aliveEnd": 30,
       "maxProj": 13,
-      "avg": 0.4166,
-      "p50": 0.4139,
-      "p95": 0.5015,
-      "max": 0.8882,
+      "avg": 0.4142,
+      "p50": 0.4043,
+      "p95": 0.5132,
+      "max": 0.9064,
       "subPhasesMsPerTick": {
-        "nav.prepCtx": 0.0445,
-        "nav.shipNav": 0.1865,
+        "nav.prepCtx": 0.0428,
+        "nav.shipNav": 0.1793,
         "FighterSys": 0.0012,
-        "fc.acquire": 0.0371,
-        "col": 0.0414,
-        "proj": 0.0073
+        "fc.acquire": 0.0358,
+        "col": 0.0413,
+        "proj": 0.0068
       }
     },
     "C": {
@@ -50,36 +50,36 @@
       "initialShips": 80,
       "aliveEnd": 58,
       "maxProj": 38,
-      "avg": 1.1396,
-      "p50": 1.1245,
-      "p95": 1.4005,
-      "max": 2.9267,
+      "avg": 1.0975,
+      "p50": 1.0918,
+      "p95": 1.3342,
+      "max": 2.3547,
       "subPhasesMsPerTick": {
-        "nav.prepCtx": 0.0823,
-        "nav.shipNav": 0.3686,
-        "FighterSys": 0.2053,
-        "fc.acquire": 0.1183,
-        "col": 0.0776,
-        "proj": 0.0216
+        "nav.prepCtx": 0.0789,
+        "nav.shipNav": 0.3512,
+        "FighterSys": 0.1963,
+        "fc.acquire": 0.1138,
+        "col": 0.0749,
+        "proj": 0.0222
       }
     },
     "D": {
       "key": "D",
       "name": "Mixed Large Fleet",
       "initialShips": 150,
-      "aliveEnd": 121,
+      "aliveEnd": 122,
       "maxProj": 55,
-      "avg": 3.074,
-      "p50": 3.1672,
-      "p95": 3.9899,
-      "max": 5.7097,
+      "avg": 2.8031,
+      "p50": 2.8682,
+      "p95": 3.5992,
+      "max": 4.8535,
       "subPhasesMsPerTick": {
-        "nav.prepCtx": 0.1736,
-        "nav.shipNav": 0.9612,
-        "FighterSys": 0.4984,
-        "fc.acquire": 0.4856,
-        "col": 0.1803,
-        "proj": 0.045
+        "nav.prepCtx": 0.1719,
+        "nav.shipNav": 0.955,
+        "FighterSys": 0.4833,
+        "fc.acquire": 0.3069,
+        "col": 0.1811,
+        "proj": 0.0428
       }
     }
   }

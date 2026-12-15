@@ -987,6 +987,88 @@ export function acquireMountTarget(
   }
 
   const navCtx = navigationContext(ships);
+  if (
+    ship.hullClass === "strike_craft" &&
+    !guided &&
+    weapon.weaponType !== "point_defense" &&
+    turret.currentTargetId &&
+    turret.currentTargetKind === "ship" &&
+    navCtx
+  ) {
+    const enemyCount = navCtx.teamEnemies.get(ship.team)?.length ?? ships.length;
+    const shipIndex =
+      navCtx.separationGrid.ships === ships
+        ? (navCtx.separationGrid.shipIndexByShip.get(ship) ?? 0)
+        : 0;
+    if (enemyCount > 48 && ((navCtx.tick + shipIndex) & 1) !== 0) {
+      const existingTarget = navCtx.byId.get(turret.currentTargetId);
+      if (
+        existingTarget &&
+        existingTarget.isAlive &&
+        !existingTarget.isDocked &&
+        !existingTarget.isDebris &&
+        existingTarget.team !== ship.team &&
+        (existingTarget.hullClass === "strike_craft" ||
+          (ship.fighterPhase === "attack" && existingTarget.id === primaryId))
+      ) {
+        const tx = existingTarget.pos[0];
+        const ty = existingTarget.pos[1];
+        const dxMuzzle = tx - muzzleX;
+        const dyMuzzle = ty - muzzleY;
+        if (
+          dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle <= rangeSq &&
+          inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq)
+        ) {
+          const role =
+            (existingTarget.id === primaryId ? 2 : 0) +
+            (existingTarget.hullClass === "strike_craft" ? 3 : 0);
+          evaluateAcquireScalar(
+            state,
+            muzzle,
+            muzzleX,
+            muzzleY,
+            ship.heading,
+            circular,
+            wrapped,
+            midCos,
+            midSin,
+            cosHalf,
+            cosHalfSq,
+            guided,
+            launchSpread,
+            turnRadius,
+            mapObstacles,
+            weapon,
+            lifetime,
+            trackingSpeed,
+            turret,
+            primaryId,
+            existingTarget,
+            "ship",
+            role,
+            0,
+            tx,
+            ty,
+            existingTarget.velocity[0],
+            existingTarget.velocity[1],
+          );
+          if (state.bestTarget === existingTarget) {
+            if (existingTarget.id !== primaryId) turret.sideTargetId = existingTarget.id;
+            return {
+              kind: "ship",
+              target: existingTarget,
+              aim:
+                weapon.projectileSpeed > 0
+                  ? [state.bestAimX, state.bestAimY]
+                  : existingTarget.pos,
+              score: state.bestScore,
+            };
+          }
+          resetAcquireEvalState();
+        }
+      }
+    }
+  }
   if (fireControlSoA.ships === ships && fireControlSoA.count === ships.length) {
     const { posX, posY, velX, velY, damagedPriority, teamCode, flags, count } = fireControlSoA;
     const shipTeam = ship.team;

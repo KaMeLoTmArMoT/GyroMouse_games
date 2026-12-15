@@ -161,12 +161,17 @@ export class SeparationSpatialGrid {
     const envelope = Math.max(ship.size, shieldEnvelopeRadius(ship));
     // Upper bounds of the existing pairwise capital/escort/envelope clearance and
     // L1 closing-speed early-out, including the escort's additional braking buffer.
-    const clearance = Math.max(
-      420,
-      220,
-      ship.size + this.maxSize + 90,
-      envelope + this.maxEnvelope + 30,
-    );
+    const clearance =
+      neighborhoodRadius !== undefined
+        ? 0
+        : ship.hullClass === "strike_craft"
+          ? envelope + this.maxEnvelope + 30
+          : Math.max(
+              420,
+              220,
+              ship.size + this.maxSize + 90,
+              envelope + this.maxEnvelope + 30,
+            );
     const closing =
       Math.abs(ship.velocity[0]) +
       this.maxVelocityX +

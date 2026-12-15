@@ -175,20 +175,23 @@ export function findNavigationTarget(
 ): ShipState | null {
   if (ship.hullClass === "strike_craft") {
     const decision = fighterDecisions.get(ship);
-    const ctx = navContext ?? navigationContext(aliveShips);
     if (
       decision &&
       decision.targetTick === decision.tick &&
       decision.wingTargetId === wingTargetId &&
       decision.target &&
-      (ctx
-        ? ctx.byId.get(decision.target.id) === decision.target
-        : aliveShips.includes(decision.target)) &&
       decision.target.team !== ship.team &&
-      isCombatAlive(decision.target) &&
-      withinPursuitTheater(ship, decision.target, aliveShips)
-    )
-      return decision.target;
+      isCombatAlive(decision.target)
+    ) {
+      const ctx = navContext ?? navigationContext(aliveShips);
+      if (
+        (ctx
+          ? ctx.byId.get(decision.target.id) === decision.target
+          : aliveShips.includes(decision.target)) &&
+        withinPursuitTheater(ship, decision.target, aliveShips)
+      )
+        return decision.target;
+    }
     const target = selectNavigationTarget(
       ship,
       order,
