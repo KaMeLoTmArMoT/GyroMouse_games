@@ -226,6 +226,24 @@ export class SeparationSpatialGrid {
     }
   }
 
+  /** Query all ships in cells overlapping the circle (posX, posY, radius). */
+  queryCoords(posX: number, posY: number, radius: number): void {
+    const padding = Math.max(1, radius) * Number.EPSILON * 8;
+    const minX = this.cell(posX - radius - padding);
+    const maxX = this.cell(posX + radius + padding);
+    const minY = this.cell(posY - radius - padding);
+    const maxY = this.cell(posY + radius + padding);
+    this.candidates.fill(0, 0, this.wordCount);
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const cell = y * this.width + x;
+        for (let index = this.heads[cell]; index !== -1; index = this.next[index]) {
+          this.candidates[index >>> 5] |= 1 << (index & 31);
+        }
+      }
+    }
+  }
+
   /** Ascending source indices preserve the full scan's exact floating-point addition order. */
   nextIndex(start: number): number {
     let word = start >>> 5;

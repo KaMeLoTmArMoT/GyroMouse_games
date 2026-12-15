@@ -276,6 +276,7 @@ export class NavigationContext {
   separationGrid!: SeparationSpatialGrid;
   projectileGrid!: ProjectileSpatialGrid;
   tick!: number;
+  tickEpoch = 0;
   fleetSignature!: number;
   hasCapitals = false;
   hasCapitalObstacles = false;
@@ -340,6 +341,7 @@ export class NavigationContext {
     cache?: NavigationNeighborhoodCache,
     activeWrecks?: ShipState[],
   ): void {
+    this.tickEpoch++;
     this.byId.clear();
     this.clearShipArrayMap(this.teams);
     this.clearShipArrayMap(this.teamEnemies);

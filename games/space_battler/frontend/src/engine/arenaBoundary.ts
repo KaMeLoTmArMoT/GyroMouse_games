@@ -2,7 +2,7 @@ import type { ShipState, Vector2 } from "../types/combat";
 import { inMountArc } from "./fireControl";
 import { limitVelocity } from "./flightBehaviors";
 import { clamp, normalizeAngle, vecAdd, vecDot, vecScale, vecSub } from "./math2d";
-import { navigationContext } from "./navigationContext";
+import { type NavigationContext, navigationContext } from "./navigationContext";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { HULL_PROFILES } from "./shipProfiles";
 
@@ -59,15 +59,34 @@ interface PrecomputedThreatTurret {
   circular: boolean;
 }
 
-interface ReturnThreat {
+interface CachedEnemyThreat {
   enemy: ShipState;
+  posX: number;
+  posY: number;
+  velX: number;
+  velY: number;
   speed: number;
-  reach: number;
-  clearanceSq: number;
+  enemyEnvelope: number;
+  maxTurretReach: number;
   capital: boolean;
   turretCount: number;
   turrets: PrecomputedThreatTurret[];
 }
+
+interface ReturnThreat {
+  cached: CachedEnemyThreat;
+  reach: number;
+  clearanceSq: number;
+  pathDistSq: number;
+}
+
+interface TickThreatCache {
+  epoch: number;
+  byShip: Map<ShipState, CachedEnemyThreat>;
+  entries: CachedEnemyThreat[];
+}
+
+const MAX_RETURN_THREATS = 16;
 
 const RETURN_HEADING_OFFSETS = [
   Math.PI / 6,
@@ -78,6 +97,8 @@ const RETURN_HEADING_OFFSETS = [
   -Math.PI / 2,
 ] as const;
 
+const tickThreatCaches = new WeakMap<NavigationContext, TickThreatCache>();
+const cachedThreatPool: CachedEnemyThreat[] = [];
 const returnThreatPool: ReturnThreat[] = [];
 const returnThreatsScratch: ReturnThreat[] = [];
 const legThreatsScratch: ReturnThreat[] = [];
@@ -89,6 +110,169 @@ const routeLegsScratch: Array<{ start: Vector2; velocity: Vector2; duration: num
   { start: [0, 0], velocity: [0, 0], duration: 0, speed: 0 },
   { start: [0, 0], velocity: [0, 0], duration: 0, speed: 0 },
 ];
+
+function buildCachedEnemyThreat(enemy: ShipState): CachedEnemyThreat {
+  const enemyEnvelope = shieldEnvelopeRadius(enemy);
+  const capital = isCapitalShip(enemy);
+  const turrets = enemy.turrets;
+  let maxTurretReach = 0;
+  for (let t = 0; t < turrets.length; t++) {
+    const turret = turrets[t];
+    const ox = turret.offset[0];
+    const oy = turret.offset[1];
+    const r =
+      Math.hypot(ox, oy) + turret.weapon.range + (turret.weapon.flak?.blastRadius ?? 0);
+    if (r > maxTurretReach) maxTurretReach = r;
+  }
+  const speed = Math.hypot(enemy.velocity[0], enemy.velocity[1]);
+  const cosH = Math.cos(enemy.heading);
+  const sinH = Math.sin(enemy.heading);
+  let entry = cachedThreatPool.pop();
+  if (entry) {
+    entry.enemy = enemy;
+    entry.posX = enemy.pos[0];
+    entry.posY = enemy.pos[1];
+    entry.velX = enemy.velocity[0];
+    entry.velY = enemy.velocity[1];
+    entry.speed = speed;
+    entry.enemyEnvelope = enemyEnvelope;
+    entry.maxTurretReach = maxTurretReach;
+    entry.capital = capital;
+    entry.turretCount = turrets.length;
+  } else {
+    entry = {
+      enemy,
+      posX: enemy.pos[0],
+      posY: enemy.pos[1],
+      velX: enemy.velocity[0],
+      velY: enemy.velocity[1],
+      speed,
+      enemyEnvelope,
+      maxTurretReach,
+      capital,
+      turretCount: turrets.length,
+      turrets: [],
+    };
+  }
+  for (let t = 0; t < turrets.length; t++) {
+    const turret = turrets[t];
+    const ox = turret.offset[0];
+    const oy = turret.offset[1];
+    const mountX = enemy.pos[0] + (ox * cosH - oy * sinH);
+    const mountY = enemy.pos[1] + (ox * sinH + oy * cosH);
+    const range = turret.weapon.range + (turret.weapon.flak?.blastRadius ?? 0);
+    const dps = turret.weapon.damage / (turret.weapon.cooldown || 1);
+    const circular = turret.baseArc[1] - turret.baseArc[0] >= Math.PI * 2 - 1e-6;
+    const pre = entry.turrets[t];
+    if (pre) {
+      pre.mountX = mountX;
+      pre.mountY = mountY;
+      pre.rangeSq = range * range;
+      pre.shieldDps = dps * turret.weapon.shieldMultiplier;
+      pre.hullDps = dps * turret.weapon.hullMultiplier;
+      pre.circular = circular;
+    } else {
+      entry.turrets.push({
+        mountX,
+        mountY,
+        rangeSq: range * range,
+        shieldDps: dps * turret.weapon.shieldMultiplier,
+        hullDps: dps * turret.weapon.hullMultiplier,
+        circular,
+      });
+    }
+  }
+  return entry;
+}
+
+function getTickThreatCache(navCtx: NavigationContext): TickThreatCache {
+  let cache = tickThreatCaches.get(navCtx);
+  if (!cache) {
+    cache = { epoch: navCtx.tickEpoch, byShip: new Map(), entries: [] };
+    tickThreatCaches.set(navCtx, cache);
+  } else if (cache.epoch !== navCtx.tickEpoch) {
+    cache.epoch = navCtx.tickEpoch;
+    cache.byShip.clear();
+    for (let i = 0; i < cache.entries.length; i++) {
+      cachedThreatPool.push(cache.entries[i]);
+    }
+    cache.entries.length = 0;
+  }
+  return cache;
+}
+
+function getCachedThreat(enemy: ShipState, tickCache: TickThreatCache | undefined): CachedEnemyThreat {
+  if (!tickCache) return buildCachedEnemyThreat(enemy);
+  let cached = tickCache.byShip.get(enemy);
+  if (!cached) {
+    cached = buildCachedEnemyThreat(enemy);
+    tickCache.byShip.set(enemy, cached);
+    tickCache.entries.push(cached);
+  }
+  return cached;
+}
+
+function considerReturnThreat(
+  returnThreats: ReturnThreat[],
+  cached: CachedEnemyThreat,
+  shipRadius: number,
+  px: number,
+  py: number,
+  midX: number,
+  midY: number,
+  maxRouteLength: number,
+  maxRouteTime: number,
+): void {
+  const clearance = cached.enemyEnvelope + shipRadius;
+  const reach = cached.capital
+    ? Math.max(clearance, cached.maxTurretReach)
+    : cached.maxTurretReach;
+  const cullBound = maxRouteLength + reach + cached.speed * maxRouteTime + 1;
+  const edx = cached.posX - px;
+  const edy = cached.posY - py;
+  if (edx * edx + edy * edy > cullBound * cullBound) return;
+  const clearanceSq = clearance * clearance;
+  const pdx = cached.posX - midX;
+  const pdy = cached.posY - midY;
+  const pathDistSq = pdx * pdx + pdy * pdy;
+  if (returnThreats.length < MAX_RETURN_THREATS) {
+    let entry = returnThreatPool.pop();
+    if (entry) {
+      entry.cached = cached;
+      entry.reach = reach;
+      entry.clearanceSq = clearanceSq;
+      entry.pathDistSq = pathDistSq;
+    } else {
+      entry = { cached, reach, clearanceSq, pathDistSq };
+    }
+    returnThreats.push(entry);
+    return;
+  }
+  let worstIdx = 0;
+  let worst = returnThreats[0];
+  for (let i = 1; i < returnThreats.length; i++) {
+    const cur = returnThreats[i];
+    if (
+      worst.cached.capital !== cur.cached.capital
+        ? !cur.cached.capital
+        : cur.pathDistSq > worst.pathDistSq
+    ) {
+      worst = cur;
+      worstIdx = i;
+    }
+  }
+  const better =
+    cached.capital !== worst.cached.capital
+      ? cached.capital
+      : pathDistSq < worst.pathDistSq;
+  if (better) {
+    const slot = returnThreats[worstIdx];
+    slot.cached = cached;
+    slot.reach = reach;
+    slot.clearanceSq = clearanceSq;
+    slot.pathDistSq = pathDistSq;
+  }
+}
 
 /** Compare a skirting leg followed by an inward return, including turning exposure. */
 function returnRouteCost(
@@ -175,9 +359,10 @@ function returnRouteCost(
     legThreats.length = 0;
     for (let i = 0; i < threats.length; i++) {
       const threat = threats[i];
-      const bound = routeRadius + threat.speed * halfTime + threat.reach;
-      const cdx = centerX - (threat.enemy.pos[0] + threat.enemy.velocity[0] * midTime);
-      const cdy = centerY - (threat.enemy.pos[1] + threat.enemy.velocity[1] * midTime);
+      const { cached, reach } = threat;
+      const bound = routeRadius + cached.speed * halfTime + reach;
+      const cdx = centerX - (cached.posX + cached.velX * midTime);
+      const cdy = centerY - (cached.posY + cached.velY * midTime);
       if (cdx * cdx + cdy * cdy <= bound * bound) {
         legThreats.push(threat);
       }
@@ -201,13 +386,23 @@ function returnRouteCost(
         damage += radHullStep * (step - shieldedTime);
       }
       for (let ti = 0; ti < legThreatCount; ti++) {
-        const { enemy, clearanceSq, capital, turretCount, turrets } = legThreats[ti];
-        const driftX = enemy.velocity[0] * time;
-        const driftY = enemy.velocity[1] * time;
+        const { cached, clearanceSq } = legThreats[ti];
+        const {
+          enemy,
+          posX: epx,
+          posY: epy,
+          velX: evx,
+          velY: evy,
+          capital,
+          turretCount,
+          turrets,
+        } = cached;
+        const driftX = evx * time;
+        const driftY = evy * time;
         // Hull/shield contact can kill light craft outright, regardless of the current gun arc.
         if (capital) {
-          const cdx = sampleX - (enemy.pos[0] + driftX);
-          const cdy = sampleY - (enemy.pos[1] + driftY);
+          const cdx = sampleX - (epx + driftX);
+          const cdy = sampleY - (epy + driftY);
           if (cdx * cdx + cdy * cdy < clearanceSq) damage += ship.hullMax * step;
         }
         const pointX = sampleX - driftX;
@@ -216,6 +411,7 @@ function returnRouteCost(
         pointScratch[1] = pointY;
         for (let t = 0; t < turretCount; t++) {
           const turret = turrets[t];
+          if (turret.shieldDps + turret.hullDps === 0) continue;
           const mdx = pointX - turret.mountX;
           const mdy = pointY - turret.mountY;
           if (mdx * mdx + mdy * mdy > turret.rangeSq) continue;
@@ -291,81 +487,69 @@ export function arenaVelocity(ship: ShipState, desired: Vector2, ships: ShipStat
   const maxReturnTime = Math.max(0, maxEndDist - ARENA_RADIUS + ship.size * 2) / ship.maxSpeed;
   const maxRouteTime = maxTurn + maxTravelTime + maxTurn + maxReturnTime;
   const maxRouteLength = ship.maxSpeed * (maxTravelTime + maxReturnTime);
-  const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
+  const navCtx = navigationContext(ships);
+  const enemies = navCtx?.teamEnemies.get(ship.team) ?? ships;
+  const tickCache = navCtx ? getTickThreatCache(navCtx) : undefined;
+  const grid = navCtx?.separationGrid.ships === ships ? navCtx.separationGrid : undefined;
+  const halfDist = Math.max(0, distance - ARENA_RADIUS + ship.size * 2) * 0.5;
+  const midX = px - (px / distance) * halfDist;
+  const midY = py - (py / distance) * halfDist;
   let hasLivingEnemy = false;
-  for (let i = 0; i < enemies.length; i++) {
-    const enemy = enemies[i];
-    if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team) continue;
-    hasLivingEnemy = true;
-    const clearance = shieldEnvelopeRadius(enemy) + shipRadius;
-    const capital = isCapitalShip(enemy);
-    let reach = capital ? clearance : 0;
-    const turrets = enemy.turrets;
-    for (let t = 0; t < turrets.length; t++) {
-      const turret = turrets[t];
-      const ox = turret.offset[0];
-      const oy = turret.offset[1];
-      const r =
-        Math.hypot(ox, oy) +
-        turret.weapon.range +
-        (turret.weapon.flak?.blastRadius ?? 0);
-      if (r > reach) reach = r;
-    }
-    const speed = Math.hypot(enemy.velocity[0], enemy.velocity[1]);
-    const cullBound = maxRouteLength + reach + speed * maxRouteTime + 1;
-    const edx = enemy.pos[0] - px;
-    const edy = enemy.pos[1] - py;
-    if (edx * edx + edy * edy > cullBound * cullBound) continue;
-    const cosH = Math.cos(enemy.heading);
-    const sinH = Math.sin(enemy.heading);
-    let entry = returnThreatPool.pop();
-    if (entry) {
-      entry.enemy = enemy;
-      entry.speed = speed;
-      entry.reach = reach;
-      entry.clearanceSq = clearance * clearance;
-      entry.capital = capital;
-      entry.turretCount = turrets.length;
-    } else {
-      entry = {
-        enemy,
-        speed,
-        reach,
-        clearanceSq: clearance * clearance,
-        capital,
-        turretCount: turrets.length,
-        turrets: [],
-      };
-    }
-    for (let t = 0; t < turrets.length; t++) {
-      const turret = turrets[t];
-      const ox = turret.offset[0];
-      const oy = turret.offset[1];
-      const mountX = enemy.pos[0] + (ox * cosH - oy * sinH);
-      const mountY = enemy.pos[1] + (ox * sinH + oy * cosH);
-      const range = turret.weapon.range + (turret.weapon.flak?.blastRadius ?? 0);
-      const dps = turret.weapon.damage / (turret.weapon.cooldown || 1);
-      const circular = turret.baseArc[1] - turret.baseArc[0] >= Math.PI * 2 - 1e-6;
-      const pre = entry.turrets[t];
-      if (pre) {
-        pre.mountX = mountX;
-        pre.mountY = mountY;
-        pre.rangeSq = range * range;
-        pre.shieldDps = dps * turret.weapon.shieldMultiplier;
-        pre.hullDps = dps * turret.weapon.hullMultiplier;
-        pre.circular = circular;
-      } else {
-        entry.turrets.push({
-          mountX,
-          mountY,
-          rangeSq: range * range,
-          shieldDps: dps * turret.weapon.shieldMultiplier,
-          hullDps: dps * turret.weapon.hullMultiplier,
-          circular,
-        });
+  if (grid && enemies.length > 32) {
+    hasLivingEnemy = enemies.length > 0;
+    const capitals = navCtx?.teamEnemyCapitals.get(ship.team);
+    if (capitals) {
+      for (let i = 0; i < capitals.length; i++) {
+        const enemy = capitals[i];
+        if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team)
+          continue;
+        considerReturnThreat(
+          returnThreats,
+          getCachedThreat(enemy, tickCache),
+          shipRadius,
+          px,
+          py,
+          midX,
+          midY,
+          maxRouteLength,
+          maxRouteTime,
+        );
       }
     }
-    returnThreats.push(entry);
+    grid.queryCoords(midX, midY, halfDist + 1000);
+    for (let i = grid.nextIndex(0); i < ships.length; i = grid.nextIndex(i + 1)) {
+      const enemy = ships[i];
+      if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team) continue;
+      if (capitals && isCapitalShip(enemy)) continue;
+      considerReturnThreat(
+        returnThreats,
+        getCachedThreat(enemy, tickCache),
+        shipRadius,
+        px,
+        py,
+        midX,
+        midY,
+        maxRouteLength,
+        maxRouteTime,
+      );
+    }
+  } else {
+    for (let i = 0; i < enemies.length; i++) {
+      const enemy = enemies[i];
+      if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team) continue;
+      hasLivingEnemy = true;
+      considerReturnThreat(
+        returnThreats,
+        getCachedThreat(enemy, tickCache),
+        shipRadius,
+        px,
+        py,
+        midX,
+        midY,
+        maxRouteLength,
+        maxRouteTime,
+      );
+    }
   }
   if (!hasLivingEnemy)
     return [Math.cos(heading) * ship.maxSpeed, Math.sin(heading) * ship.maxSpeed];

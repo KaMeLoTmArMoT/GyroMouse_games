@@ -995,18 +995,10 @@ export function acquireMountTarget(
     const isSpinalOrMissile = Boolean(turret.isSpinalGimbal) || guided;
     const notPointDefense = weapon.weaponType !== "point_defense";
     const enemyCount = navCtx?.teamEnemies.get(shipTeam)?.length ?? count;
-    const grid = navCtx?.separationGrid.ships === ships ? navCtx.separationGrid : undefined;
-    const useGrid = enemyCount > 48 && grid !== undefined && weapon.range <= 900;
-    if (useGrid) {
-      const muzzleReach = Math.hypot(turret.offset[0], turret.offset[1]);
-      grid.query(ship, weapon.range + muzzleReach + grid.maxObstacleBound());
-    }
+    const capCandidates = enemyCount > 48;
+    const maxCandidates = shipIsStrikeCraft ? 32 : 48;
     let evaluated = 0;
-    for (
-      let i = useGrid ? grid.nextIndex(0) : 0;
-      i < count;
-      i = useGrid ? grid.nextIndex(i + 1) : i + 1
-    ) {
+    for (let i = 0; i < count; i++) {
       const f = flags[i];
       if ((f & FC_FLAG_ELIGIBLE) === 0 || teamCode[i] === shipTeam) continue;
       const tx = posX[i];
@@ -1093,7 +1085,7 @@ export function acquireMountTarget(
         tvx,
         tvy,
       );
-      if (useGrid && ++evaluated >= 32) break;
+      if (capCandidates && ++evaluated >= maxCandidates) break;
     }
   } else {
     const enemies = navCtx?.teamEnemies.get(ship.team) ?? ships;
