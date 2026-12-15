@@ -28,9 +28,11 @@ import {
   withinPursuitTheater,
 } from "./flightControl";
 import type { RangePhase } from "./flightCycles";
+import { hostileFlakThreats, isCombatAlive } from "./flightThreats";
 import { HARMONIC_RANGE } from "./harmonicShieldSystem";
 import {
   clamp,
+  compareById,
   normalizeAngle,
   vecAdd,
   vecDistance,
@@ -55,26 +57,7 @@ import type { ClientCombatSimulation } from "./simulation";
 export const FLAK_DENIAL_RADIUS = CORVETTE_FLAK_THREAT_RADIUS - HULL_PROFILES.corvette.size * 3;
 export const FLAK_THREAT_RANGE = CORVETTE_FLAK_THREAT_RADIUS;
 
-export function hostileFlakThreats(ship: ShipState, ships: ShipState[]): ShipState[] {
-  const threats: ShipState[] = [];
-  const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
-  for (const enemy of enemies) {
-    if (
-      enemy.hullClass !== "corvette" ||
-      !enemy.isAlive ||
-      enemy.isDocked ||
-      enemy.isDebris ||
-      enemy.team === ship.team
-    )
-      continue;
-    const radius = flakThreatRadius(enemy);
-    if (radius <= 0) continue;
-    const dx = enemy.pos[0] - ship.pos[0];
-    const dy = enemy.pos[1] - ship.pos[1];
-    if (dx * dx + dy * dy <= radius * radius) threats.push(enemy);
-  }
-  return threats;
-}
+export { hostileFlakThreats };
 
 const fighterDecisions = new WeakMap<
   ShipState,
@@ -112,8 +95,7 @@ export function fighterTacticalTick(
       const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
       const thresholdSq = FLAK_THREAT_RANGE * FLAK_THREAT_RANGE;
       for (const enemy of enemies) {
-        if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team)
-          continue;
+        if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
         const dx = enemy.pos[0] - ship.pos[0];
         const dy = enemy.pos[1] - ship.pos[1];
         if (dx * dx + dy * dy <= thresholdSq) {
@@ -192,9 +174,7 @@ export function findNavigationTarget(
     decision.wingTargetId === wingTargetId &&
     decision.target &&
     aliveShips.includes(decision.target) &&
-    decision.target.isAlive &&
-    !decision.target.isDocked &&
-    !decision.target.isDebris &&
+    isCombatAlive(decision.target) &&
     withinPursuitTheater(ship, decision.target, aliveShips)
   )
     return decision.target;
@@ -235,13 +215,7 @@ function selectNavigationTarget(
   let hasNonFighterEnemy = false;
   if (!fighter && ship.hullClass !== "corvette") {
     for (const enemy of enemies) {
-      if (
-        enemy.team !== ship.team &&
-        enemy.isAlive &&
-        !enemy.isDocked &&
-        !enemy.isDebris &&
-        enemy.hullClass !== "strike_craft"
-      ) {
+      if (enemy.team !== ship.team && isCombatAlive(enemy) && enemy.hullClass !== "strike_craft") {
         hasNonFighterEnemy = true;
         break;
       }
@@ -299,10 +273,11 @@ function selectNavigationTarget(
   let previous: ShipState | null = null;
   let previousScore = -Infinity;
   let previousDistanceSquared = Infinity;
-  const anchor =
-    order.priority === "screen_and_defend"
-      ? (aliveShips.find((s) => s.id === ship.flagshipId && s.isAlive) ?? ship)
-      : ship;
+  const flagship =
+    order.priority === "screen_and_defend" && ship.flagshipId
+      ? (context?.byId.get(ship.flagshipId) ?? aliveShips.find((s) => s.id === ship.flagshipId))
+      : undefined;
+  const anchor = flagship?.isAlive ? flagship : ship;
   for (const enemy of enemies) {
     if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
     if (fighter && hasSafeTarget && !safeNavigationTarget(enemy, aliveShips, context)) continue;
@@ -312,9 +287,7 @@ function selectNavigationTarget(
       for (const peer of aliveShips) {
         if (
           peer.id !== ship.id &&
-          peer.isAlive &&
-          !peer.isDocked &&
-          !peer.isDebris &&
+          isCombatAlive(peer) &&
           peer.team === ship.team &&
           peer.groupId === ship.groupId &&
           peer.navigationTargetId === enemy.id
@@ -347,7 +320,7 @@ function selectNavigationTarget(
               (distanceSquared < localDistanceSquared ||
                 (distanceSquared === localDistanceSquared &&
                   localBest &&
-                  enemy.id.localeCompare(localBest.id) < 0))))
+                  compareById(enemy, localBest) < 0))))
         ) {
           localBest = enemy;
           localRank = rank;
@@ -436,9 +409,7 @@ function navigationCandidate(
   hasNonFighterEnemy: boolean,
 ): boolean {
   return (
-    enemy.isAlive &&
-    !enemy.isDocked &&
-    !enemy.isDebris &&
+    isCombatAlive(enemy) &&
     enemy.team !== ship.team &&
     withinPursuitTheater(ship, enemy, ships, hasNonFighterEnemy)
   );
@@ -466,9 +437,7 @@ function safeNavigationTarget(
   let threats = 0;
   for (const flak of ships) {
     if (
-      flak.isAlive &&
-      !flak.isDocked &&
-      !flak.isDebris &&
+      isCombatAlive(flak) &&
       flak.team === enemy.team &&
       flak.hullClass === "corvette" &&
       flakThreatRadius(flak) > 0 &&
@@ -597,7 +566,7 @@ export function updateShipNavigation(
     }
   } else if (
     brokePursuit ||
-    aliveShips.some(
+    (navigationContext(aliveShips)?.teamEnemies.get(ship.team) ?? aliveShips).some(
       (enemy) =>
         enemy.team !== ship.team &&
         enemy.isAlive &&
@@ -617,14 +586,8 @@ export function updateShipNavigation(
   ) {
     let tender: ShipState | undefined;
     let bestScore = -Infinity;
-    for (const peer of aliveShips) {
-      if (
-        !peer.isAlive ||
-        peer.isDocked ||
-        peer.isDebris ||
-        peer.team !== ship.team ||
-        peer.hullClass !== "tender"
-      )
+    for (const peer of navigationContext(aliveShips)?.hulls.get("tender") ?? aliveShips) {
+      if (!isCombatAlive(peer) || peer.team !== ship.team || peer.hullClass !== "tender")
         continue;
       const risk = rescueRouteRisk(ship, peer, aliveShips);
       if (risk >= 1.5) continue;

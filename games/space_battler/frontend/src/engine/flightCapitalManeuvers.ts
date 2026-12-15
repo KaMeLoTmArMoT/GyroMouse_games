@@ -1,0 +1,697 @@
+import type {
+  GroupOrder,
+  ProjectileState,
+  ShipState,
+  TurretMountState,
+  Vector2,
+} from "../types/combat";
+import { ARENA_RADIUS, arenaAnticipation, arenaVelocity } from "./arenaBoundary";
+import {
+  closeToKillTarget,
+  damagedTargetPriority,
+  interceptTime,
+  mountPosition,
+  squadFocusPriority,
+} from "./fireControl";
+import {
+  BroadsideWeaveBlock,
+  calculateSeparation,
+  clampLateralVelocity,
+  type FlightIntent,
+  HitAndRunSkirmishBlock,
+  limitVelocity,
+  OrdnanceAvoidanceBlock,
+  StandoffApproachBlock,
+  salvoReload,
+} from "./flightBehaviors";
+import { classifyRange, reduceBroadsideCycle, reduceSkirmishCycle } from "./flightCycles";
+import { fleetReturnVelocity, withinPursuitTheater } from "./flightSupportEscort";
+import { isCombatAlive } from "./flightThreats";
+import {
+  clamp,
+  compareById,
+  normalizeAngle,
+  rotatePoint,
+  vecAdd,
+  vecDistance,
+  vecDot,
+  vecNormalize,
+  vecScale,
+  vecSub,
+} from "./math2d";
+import { distanceSquared, navigationContext } from "./navigationContext";
+import { isCapitalShip } from "./shieldGeometry";
+import { type CapitalFlightDoctrine, SHIP_DOCTRINES } from "./shipDoctrines";
+
+export const FIGHTER_DISPERSAL_RADIUS = 200;
+
+export function fighterIngressHeading(bearing: number, wingIndex: number): number {
+  const flank = [0, 1, -1][wingIndex % 3];
+  return normalizeAngle(bearing + (flank * 40 * Math.PI) / 180);
+}
+
+// Sample wing density at echelon centers so every wingmate receives the same soft push.
+// Short-range hull separation still handles individual craft without breaking the echelon.
+export function fighterDispersal(ship: ShipState, ships: ShipState[]): Vector2 {
+  if (ship.hullClass !== "strike_craft") return [0, 0];
+  const key = (craft: ShipState) => `${craft.groupId}:${craft.wingIndex ?? "unassigned"}`;
+  const wings = new Map<string, { sum: Vector2; count: number }>();
+  for (const peer of ships) {
+    if (!peer.isAlive || peer.team !== ship.team || peer.hullClass !== "strike_craft") continue;
+    const wingKey = key(peer);
+    const wing = wings.get(wingKey) ?? { sum: [0, 0], count: 0 };
+    wing.sum = vecAdd(wing.sum, peer.pos);
+    wing.count++;
+    wings.set(wingKey, wing);
+  }
+  const ownKey = key(ship);
+  const own = wings.get(ownKey);
+  if (!own) return [0, 0];
+  const center = vecScale(own.sum, 1 / own.count);
+  let repulsion: Vector2 = [0, 0];
+  for (const [wingKey, wing] of wings) {
+    if (wingKey === ownKey) continue;
+    const delta = vecSub(center, vecScale(wing.sum, 1 / wing.count));
+    const distance = vecDistance([0, 0], delta);
+    if (distance >= FIGHTER_DISPERSAL_RADIUS) continue;
+    const away: Vector2 =
+      distance > 1e-6 ? vecScale(delta, 1 / distance) : [0, ownKey < wingKey ? -1 : 1];
+    const falloff = (1 - distance / FIGHTER_DISPERSAL_RADIUS) ** 2;
+    repulsion = vecAdd(repulsion, vecScale(away, ship.maxSpeed * 0.8 * falloff));
+  }
+  return limitVelocity(repulsion, ship.maxSpeed);
+}
+
+function damageStandoffWeight(ship: ShipState): number {
+  const shield = ship.shieldCurrent / Math.max(1, ship.shieldMax);
+  const hull = ship.hullCurrent / Math.max(1, ship.hullMax);
+  return shield <= 0 || hull < 0.4 ? 1 : 0;
+}
+
+// Predict shared corridors before hull separation must brake a head-on encounter.
+function skirmishSpacing(ship: ShipState, ships: ShipState[]): Vector2 {
+  let spacing: Vector2 = [0, 0];
+  for (const peer of ships) {
+    if (!peer.isAlive || peer.id === ship.id || peer.hullClass === "strike_craft") continue;
+    const delta = vecSub(peer.pos, ship.pos);
+    const distance = vecDistance([0, 0], delta);
+    if (distance < 1e-6 || distance > 600) continue;
+    const direction = vecScale(delta, 1 / distance);
+    const relative = vecSub(peer.velocity, ship.velocity);
+    const arrival = clamp(-vecDot(delta, relative) / Math.max(1, vecDot(relative, relative)), 0, 3);
+    const clearance = ship.size + peer.size + 100;
+    const miss = vecDistance([0, 0], vecAdd(delta, vecScale(relative, arrival)));
+    if (peer.team === ship.team) {
+      if (distance < clearance * 2)
+        spacing = vecSub(
+          spacing,
+          vecScale(direction, ship.maxSpeed * 0.4 * (1 - distance / (clearance * 2))),
+        );
+    } else if (arrival > 0 && miss < clearance) {
+      // Reciprocal bearings produce opposite world-space offsets: both pass to their right.
+      spacing = vecAdd(
+        spacing,
+        vecScale([-direction[1], direction[0]], ship.maxSpeed * 0.5 * (1 - miss / clearance)),
+      );
+    }
+  }
+  return spacing;
+}
+
+function defensiveStandoff(
+  ship: ShipState,
+  ships: ShipState[],
+  velocity: Vector2,
+  radius: number,
+  finishingTarget?: ShipState,
+): Vector2 {
+  const damaged = damageStandoffWeight(ship) > 0;
+  let correctedX = velocity[0];
+  let correctedY = velocity[1];
+  let changed = false;
+  for (const enemy of navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships) {
+    // Fighter runs already manage their own clearance; capitals must not chase their
+    // rapidly changing bearings with full-speed defensive translation.
+    if (
+      !enemy.isAlive ||
+      enemy === finishingTarget ||
+      enemy.team === ship.team ||
+      enemy.hullClass === "strike_craft" ||
+      (!damaged && !isCapitalShip(enemy))
+    )
+      continue;
+    const dx = ship.pos[0] - enemy.pos[0];
+    const dy = ship.pos[1] - enemy.pos[1];
+    // Prediction uses actual momentum, not the progressively projected desired velocity.
+    const dvx = ship.velocity[0] - enemy.velocity[0];
+    const dvy = ship.velocity[1] - enemy.velocity[1];
+    const longRange = ship.hullClass === "battleship" && enemy.hullClass === "dreadnought";
+    const minimum = damaged || longRange ? radius : 500;
+    const relativeSpeedBound = Math.abs(dvx) + Math.abs(dvy);
+    const bound =
+      minimum + (relativeSpeedBound * relativeSpeedBound) / 220 + 0.5 * relativeSpeedBound + 1e-6;
+    const distanceSquared = dx * dx + dy * dy;
+    if (distanceSquared >= bound * bound) continue;
+    const distance = Math.sqrt(distanceSquared);
+    if (distance < 1e-6) continue;
+    const inverseDistance = 1 / distance;
+    const towardX = (enemy.pos[0] - ship.pos[0]) * inverseDistance;
+    const towardY = (enemy.pos[1] - ship.pos[1]) * inverseDistance;
+    const closing = Math.max(0, dvx * towardX + dvy * towardY);
+    const predictedDistance = distance - closing * (closing / 220 + 0.5);
+    if (predictedDistance >= minimum) continue;
+    const retreat = clamp((minimum - predictedDistance) * 0.7, 0, ship.maxSpeed * 0.65);
+    const inward = correctedX * towardX + correctedY * towardY;
+    if (inward > -retreat) {
+      correctedX -= towardX * (inward + retreat);
+      correctedY -= towardY * (inward + retreat);
+      changed = true;
+    }
+  }
+  return changed ? [correctedX, correctedY] : velocity;
+}
+
+export function spinalEscape(
+  ship: ShipState,
+  ships: ShipState[],
+  projectiles: ProjectileState[],
+  time: number,
+): Vector2 {
+  return OrdnanceAvoidanceBlock(ship, projectiles, ships, time);
+}
+
+function primaryGun(ship: ShipState, mount: "spinal" | "missile"): TurretMountState | undefined {
+  return ship.turrets.find((t) =>
+    mount === "spinal" ? t.isSpinalGimbal : t.weapon.weaponType === "missile",
+  );
+}
+
+function interceptBearing(
+  ship: ShipState,
+  target: ShipState,
+  gun: TurretMountState | undefined,
+  dx: number,
+  dy: number,
+): number {
+  let aimX = dx;
+  let aimY = dy;
+  if (gun) {
+    const intercept = interceptTime(
+      vecSub(target.pos, mountPosition(ship, gun)),
+      target.velocity,
+      gun.weapon.projectileSpeed,
+    );
+    if (intercept !== null) {
+      aimX = target.pos[0] + target.velocity[0] * intercept - ship.pos[0];
+      aimY = target.pos[1] + target.velocity[1] * intercept - ship.pos[1];
+    }
+  }
+  return Math.atan2(aimY, aimX);
+}
+
+function updateBroadsideManeuver(
+  ship: ShipState,
+  target: ShipState,
+  gun: TurretMountState | undefined,
+  aimBearing: number,
+  doctrine: CapitalFlightDoctrine,
+  dx: number,
+  dy: number,
+  distance: number,
+): void {
+  const returnTime =
+    Math.abs(normalizeAngle(aimBearing - ship.heading)) / Math.max(ship.turnRate, 0.01);
+  const relativeX = target.velocity[0] - ship.velocity[0];
+  const relativeY = target.velocity[1] - ship.velocity[1];
+  const bearingRate = Math.abs(dx * relativeY - dy * relativeX) / Math.max(1, distance * distance);
+  const slot = Number(ship.id.split("_").at(-1)) || 0;
+  const initialSide = ship.broadsideSide ?? (slot % 2 === 0 ? 1 : -1);
+  // Import legacy capital state once, then expose reducer output to existing callers.
+  const previous =
+    ship.broadsideCycle ??
+    (ship.maneuverTargetId
+      ? {
+          phase: ship.capitalManeuver ?? "bow_acquire",
+          targetId: ship.maneuverTargetId,
+          side: initialSide,
+          lastShot: ship.lastManeuverShot,
+        }
+      : undefined);
+  const cycle = reduceBroadsideCycle(previous, {
+    targetId: target.id,
+    initialSide,
+    lastShot: gun?.lastFiredTime,
+    cooldown: gun?.cooldownTimer ?? 0,
+    reacquireTime: returnTime + 0.25 + bearingRate * 2,
+    alternateAfterShot: doctrine.broadside.alternateAfterShot,
+  });
+  ship.broadsideCycle = cycle;
+  ship.capitalManeuver = cycle.phase;
+  ship.maneuverTargetId = cycle.targetId;
+  ship.broadsideSide = cycle.side;
+  ship.lastManeuverShot = cycle.lastShot;
+}
+
+function standoffDistance(
+  ship: ShipState,
+  target: ShipState,
+  gun: TurretMountState | undefined,
+  order: GroupOrder,
+  doctrine: CapitalFlightDoctrine,
+): number {
+  let offensiveRange = 0;
+  let secondaryRange = 0;
+  for (const turret of ship.turrets) {
+    if (turret.weapon.weaponType === "point_defense") continue;
+    offensiveRange = Math.max(offensiveRange, turret.weapon.range);
+    if (turret !== gun) secondaryRange = Math.max(secondaryRange, turret.weapon.range);
+  }
+  const primaryRange = gun?.weapon.range ?? (ship.hullClass === "carrier" ? 1140 : offensiveRange);
+  secondaryRange ||= primaryRange;
+  const nominal =
+    order.stance === "max_range"
+      ? Math.min(primaryRange * 0.85, 1500)
+      : order.stance === "brawl"
+        ? doctrine.brawlDistance
+        : Math.min(secondaryRange * 0.9, doctrine.optimalDistanceLimit);
+  const shieldRatio = ship.shieldCurrent / Math.max(1, ship.shieldMax);
+  // Keep both weapon roles in range during defensive broadsides.
+  return Math.max(
+    nominal +
+      (order.stance === "optimal_range" ? 60 * clamp((0.35 - shieldRatio) / 0.35, 0, 1) : 0),
+    target.hullClass === "strike_craft" ? 0 : secondaryRange * 0.9 * damageStandoffWeight(ship),
+  );
+}
+
+function fleetBearing(
+  ship: ShipState,
+  target: ShipState,
+  sumX: number,
+  sumY: number,
+  count: number,
+): number {
+  const inverseCount = count ? 1 / count : 0;
+  const centerX = count ? sumX * inverseCount : target.pos[0];
+  const centerY = count ? sumY * inverseCount : target.pos[1];
+  return Math.atan2(centerY - ship.pos[1], centerX - ship.pos[0]);
+}
+
+export function carrierStandoffVelocity(ship: ShipState, ships: ShipState[]): Vector2 {
+  const context = navigationContext(ships);
+  const enemies = (context?.teamEnemies.get(ship.team) ?? ships).filter(
+    (peer) => isCombatAlive(peer) && peer.team !== ship.team,
+  );
+  if (!enemies.length) return [0, 0];
+  const capitals = (context?.teams.get(ship.team) ?? ships).filter(
+    (peer) =>
+      isCombatAlive(peer) &&
+      peer.team === ship.team &&
+      ["battleship", "dreadnought", "cruiser"].includes(peer.hullClass),
+  );
+  const center = (peers: ShipState[]) =>
+    vecScale(
+      peers.reduce<Vector2>((sum, peer) => vecAdd(sum, peer.pos), [0, 0]),
+      1 / peers.length,
+    );
+  const enemyCenter = center(enemies);
+  const anchor = capitals.length ? center(capitals) : enemyCenter;
+  const forward = vecNormalize(vecSub(enemyCenter, capitals.length ? anchor : ship.pos));
+  const direction: Vector2 =
+    vecDistance([0, 0], forward) > 1e-6
+      ? forward
+      : [Math.cos(ship.heading), Math.sin(ship.heading)];
+  const station = vecSub(anchor, vecScale(direction, 1400));
+  const drift = capitals.length
+    ? vecScale(
+        capitals.reduce<Vector2>((sum, peer) => vecAdd(sum, peer.velocity), [0, 0]),
+        1 / capitals.length,
+      )
+    : ([0, 0] as Vector2);
+  let velocity = vecAdd(drift, vecScale(vecSub(station, ship.pos), 0.6));
+  for (const enemy of enemies) {
+    if (!isCapitalShip(enemy)) continue;
+    const distance = vecDistance(ship.pos, enemy.pos);
+    if (distance >= 1500) continue;
+    const toward =
+      distance > 1e-6 ? vecScale(vecSub(enemy.pos, ship.pos), 1 / distance) : direction;
+    const retreatSpeed = Math.min(ship.maxSpeed, Math.max(0, (1400 - distance) * 0.8));
+    const closing = vecDot(vecSub(velocity, enemy.velocity), toward);
+    if (closing > -retreatSpeed)
+      velocity = vecSub(velocity, vecScale(toward, closing + retreatSpeed));
+  }
+  return limitVelocity(vecAdd(velocity, calculateSeparation(ship, ships)), ship.maxSpeed);
+}
+
+export function capitalIntent(
+  ship: ShipState,
+  target: ShipState,
+  ships: ShipState[],
+  order: GroupOrder,
+  time = 0,
+  projectiles: ProjectileState[] = [],
+): FlightIntent {
+  const flight = SHIP_DOCTRINES[ship.hullClass].flight;
+  let hasHostileDreadnought = false;
+  let hasNonFighterEnemy = false;
+  let formationWeaveCount = 0;
+  let leader: ShipState | undefined;
+  let enemySumX = 0;
+  let enemySumY = 0;
+  let enemyCount = 0;
+  for (const peer of ships) {
+    if (!peer.isAlive) continue;
+    if (peer.team !== ship.team) {
+      // Bearing includes docked/debris enemies; pursuit's presence predicate does not.
+      enemySumX += peer.pos[0];
+      enemySumY += peer.pos[1];
+      enemyCount++;
+      hasHostileDreadnought ||= peer.hullClass === "dreadnought";
+      hasNonFighterEnemy ||= !peer.isDocked && !peer.isDebris && peer.hullClass !== "strike_craft";
+      continue;
+    }
+    if (
+      flight.kind === "skirmish" &&
+      peer.hullClass === ship.hullClass &&
+      (!leader || compareById(peer, leader) < 0)
+    )
+      leader = peer;
+    const peerDoctrine = SHIP_DOCTRINES[peer.hullClass].flight;
+    if (peer.id !== ship.id && peerDoctrine.kind === "capital" && peerDoctrine.formationWeave)
+      formationWeaveCount++;
+  }
+  if (!withinPursuitTheater(ship, target, ships, hasNonFighterEnemy)) {
+    ship.navigationTargetId = undefined;
+    ship.maneuverTargetId = undefined;
+    const velocity = fleetReturnVelocity(ship, ships);
+    return { heading: Math.atan2(velocity[1], velocity[0]), velocity, rangePhase: "engage" };
+  }
+  const dx = target.pos[0] - ship.pos[0];
+  const dy = target.pos[1] - ship.pos[1];
+  if (ship.hullClass === "carrier") {
+    return {
+      heading: Math.atan2(dy, dx),
+      velocity: carrierStandoffVelocity(ship, ships),
+      rangePhase: "engage",
+    };
+  }
+  // Non-capital callers historically used the cruiser movement envelope.
+  const doctrine =
+    flight.kind === "capital" || flight.kind === "skirmish"
+      ? flight
+      : (SHIP_DOCTRINES.cruiser.flight as CapitalFlightDoctrine);
+  const gun = primaryGun(ship, doctrine.primaryMount);
+  const distance = Math.sqrt(dx * dx + dy * dy);
+  const aimBearing = interceptBearing(ship, target, gun, dx, dy);
+  if (closeToKillTarget(ship, target) && damageStandoffWeight(ship) === 0) {
+    const clearance = ship.size + target.size + 120;
+    const approach = StandoffApproachBlock(ship, target, clearance, 0, {
+      ...doctrine.approach,
+      standoffThreshold: clearance + 50,
+      aimBearing,
+      forwardSpeedRatio: 1,
+      dx,
+      dy,
+      distance,
+    });
+    let velocity = vecAdd(approach.velocity, calculateSeparation(ship, ships));
+    const evasive = OrdnanceAvoidanceBlock(ship, projectiles, ships, time, "torpedo", velocity);
+    const evadingOrdnance = evasive !== velocity;
+    velocity = evasive;
+    return {
+      ...approach,
+      evadingOrdnance,
+      velocity: limitVelocity(
+        defensiveStandoff(ship, ships, velocity, clearance, target),
+        ship.maxSpeed,
+      ),
+    };
+  }
+  if (doctrine.kind === "skirmish") {
+    const tubes = ship.turrets.filter((t) => t.weapon.weaponType === "missile");
+    const salvo = salvoReload(tubes, ship.skirmishCycle?.lastSalvoShot);
+    const slot = Number(ship.id.split("_").at(-1)) || 0;
+    const leaderSlot = leader ? Number(leader.id.split("_").at(-1)) || 0 : slot;
+    const cooperativeSide = leaderSlot % 2 === 0 ? 1 : -1;
+    const previousPhase = ship.skirmishCycle?.phase;
+    ship.skirmishCycle = reduceSkirmishCycle(ship.skirmishCycle, {
+      targetId: target.id,
+      initialSide: cooperativeSide,
+      reload: salvo.reloadRatio * salvo.reloadDuration,
+      salvoComplete: salvo.salvoComplete,
+      lastShot: salvo.lastShot,
+      breakoffReload: doctrine.breakoffReload,
+      reacquireReload: doctrine.reacquireReload,
+    });
+    if (
+      ship.skirmishCycle.phase === "breakoff" &&
+      previousPhase !== "breakoff" &&
+      arenaAnticipation(vecDistance([0, 0], ship.pos)) > 0
+    ) {
+      const bearing = Math.atan2(dy, dx);
+      const side = ship.skirmishCycle.side;
+      const radial = (angle: number) => vecDot(ship.pos, [Math.cos(angle), Math.sin(angle)]);
+      if (
+        radial(bearing - side * doctrine.breakoffAngle) <
+        radial(bearing + side * doctrine.breakoffAngle)
+      )
+        ship.skirmishCycle.side = -side;
+    }
+    let intent = HitAndRunSkirmishBlock(
+      ship,
+      target,
+      doctrine.breakoffAngle,
+      ship.maxSpeed * doctrine.breakoffSpeedRatio,
+      {
+        doctrine: {
+          ...doctrine,
+          desiredDistance: Math.max(
+            doctrine.desiredDistance,
+            (gun?.weapon.range ?? doctrine.desiredDistance) * 0.9 * damageStandoffWeight(ship),
+          ),
+        },
+        engagementRange: gun?.weapon.range ?? doctrine.desiredDistance,
+        ships,
+      },
+    );
+    if (ship.skirmishCycle.phase === "breakoff" && intent.rangePhase !== "approach") {
+      const corrected = arenaVelocity(ship, intent.velocity, ships);
+      if (vecDistance([0, 0], corrected) > 1e-6) {
+        const heading = Math.atan2(corrected[1], corrected[0]);
+        intent = {
+          ...intent,
+          heading,
+          velocity: vecScale(
+            [Math.cos(heading), Math.sin(heading)],
+            vecDistance([0, 0], intent.velocity),
+          ),
+        };
+      }
+    }
+    const sep = calculateSeparation(ship, ships);
+    const velocity = defensiveStandoff(
+      ship,
+      ships,
+      vecAdd(vecAdd(intent.velocity, skirmishSpacing(ship, ships)), sep),
+      Math.max(doctrine.desiredDistance, (gun?.weapon.range ?? 0) * 0.9),
+    );
+    const evasiveVelocity = OrdnanceAvoidanceBlock(
+      ship,
+      projectiles,
+      ships,
+      time,
+      "torpedo",
+      velocity,
+    );
+    if (evasiveVelocity !== velocity) {
+      const combined = vecAdd(evasiveVelocity, sep);
+      return {
+        ...intent,
+        velocity: limitVelocity(
+          defensiveStandoff(
+            ship,
+            ships,
+            vecDistance([0, 0], sep) > 1e-4 ? combined : evasiveVelocity,
+            Math.max(doctrine.desiredDistance, (gun?.weapon.range ?? 0) * 0.9),
+          ),
+          ship.maxSpeed,
+        ),
+        evadingOrdnance: true,
+      };
+    }
+    return {
+      ...intent,
+      velocity: limitVelocity(
+        defensiveStandoff(
+          ship,
+          ships,
+          intent.rangePhase === "approach"
+            ? clampLateralVelocity(
+                { heading: intent.heading, maxSpeed: ship.maxSpeed },
+                velocity,
+                doctrine.lateralSpeedRatio,
+                intent.rangePhase,
+              )
+            : velocity,
+          Math.max(doctrine.desiredDistance, (gun?.weapon.range ?? 0) * 0.9),
+        ),
+        ship.maxSpeed,
+      ),
+    };
+  }
+  updateBroadsideManeuver(ship, target, gun, aimBearing, doctrine, dx, dy, distance);
+  const side = ship.broadsideCycle?.side ?? 1;
+  const radius = Math.max(
+    standoffDistance(ship, target, gun, order, doctrine),
+    ship.hullClass === "battleship" && hasHostileDreadnought ? (gun?.weapon.range ?? 0) * 0.85 : 0,
+  );
+  const threshold = doctrine.standoffThreshold;
+  const standoffThreshold =
+    "distance" in threshold ? threshold.distance : radius + threshold.margin;
+  const rangePhase = classifyRange(distance, standoffThreshold);
+  const closing = rangePhase === "approach";
+  const boundary = clamp((vecDistance([0, 0], ship.pos) - (ARENA_RADIUS - 200)) / 200, 0, 1);
+  const line = doctrine.formationWeave && !closing && formationWeaveCount > 0;
+  const slot = Number(ship.id.split("_").at(-1)) || 0;
+  const phase = time * 0.35 + slot * 2.1;
+  const lateralBias = closing
+    ? 0
+    : line
+      ? ship.maxSpeed * 0.25 * Math.cos(phase)
+      : boundary * ship.maxSpeed * 0.6 * side;
+  const approach = StandoffApproachBlock(ship, target, radius, lateralBias, {
+    ...doctrine.approach,
+    standoffThreshold,
+    aimBearing,
+    reverseScale: doctrine.boundaryRetreatDamping ? 1 - boundary : 1,
+    radialBias: line ? ship.maxSpeed * 0.2 * Math.sin(phase) : 0,
+    dx,
+    dy,
+    distance,
+  });
+  const weaving =
+    !approach.closing &&
+    (doctrine.broadside.continuous || ship.broadsideCycle?.phase === "broadside_hold");
+  const intent = weaving
+    ? BroadsideWeaveBlock(ship, target, doctrine.broadside.arcOffset, side, standoffThreshold, {
+        bearing:
+          doctrine.broadside.bearing === "fleet"
+            ? fleetBearing(ship, target, enemySumX, enemySumY, enemyCount)
+            : aimBearing,
+        radialSpeed: approach.radialSpeed,
+        lateralBias,
+        dx,
+        dy,
+        distance,
+      })
+    : approach;
+  let velocity = vecAdd(intent.velocity, calculateSeparation(ship, ships));
+  if (rangePhase === "engage")
+    velocity = clampLateralVelocity(ship, velocity, doctrine.lateralSpeedRatio);
+  if (doctrine.avoidTorpedoes)
+    velocity = OrdnanceAvoidanceBlock(ship, projectiles, ships, time, "torpedo", velocity);
+  if (rangePhase === "approach")
+    velocity = clampLateralVelocity(
+      { heading: intent.heading, maxSpeed: ship.maxSpeed },
+      velocity,
+      doctrine.lateralSpeedRatio,
+      rangePhase,
+    );
+  return {
+    ...intent,
+    velocity: limitVelocity(defensiveStandoff(ship, ships, velocity, radius), ship.maxSpeed),
+  };
+}
+
+export function dogfightTarget(
+  ship: ShipState,
+  ships: ShipState[],
+  time: number,
+): ShipState | null {
+  const context = navigationContext(ships);
+  const previousId = ship.dogfightTargetId;
+  let best: ShipState | null = null;
+  let bestScore = -Infinity;
+  let current: ShipState | null = null;
+  let currentScore = -Infinity;
+  for (const enemy of context?.hulls.get("strike_craft") ?? ships) {
+    if (
+      !isCombatAlive(enemy) ||
+      enemy.team === ship.team ||
+      enemy.hullClass !== "strike_craft" ||
+      distanceSquared(ship, enemy) > 600 * 600 ||
+      !withinPursuitTheater(ship, enemy, ships)
+    )
+      continue;
+    const r = vecSub(enemy.pos, ship.pos);
+    const v = vecSub(enemy.velocity, ship.velocity);
+    const distance = vecDistance([0, 0], r);
+    const t = clamp(-vecDot(r, v) / Math.max(1e-6, vecDot(v, v)), 0, 1.5);
+    const approach = vecDistance([0, 0], vecAdd(r, vecScale(v, t)));
+    const threat = distance <= 600 || (t > 0 && approach < 120);
+    const retained =
+      enemy.id === ship.dogfightTargetId &&
+      distance <= 600 &&
+      time - (ship.lastThreatTime ?? 0) < 1;
+    if (!threat && !retained) continue;
+    const angle = Math.abs(normalizeAngle(Math.atan2(r[1], r[0]) - ship.heading));
+    const assignments = context
+      ? context.count(context.dogfightAssignments, ship, enemy.id, previousId)
+      : ships.filter(
+          (s) =>
+            s.isAlive &&
+            s.id !== ship.id &&
+            s.team === ship.team &&
+            s.groupId === ship.groupId &&
+            s.dogfightTargetId === enemy.id,
+        ).length;
+    const score =
+      3 * clamp(1 - approach / 600, 0, 1) +
+      2 * clamp(1 - angle / (Math.PI / 4), 0, 1) +
+      damagedTargetPriority(enemy) +
+      squadFocusPriority(assignments) -
+      distance / 600;
+    if (enemy.id === ship.dogfightTargetId) {
+      current = enemy;
+      currentScore = score;
+      if (threat) ship.lastThreatTime = time;
+    }
+    if (score > bestScore) {
+      best = enemy;
+      bestScore = score;
+    }
+  }
+  if (current && bestScore <= currentScore + 0.2 * Math.max(1, Math.abs(currentScore)))
+    return current;
+  if (best) ship.lastThreatTime = time;
+  ship.dogfightTargetId = best?.id;
+  if (context) {
+    context.adjust(context.dogfightAssignments, ship, previousId, -1);
+    context.adjust(context.dogfightAssignments, ship, ship.dogfightTargetId, 1);
+  }
+  return best;
+}
+
+export function safeRally(
+  target: ShipState,
+  heading: number,
+  members: ShipState[],
+  enemies: ShipState[],
+  standoff: number,
+): Vector2 {
+  const backwards = rotatePoint([-1, 0], heading);
+  const footprint = Math.max(...members.map((s) => Math.abs(s.wingSlot ?? 0) * 60 + s.size), 0);
+  let distance = standoff;
+  for (const enemy of enemies) {
+    if (!enemy.isAlive || enemy.team === members[0]?.team) continue;
+    for (const mount of enemy.turrets) {
+      if (mount.weapon.weaponType !== "point_defense") continue;
+      const offset = vecSub(mountPosition(enemy, mount), target.pos);
+      const along = vecDot(offset, backwards);
+      const crossSq = Math.max(0, vecDot(offset, offset) - along * along);
+      const radius = mount.weapon.range + 80 + footprint;
+      if (crossSq < radius * radius)
+        distance = Math.max(distance, along + Math.sqrt(radius * radius - crossSq));
+    }
+  }
+  return vecAdd(target.pos, vecScale(backwards, distance));
+}

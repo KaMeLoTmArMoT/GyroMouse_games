@@ -12,6 +12,11 @@ import {
   withinPursuitTheater,
 } from "./flightControl";
 import {
+  hostileFlakThreats,
+  isCombatAlive,
+  swarmFlakFear,
+} from "./flightThreats";
+import {
   clamp,
   normalizeAngle,
   rotatePoint,
@@ -24,12 +29,7 @@ import {
 } from "./math2d";
 import { navigationContext, prepareNavigationContext } from "./navigationContext";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
-import {
-  fighterShieldWaypoint,
-  fighterTacticalTick,
-  findNavigationTarget,
-  hostileFlakThreats,
-} from "./shipNavigationSystem";
+import { fighterShieldWaypoint, fighterTacticalTick, findNavigationTarget } from "./shipNavigationSystem";
 import { flakThreatRadius } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
 
@@ -40,35 +40,7 @@ export const WING_WAVE_DELAY = 1.7;
 const WING_RELAUNCH_DELAY = 0.25;
 const WING_RALLY_TOLERANCE = 65;
 
-/** Only committed, healthy attackers lend courage; recovery craft do not count. */
-export function swarmFlakFear(ship: ShipState, corvette: ShipState, ships: ShipState[]): number {
-  if (
-    ship.fighterPhase !== "attack" ||
-    ship.carrierRecovering ||
-    ship.recoveryStarted !== undefined
-  )
-    return 1;
-  let attackers = 0;
-  const radius = flakThreatRadius(corvette);
-  const radiusSquared = radius * radius;
-  for (const peer of ships) {
-    if (
-      !peer.isAlive ||
-      peer.isDocked ||
-      peer.isDebris ||
-      peer.team !== ship.team ||
-      peer.hullClass !== "strike_craft" ||
-      peer.fighterPhase !== "attack" ||
-      peer.carrierRecovering ||
-      peer.recoveryStarted !== undefined
-    )
-      continue;
-    const dx = peer.pos[0] - corvette.pos[0];
-    const dy = peer.pos[1] - corvette.pos[1];
-    if (peer.navigationTargetId === corvette.id || dx * dx + dy * dy <= radiusSquared) attackers++;
-  }
-  return attackers >= 4 ? Math.max(0.2, (0.5 * 4) / attackers) : 1;
-}
+export { swarmFlakFear };
 
 interface FighterWing {
   team: number;
@@ -169,7 +141,7 @@ export class FighterMissionSystem {
   ensureWings(aliveShips: ShipState[]): void {
     const fighterGroups = new Map<string, ShipState[]>();
     const assigned = new Set(this.wings.flatMap((wing) => wing.members));
-    for (const ship of aliveShips) {
+    for (const ship of navigationContext(aliveShips)?.hulls.get("strike_craft") ?? aliveShips) {
       if (ship.hullClass !== "strike_craft" || assigned.has(ship.id)) continue;
       const key = `${ship.team}:${ship.groupId}:${ship.flagshipId ?? "free"}`;
       const wing = fighterGroups.get(key) ?? [];
@@ -277,7 +249,7 @@ export class FighterMissionSystem {
     const { timeElapsed, orders } = this.context;
     const reassess = new Set<ShipState>();
     const flak = new Map<ShipState, ShipState[]>();
-    for (const ship of aliveShips) {
+    for (const ship of navigation.hulls.get("strike_craft") ?? aliveShips) {
       if (ship.hullClass !== "strike_craft") continue;
       const threats = hostileFlakThreats(ship, aliveShips);
       flak.set(ship, threats);
@@ -343,7 +315,13 @@ export class FighterMissionSystem {
         wing.heading = fighterIngressHeading(Math.atan2(approach[1], approach[0]), wing.index);
       }
       if (!target) continue;
-      wing.rally = safeRally(target, wing.heading, members, aliveShips, FIGHTER_STANDOFF);
+      wing.rally = safeRally(
+        target,
+        wing.heading,
+        members,
+        navigation.teamEnemies.get(wing.team) ?? aliveShips,
+        FIGHTER_STANDOFF,
+      );
       const healthy = members.filter(
         (ship) =>
           !this.needsCover(ship) && !ship.dogfightTargetId && (flak.get(ship)?.length ?? 0) < 2,
@@ -609,9 +587,7 @@ export class FighterMissionSystem {
     const obstacles = aliveShips
       .filter(
         (s) =>
-          s.isAlive &&
-          !s.isDocked &&
-          !s.isDebris &&
+          isCombatAlive(s) &&
           s.id !== ship.id &&
           !(s.team === ship.team && s.hullClass === "strike_craft") &&
           (s.pos[0] - ship.pos[0]) ** 2 + (s.pos[1] - ship.pos[1]) ** 2 <=
