@@ -1,5 +1,6 @@
 import type { ProjectileState, ShipState, Vector2 } from "../types/combat";
 import { clamp, vecAdd, vecDistance, vecDot, vecNormalize, vecScale, vecSub } from "./math2d";
+import { type NavigationContext, navigationContext } from "./navigationContext";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 
 function craftSeed(id: string): number {
@@ -14,10 +15,13 @@ export function friendlyShieldRecoveryDirection(
   destination: Vector2,
   ships: ShipState[],
   direct: Vector2,
+  navContext?: NavigationContext,
 ): Vector2 {
   let route = direct;
   let bestDetour = Infinity;
-  for (const capital of ships) {
+  const context = navContext ?? navigationContext(ships);
+  const capitals = context ? (context.anchorsByTeam.get(craft.team) ?? []) : ships;
+  for (const capital of capitals) {
     if (
       !capital.isAlive ||
       capital.isDocked ||
@@ -87,15 +91,24 @@ export function fighterRecoveryDirection(
   ships: ShipState[],
   time: number,
   projectiles: readonly ProjectileState[] = [],
+  navContext?: NavigationContext,
 ): Vector2 {
   const delta = vecSub(destination, craft.pos);
   const distance = vecDistance([0, 0], delta);
   const direct = vecNormalize(delta);
   if (distance < 60) return direct;
-  const route = friendlyShieldRecoveryDirection(craft, destination, ships, direct);
+  const context = navContext ?? navigationContext(ships);
+  const route = friendlyShieldRecoveryDirection(craft, destination, ships, direct, context);
   let nearest = 300;
   let fireLine: { pos: Vector2; direction: Vector2 } | null = null;
-  for (const peer of ships) {
+  const grid = context?.separationGrid.ships === ships ? context.separationGrid : undefined;
+  grid?.query(craft, 300);
+  for (
+    let index = grid ? grid.nextIndex(0) : 0;
+    index < ships.length;
+    index = grid ? grid.nextIndex(index + 1) : index + 1
+  ) {
+    const peer = ships[index];
     if (!peer.isAlive || peer.isDocked || peer.isDebris || peer.team === craft.team) continue;
     const range = vecDistance(craft.pos, peer.pos);
     const direction: Vector2 = [Math.cos(peer.heading), Math.sin(peer.heading)];
@@ -127,5 +140,6 @@ export function fighterRecoveryDirection(
     destination,
     ships,
     vecNormalize(vecAdd(direct, vecScale(normal, side * amplitude))),
+    context,
   );
 }

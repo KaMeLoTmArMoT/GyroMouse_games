@@ -23,6 +23,7 @@ import {
   navigationContext,
   shipPhaseHash,
 } from "./navigationContext";
+import { GRID_FLAG_ALIVE, GRID_FLAG_STRIKE_CRAFT } from "./separationSpatialGrid";
 import { activeShieldRadius, escortCapitalStandoff, isCapitalShip, isHeavyCapitalShip } from "./shieldGeometry";
 import { SHIP_DOCTRINES } from "./shipDoctrines";
 
@@ -459,7 +460,11 @@ export function escortVelocity(
     if (flakEligible) {
       let bestDistance = Infinity;
       let threatDistance = Infinity;
-      for (const ally of allies) {
+      const allyAnchors = context?.anchorsByTeam.get(ship.team) ?? allies;
+      const grid = context?.separationGrid;
+      const gridShips = grid?.ships;
+      const aliveStrikeCraftMask = GRID_FLAG_ALIVE | GRID_FLAG_STRIKE_CRAFT;
+      for (const ally of allyAnchors) {
         if (
           !isCombatAlive(ally) ||
           ally.team !== ship.team ||
@@ -474,24 +479,57 @@ export function escortVelocity(
         if (distSq > 1440000) continue;
         const distance = Math.sqrt(distSq);
         if (distance > bestDistance) continue;
-        for (const enemy of enemies) {
-          if (!isCombatAlive(enemy) || enemy.team === ship.team || enemy.hullClass !== "strike_craft")
-            continue;
-          const proxX = ally.pos[0] - enemy.pos[0];
-          const proxY = ally.pos[1] - enemy.pos[1];
-          const proximitySquared = proxX * proxX + proxY * proxY;
-          if (proximitySquared > 810000) continue;
-          const proximity = Math.sqrt(proximitySquared);
-          if (
-            distance < bestDistance ||
-            (distance === bestDistance &&
-              (proximity < threatDistance ||
-                (proximity === threatDistance && enemy.id < (flakThreat?.id ?? "\uffff"))))
+        if (grid && gridShips) {
+          grid.query(ally, 900);
+          for (
+            let index = grid.nextIndex(0);
+            index < gridShips.length;
+            index = grid.nextIndex(index + 1)
           ) {
-            flakCapital = ally;
-            flakThreat = enemy;
-            bestDistance = distance;
-            threatDistance = proximity;
+            if ((grid.hullFlags[index] & aliveStrikeCraftMask) !== aliveStrikeCraftMask) continue;
+            const enemy = gridShips[index];
+            if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
+            const proxX = ally.pos[0] - enemy.pos[0];
+            const proxY = ally.pos[1] - enemy.pos[1];
+            const proximitySquared = proxX * proxX + proxY * proxY;
+            if (proximitySquared > 810000) continue;
+            const proximity = Math.sqrt(proximitySquared);
+            if (
+              distance < bestDistance ||
+              (distance === bestDistance &&
+                (proximity < threatDistance ||
+                  (proximity === threatDistance && enemy.id < (flakThreat?.id ?? "\uffff"))))
+            ) {
+              flakCapital = ally;
+              flakThreat = enemy;
+              bestDistance = distance;
+              threatDistance = proximity;
+            }
+          }
+        } else {
+          for (const enemy of enemies) {
+            if (
+              !isCombatAlive(enemy) ||
+              enemy.team === ship.team ||
+              enemy.hullClass !== "strike_craft"
+            )
+              continue;
+            const proxX = ally.pos[0] - enemy.pos[0];
+            const proxY = ally.pos[1] - enemy.pos[1];
+            const proximitySquared = proxX * proxX + proxY * proxY;
+            if (proximitySquared > 810000) continue;
+            const proximity = Math.sqrt(proximitySquared);
+            if (
+              distance < bestDistance ||
+              (distance === bestDistance &&
+                (proximity < threatDistance ||
+                  (proximity === threatDistance && enemy.id < (flakThreat?.id ?? "\uffff"))))
+            ) {
+              flakCapital = ally;
+              flakThreat = enemy;
+              bestDistance = distance;
+              threatDistance = proximity;
+            }
           }
         }
       }

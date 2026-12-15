@@ -121,6 +121,17 @@ export class FighterMissionSystem {
     pdRange: number;
   }> = [];
   private readonly peerPool: Array<{ dirX: number; dirY: number; distance: number }> = [];
+  private dispersalCenters: NavigationContext["wingCenters"] | undefined;
+  private readonly dispersalTeams = new Map<
+    number,
+    {
+      list: Array<{ key: string; pos: Vector2 }>;
+      byKey: Map<string, number>;
+      cells: Map<number, number[]>;
+    }
+  >();
+  private readonly dispersalCache = new Map<string, { maxSpeed: number; value: Vector2 }>();
+  private readonly dispersalNearbyScratch: number[] = [];
 
   constructor(context: MissionContext, onEgress: (ship: ShipState) => void) {
     this.context = context;
@@ -135,6 +146,9 @@ export class FighterMissionSystem {
     this.flakContext = undefined;
     this.flakTime = -1;
     this.flakByShip.clear();
+    this.dispersalCenters = undefined;
+    this.dispersalTeams.clear();
+    this.dispersalCache.clear();
   }
 
   getVisuals(): FighterWingVisual[] {
@@ -174,7 +188,10 @@ export class FighterMissionSystem {
 
   ensureWings(aliveShips: ShipState[]): void {
     const fighterGroups = new Map<string, ShipState[]>();
-    const assigned = new Set(this.wings.flatMap((wing) => wing.members));
+    const assigned = new Set<string>();
+    for (const wing of this.wings) {
+      for (const id of wing.members) assigned.add(id);
+    }
     for (const ship of navigationContext(aliveShips)?.hulls.get("strike_craft") ?? aliveShips) {
       if (ship.hullClass !== "strike_craft" || assigned.has(ship.id)) continue;
       const key = `${ship.team}:${ship.groupId}:${ship.flagshipId ?? "free"}`;
@@ -186,7 +203,7 @@ export class FighterMissionSystem {
       fighters.sort((a, b) => a.pos[1] - b.pos[1] || a.pos[0] - b.pos[0]);
       const { team, groupId } = fighters[0];
       const count = Math.ceil(fighters.length / WING_SIZE);
-      const firstIndex = this.wings.filter((wing) => wing.team === team).length;
+      const firstIndex = this.wingsByTeam.get(team)?.length ?? 0;
       let offset = 0;
       for (let i = 0; i < count; i++) {
         const size = Math.ceil((fighters.length - offset) / (count - i));
@@ -236,19 +253,69 @@ export class FighterMissionSystem {
     if (ship.hullClass !== "strike_craft") return [0, 0];
     const navigation = navigationContext(aliveShips) ?? prepareNavigationContext(aliveShips);
     const centers = navigation.wingCenters ?? navigation.updateWingCenters(aliveShips);
+    if (this.dispersalCenters !== centers) {
+      this.dispersalCenters = centers;
+      this.dispersalTeams.clear();
+      this.dispersalCache.clear();
+    }
     const wings = centers.get(ship.team);
     const ownKey = `${ship.groupId}:${ship.wingIndex ?? "unassigned"}`;
     const own = wings?.get(ownKey);
     if (!own || !wings) return [0, 0];
+    const cacheKey = `${ship.team}:${ownKey}`;
+    const cached = this.dispersalCache.get(cacheKey);
+    if (cached && cached.maxSpeed === ship.maxSpeed) return cached.value;
+
+    let teamData = this.dispersalTeams.get(ship.team);
+    if (!teamData) {
+      const list: Array<{ key: string; pos: Vector2 }> = [];
+      const byKey = new Map<string, number>();
+      const cells = new Map<number, number[]>();
+      let idx = 0;
+      for (const [wingKey, wing] of wings) {
+        list.push({ key: wingKey, pos: wing.pos });
+        byKey.set(wingKey, idx);
+        const cx = Math.floor(wing.pos[0] / FIGHTER_DISPERSAL_RADIUS);
+        const cy = Math.floor(wing.pos[1] / FIGHTER_DISPERSAL_RADIUS);
+        const cellKey = ((cy & 0xffff) << 16) | (cx & 0xffff);
+        let bucket = cells.get(cellKey);
+        if (!bucket) {
+          bucket = [];
+          cells.set(cellKey, bucket);
+        }
+        bucket.push(idx);
+        idx++;
+      }
+      teamData = { list, byKey, cells };
+      this.dispersalTeams.set(ship.team, teamData);
+    }
+
+    const ownIdx = teamData.byKey.get(ownKey)!;
+    const nearby = this.dispersalNearbyScratch;
+    nearby.length = 0;
+    const cx = Math.floor(own.pos[0] / FIGHTER_DISPERSAL_RADIUS);
+    const cy = Math.floor(own.pos[1] / FIGHTER_DISPERSAL_RADIUS);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bucket = teamData.cells.get((((cy + dy) & 0xffff) << 16) | ((cx + dx) & 0xffff));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const peerIdx = bucket[i];
+          if (peerIdx !== ownIdx) nearby.push(peerIdx);
+        }
+      }
+    }
+    nearby.sort((a, b) => a - b);
+
     let repulsion: Vector2 = [0, 0];
-    for (const [wingKey, wing] of wings) {
-      if (wingKey === ownKey) continue;
+    for (let i = 0; i < nearby.length; i++) {
+      const { key: wingKey, pos: wingPos } = teamData.list[nearby[i]];
       if (
-        Math.abs(own.pos[0] - wing.pos[0]) >= FIGHTER_DISPERSAL_RADIUS ||
-        Math.abs(own.pos[1] - wing.pos[1]) >= FIGHTER_DISPERSAL_RADIUS
+        Math.abs(own.pos[0] - wingPos[0]) >= FIGHTER_DISPERSAL_RADIUS ||
+        Math.abs(own.pos[1] - wingPos[1]) >= FIGHTER_DISPERSAL_RADIUS
       )
         continue;
-      const delta = vecSub(own.pos, wing.pos);
+      const delta = vecSub(own.pos, wingPos);
       const distance = vecDistance([0, 0], delta);
       if (distance >= FIGHTER_DISPERSAL_RADIUS) continue;
       const away: Vector2 =
@@ -256,7 +323,9 @@ export class FighterMissionSystem {
       const falloff = (1 - distance / FIGHTER_DISPERSAL_RADIUS) ** 2;
       repulsion = vecAdd(repulsion, vecScale(away, ship.maxSpeed * 0.8 * falloff));
     }
-    return limitVelocity(repulsion, ship.maxSpeed);
+    const result = limitVelocity(repulsion, ship.maxSpeed);
+    this.dispersalCache.set(cacheKey, { maxSpeed: ship.maxSpeed, value: result });
+    return result;
   }
 
   updateWings(aliveShips: ShipState[], navContext?: NavigationContext): void {
@@ -264,13 +333,19 @@ export class FighterMissionSystem {
       navContext ?? navigationContext(aliveShips) ?? prepareNavigationContext(aliveShips);
     navigation.updateWingCenters(aliveShips);
     const wingMembers = new Map<string, ShipState[]>();
-    const wingsByGroup = new Map<string, FighterWing[]>();
+    const groupIndexByWing = new Map<FighterWing, number>();
+    const groupCounts = new Map<string, number>();
+    const lastGroupLaunchByGroup = new Map<string, number>();
     const memberWings = new Map<string, string>();
     for (const wing of this.wings) {
       const key = `${wing.team}:${wing.groupId}`;
-      const group = wingsByGroup.get(key) ?? [];
-      group.push(wing);
-      wingsByGroup.set(key, group);
+      const groupIndex = groupCounts.get(key) ?? 0;
+      groupIndexByWing.set(wing, groupIndex);
+      groupCounts.set(key, groupIndex + 1);
+      if (wing.lastLaunchAt !== undefined) {
+        const prev = lastGroupLaunchByGroup.get(key) ?? -Infinity;
+        if (wing.lastLaunchAt > prev) lastGroupLaunchByGroup.set(key, wing.lastLaunchAt);
+      }
       const wingKey = `${key}:${wing.index}`;
       for (const id of wing.members) memberWings.set(id, wingKey);
     }
@@ -313,8 +388,7 @@ export class FighterMissionSystem {
       if (members.length === 0) continue;
       const leader = members[0];
       const groupKey = `${wing.team}:${wing.groupId}`;
-      const groupWings = wingsByGroup.get(groupKey) ?? [];
-      const groupIndex = groupWings.indexOf(wing);
+      const groupIndex = groupIndexByWing.get(wing) ?? 0;
       let target = groupTargets.get(groupKey);
       if (!groupTargets.has(groupKey)) {
         const retained = wing.targetId ? navigation.byId.get(wing.targetId) : undefined;
@@ -381,8 +455,9 @@ export class FighterMissionSystem {
           target,
           wing.heading,
           members,
-          navigation.teamEnemies.get(wing.team) ?? aliveShips,
+          aliveShips,
           FIGHTER_STANDOFF,
+          navigation,
         );
         if (navigation.persistentCache) {
           navigation.cache.safeRallyCache.set(rallyKey, {
@@ -439,9 +514,7 @@ export class FighterMissionSystem {
         }
       }
       // Keep later passes staggered even when independent echelons rejoin together.
-      let lastGroupLaunch = -Infinity;
-      for (const peer of groupWings)
-        lastGroupLaunch = Math.max(lastGroupLaunch, peer.lastLaunchAt ?? -Infinity);
+      const lastGroupLaunch = lastGroupLaunchByGroup.get(groupKey) ?? -Infinity;
       if (
         phase === "staging" &&
         healthy.length > 0 &&
@@ -454,6 +527,7 @@ export class FighterMissionSystem {
         phase = "attack";
         wing.hasLaunched = true;
         wing.lastLaunchAt = timeElapsed;
+        lastGroupLaunchByGroup.set(groupKey, Math.max(lastGroupLaunch, timeElapsed));
       } else if (
         phase === "attack" &&
         (healthy.length === 0 || healthy.every((ship) => ship.fighterPhase === "egress"))
@@ -643,8 +717,14 @@ export class FighterMissionSystem {
     );
     const recoveryDir =
       phase === "recover" || phase === "egress"
-        ? fighterRecoveryDirection(ship, intentTarget, aliveShips, timeElapsed)
-        : friendlyShieldRecoveryDirection(ship, intentTarget, aliveShips, vecNormalize(toIntent));
+        ? fighterRecoveryDirection(ship, intentTarget, aliveShips, timeElapsed, undefined, navigation)
+        : friendlyShieldRecoveryDirection(
+            ship,
+            intentTarget,
+            aliveShips,
+            vecNormalize(toIntent),
+            navigation,
+          );
     const intentDir = vecNormalize(vecAdd(vecScale(recoveryDir, ship.maxSpeed), avoid));
     // Score reachable trajectories rather than hypothetical instant maximum-speed turns.
     const SECTORS = 16;
@@ -748,9 +828,13 @@ export class FighterMissionSystem {
       entry.horizon = missionTarget ? 0.25 : 1;
       entry.flak = isFlakCorvette;
       entry.flakDenialRadius = Math.max(0, flakRadius - obstacle.size * 3);
-      entry.flakFear = isFlakCorvette ? swarmFlakFear(ship, obstacle, aliveShips) : 1;
+      entry.flakFear = 1;
       entry.pdRange = pdRange;
       obstacleCount++;
+    }
+    for (let i = 0; i < obstacleCount; i++) {
+      const entry = this.obstaclePool[i];
+      if (entry.flak) entry.flakFear = swarmFlakFear(ship, entry.obstacle, aliveShips);
     }
     let peerCount = 0;
     grid?.query(ship, FIGHTER_CLEARANCE);

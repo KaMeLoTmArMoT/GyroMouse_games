@@ -12,8 +12,9 @@ export function isActiveWreck(ship: ShipState): boolean {
 
 export function hostileFlakThreats(ship: ShipState, ships: ShipState[]): ShipState[] {
   const threats: ShipState[] = [];
-  const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
-  for (const enemy of enemies) {
+  const context = navigationContext(ships);
+  const corvettes = context ? context.corvettes : ships;
+  for (const enemy of corvettes) {
     if (enemy.hullClass !== "corvette" || !isCombatAlive(enemy) || enemy.team === ship.team)
       continue;
     const radius = flakThreatRadius(enemy);
@@ -36,8 +37,15 @@ export function swarmFlakFear(ship: ShipState, corvette: ShipState, ships: ShipS
   let attackers = 0;
   const radius = flakThreatRadius(corvette);
   const radiusSquared = radius * radius;
-  const peers = navigationContext(ships)?.teams.get(ship.team) ?? ships;
-  for (const peer of peers) {
+  const context = navigationContext(ships);
+  const grid = context?.separationGrid.ships === ships ? context.separationGrid : undefined;
+  grid?.query(corvette, radius);
+  for (
+    let index = grid ? grid.nextIndex(0) : 0;
+    index < ships.length;
+    index = grid ? grid.nextIndex(index + 1) : index + 1
+  ) {
+    const peer = ships[index];
     if (
       !isCombatAlive(peer) ||
       peer.team !== ship.team ||

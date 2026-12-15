@@ -194,45 +194,26 @@ export function obstacleCourseCorrection(
     if (context && grid && gridShips) {
       const queryRadius =
         810 + shipShield + grid.maxObstacleBound() + horizon * grid.maxSpeedBound();
-      if (queryRadius <= 1200 && gridShips.length > 64) {
-        grid.query(ship, queryRadius);
-        for (
-          let index = grid.nextIndex(0);
-          index < gridShips.length;
-          index = grid.nextIndex(index + 1)
-        ) {
-          evaluateShipObstacle(
-            ship,
-            shipX,
-            shipY,
-            shipShield,
-            sizeLimit,
-            vx,
-            vy,
-            horizon,
-            heading,
-            attackTarget,
-            gridShips[index],
-            state,
-          );
-        }
-      } else {
-        for (let i = 0; i < gridShips.length; i++) {
-          evaluateShipObstacle(
-            ship,
-            shipX,
-            shipY,
-            shipShield,
-            sizeLimit,
-            vx,
-            vy,
-            horizon,
-            heading,
-            attackTarget,
-            gridShips[i],
-            state,
-          );
-        }
+      grid.query(ship, queryRadius);
+      for (
+        let index = grid.nextIndex(0);
+        index < gridShips.length;
+        index = grid.nextIndex(index + 1)
+      ) {
+        evaluateShipObstacle(
+          ship,
+          shipX,
+          shipY,
+          shipShield,
+          sizeLimit,
+          vx,
+          vy,
+          horizon,
+          heading,
+          attackTarget,
+          gridShips[index],
+          state,
+        );
       }
       if (gridShips !== ships) {
         const wrecks = context.activeWrecks;

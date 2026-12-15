@@ -759,7 +759,14 @@ export function dogfightTarget(
   let bestScore = -Infinity;
   let current: ShipState | null = null;
   let currentScore = -Infinity;
-  for (const enemy of context?.hulls.get("strike_craft") ?? ships) {
+  const grid = context?.separationGrid.ships === ships ? context.separationGrid : undefined;
+  grid?.query(ship, 600);
+  for (
+    let index = grid ? grid.nextIndex(0) : 0;
+    index < ships.length;
+    index = grid ? grid.nextIndex(index + 1) : index + 1
+  ) {
+    const enemy = ships[index];
     if (
       !isCombatAlive(enemy) ||
       enemy.team === ship.team ||
@@ -823,11 +830,20 @@ export function safeRally(
   members: ShipState[],
   enemies: ShipState[],
   standoff: number,
+  navContext?: NavigationContext,
 ): Vector2 {
   const backwards = rotatePoint([-1, 0], heading);
   const footprint = Math.max(...members.map((s) => Math.abs(s.wingSlot ?? 0) * 60 + s.size), 0);
   let distance = standoff;
-  for (const enemy of enemies) {
+  const context = navContext ?? navigationContext(enemies);
+  const grid = context?.separationGrid.ships === enemies ? context.separationGrid : undefined;
+  grid?.query(target, standoff + 1000);
+  for (
+    let index = grid ? grid.nextIndex(0) : 0;
+    index < enemies.length;
+    index = grid ? grid.nextIndex(index + 1) : index + 1
+  ) {
+    const enemy = enemies[index];
     if (!enemy.isAlive || enemy.team === members[0]?.team) continue;
     for (const mount of enemy.turrets) {
       if (mount.weapon.weaponType !== "point_defense") continue;

@@ -254,6 +254,7 @@ export class NavigationContext {
   readonly teamEnemies = new Map<number, ShipState[]>();
   readonly teamEnemyCapitals = new Map<number, ShipState[]>();
   readonly hulls = new Map<ShipState["hullClass"], ShipState[]>();
+  readonly corvettes: ShipState[] = [];
   readonly anchors = new Map<ShipState, ShipState | undefined>();
   readonly anchorsByTeam = new Map<number, ShipState[]>();
   readonly havenOccupancyByTeam = new Map<number, Map<string, number>>();
@@ -330,6 +331,7 @@ export class NavigationContext {
     this.clearShipArrayMap(this.teamEnemies);
     this.clearShipArrayMap(this.teamEnemyCapitals);
     this.clearShipArrayMap(this.hulls);
+    this.corvettes.length = 0;
     this.anchors.clear();
     this.clearShipArrayMap(this.anchorsByTeam);
     this.clearStringNumberMapMap(this.havenOccupancyByTeam);
@@ -366,6 +368,7 @@ export class NavigationContext {
       if (!ship.isAlive) continue;
       if (ship.isDebris && !activeWrecks) this.activeWrecks.push(ship);
       if (!ship.isDebris) {
+        if (ship.hullClass === "corvette") this.corvettes.push(ship);
         if (isCapitalShip(ship) || ship.hullClass === "corvette") {
           let anchors = this.anchorsByTeam.get(ship.team);
           if (!anchors) {
