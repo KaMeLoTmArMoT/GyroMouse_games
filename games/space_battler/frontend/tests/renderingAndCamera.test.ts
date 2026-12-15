@@ -1,15 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { traceHeavyHull } from "../src/canvas/capitalHullDepth";
-import { engineNozzles } from "../src/canvas/effects";
+import { engineNozzles, hasFighterHazard } from "../src/canvas/effects";
 import { drawPreviewDeckDetail, previewDeckDetails } from "../src/canvas/previewDeckDetails";
 import * as previewDepth from "../src/canvas/previewDepth";
 import { previewDepthFactor } from "../src/canvas/previewDepth";
+import { projectileAtPoint } from "../src/canvas/projectileSelection";
 import { renderShip, renderShipPreview } from "../src/canvas/shipRenderer";
+import { ShipSpriteCache } from "../src/canvas/shipSpriteCache";
+import {
+  clampCameraPitch,
+  pitchVerticalScale,
+  screenToWorldPoint,
+} from "../src/canvas/TacticalCanvas";
 import * as turretRenderer from "../src/canvas/turretRenderer";
+import { discVisible, segmentVisible, worldViewport } from "../src/canvas/viewport";
 import { inspectorFeatures } from "../src/components/inspectorFeatures";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
 import { rotatePoint } from "../src/engine/math2d";
-import type { ShipState } from "../src/types/combat";
+import { ClientCombatSimulation } from "../src/engine/simulation";
+import type { ProjectileState, ShipState } from "../src/types/combat";
 
 function context() {
   const calls = new Map<string, ReturnType<typeof vi.fn>>();
@@ -511,5 +520,180 @@ describe("cached battlefield hulls", () => {
     renderShip(ctx, ship);
     expect(calls.get("drawImage")).toBeUndefined();
     expect(calls.get("lineTo")).toHaveBeenCalledWith(ship.size * 0.6, -ship.size * 0.38);
+  });
+});
+
+describe("ship sprite cache", () => {
+  it("lazily caches separately by hull and team and regenerates after clearing", () => {
+    const context = {};
+    const create = vi.fn(() => context);
+    class Canvas {
+      constructor(
+        public width: number,
+        public height: number,
+      ) {}
+      getContext = create;
+    }
+    vi.stubGlobal("OffscreenCanvas", Canvas);
+    const draw = vi.fn();
+    const cache = new ShipSpriteCache(128, draw);
+    expect(draw).not.toHaveBeenCalled();
+    const first = cache.get("cruiser", 0);
+    expect(cache.get("cruiser", 0)).toBe(first);
+    expect(cache.get("cruiser", 1)).not.toBe(first);
+    expect(cache.get("carrier", 0)).not.toBe(first);
+    expect(draw).toHaveBeenCalledTimes(3);
+    expect(draw).toHaveBeenCalledWith(context, "cruiser", 0, 128);
+    expect(first).toMatchObject({ width: 128, height: 128 });
+    cache.clear();
+    expect(cache.get("cruiser", 0)).not.toBe(first);
+    expect(draw).toHaveBeenCalledTimes(4);
+  });
+
+  it("falls back without caching when offscreen rendering is unavailable", () => {
+    vi.stubGlobal("OffscreenCanvas", undefined);
+    const draw = vi.fn();
+    const cache = new ShipSpriteCache(128, draw);
+    expect(cache.get("cruiser", 0)).toBeNull();
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext = () => null;
+      },
+    );
+    expect(cache.get("cruiser", 0)).toBeNull();
+    expect(draw).not.toHaveBeenCalled();
+  });
+});
+
+describe("echelon visuals", () => {
+  it("marks recovering or below 40% hull fighters, but not healthy, dead or capital ships", () => {
+    const ships = buildFleetFromSlots(
+      [
+        { id: "fighter", hullClass: "strike_craft", groupId: 1 },
+        { id: "capital", hullClass: "cruiser", groupId: 1 },
+      ],
+      0,
+      -800,
+      0,
+    );
+    const fighter = ships.find((ship) => ship.hullClass === "strike_craft");
+    const capital = ships.find((ship) => ship.hullClass === "cruiser");
+    if (!fighter || !capital) throw new Error("Expected fighter and capital fixtures");
+    fighter.fighterPhase = "egress";
+    fighter.hullCurrent = fighter.hullMax * 0.4;
+    expect(hasFighterHazard(fighter)).toBe(false);
+    fighter.hullCurrent -= 0.01;
+    expect(hasFighterHazard(fighter)).toBe(true);
+    fighter.hullCurrent = fighter.hullMax;
+    fighter.fighterPhase = "recover";
+    expect(hasFighterHazard(fighter)).toBe(true);
+    fighter.isAlive = false;
+    expect(hasFighterHazard(fighter)).toBe(false);
+    capital.hullCurrent = 1;
+    expect(hasFighterHazard(capital)).toBe(false);
+  });
+
+  it("reports group-relative waves, living phases and isolated membership snapshots", () => {
+    const slots = Array.from({ length: 14 }, (_, i) => ({
+      id: `${i}`,
+      hullClass: "strike_craft" as const,
+      groupId: i < 10 ? 1 : 2,
+    }));
+    const fighters = buildFleetFromSlots(slots, 0, -800, 0);
+    const [target] = buildFleetFromSlots(
+      [{ id: "target", hullClass: "battleship", groupId: 1 }],
+      1,
+      1000,
+      Math.PI,
+    );
+    const sim = new ClientCombatSimulation();
+    for (const ship of [...fighters, target]) sim.addShip(ship);
+    sim.update(1 / 60);
+    const wings = sim.getFighterWingVisuals();
+    expect(wings.map((wing) => [wing.groupId, wing.wave, wing.members.length])).toEqual([
+      [1, 1, 4],
+      [1, 2, 3],
+      [1, 3, 3],
+      [2, 1, 4],
+    ]);
+    expect(wings.slice(0, 3).map((wing) => wing.phase)).toEqual(["attack", "staging", "staging"]);
+    expect(wings.every((wing) => wing.targetId === target.id)).toBe(true);
+    (wings[0].members as string[]).length = 0;
+    expect(sim.getFighterWingVisuals()[0].members).toHaveLength(4);
+  });
+});
+
+describe("canvas viewport culling", () => {
+  it("inverts camera translation and zoom and adds world-space padding", () => {
+    expect(worldViewport(800, 600, { x: 100, y: -50, zoom: 2 })).toEqual({
+      minX: -430,
+      maxX: 330,
+      minY: -305,
+      maxY: 355,
+    });
+  });
+
+  it("keeps intersecting discs and crossing beams, including their margins", () => {
+    const view = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+    expect(discVisible(view, [-10, 50], 10)).toBe(true);
+    expect(discVisible(view, [-11, 50], 10)).toBe(false);
+    expect(segmentVisible(view, [-100, 50], [200, 50], 0)).toBe(true);
+    expect(segmentVisible(view, [-100, -11], [200, -11], 10)).toBe(false);
+    expect(segmentVisible(view, [-100, -10], [200, -10], 10)).toBe(true);
+  });
+});
+
+describe("tactical camera projection", () => {
+  it("clamps pitch and projects the vertical axis", () => {
+    expect(clampCameraPitch(-50)).toBe(25);
+    expect(clampCameraPitch(120)).toBe(90);
+    expect(clampCameraPitch(45)).toBe(45);
+    expect(pitchVerticalScale(90)).toBe(1);
+    expect(pitchVerticalScale(30)).toBeCloseTo(0.5);
+  });
+
+  it.each([90, 60, 30, 25])("inverts a panned and zoomed %s° projection", (pitchDeg) => {
+    const camera = { x: 50, y: -80, zoom: 1.7, pitchDeg };
+    const scale = pitchVerticalScale(pitchDeg);
+    const world = [230, -140];
+    const x = 400 + camera.x + world[0] * camera.zoom;
+    const y = 300 + (camera.y + world[1] * camera.zoom) * scale;
+    const result = screenToWorldPoint(x, y, 800, 600, camera);
+    expect(result[0]).toBeCloseTo(world[0]);
+    expect(result[1]).toBeCloseTo(world[1]);
+  });
+
+  it("includes the visible world at the tilted viewport edges", () => {
+    const camera = { x: 80, y: -50, zoom: 0.8, pitchDeg: 30 };
+    const viewport = worldViewport(800, 600 / pitchVerticalScale(camera.pitchDeg), camera);
+    const top = screenToWorldPoint(0, 0, 800, 600, camera);
+    const bottom = screenToWorldPoint(800, 600, 800, 600, camera);
+    expect(viewport.minX).toBeLessThan(top[0]);
+    expect(viewport.minY).toBeLessThan(top[1]);
+    expect(viewport.maxX).toBeGreaterThan(bottom[0]);
+    expect(viewport.maxY).toBeGreaterThan(bottom[1]);
+  });
+
+  it("uses projected pixel distances for missile selection", () => {
+    const camera = { x: 20, y: -30, zoom: 2, pitchDeg: 30 };
+    const scale = pitchVerticalScale(camera.pitchDeg);
+    const missile = {
+      id: "missile",
+      pos: [100, 200],
+      weaponType: "missile",
+      hp: 1,
+      lifetime: 1,
+    } as ProjectileState;
+    const x = 400 + camera.x + missile.pos[0] * camera.zoom;
+    const y = 300 + (camera.y + missile.pos[1] * camera.zoom) * scale;
+    const [worldX, worldY] = screenToWorldPoint(x, y + 24, 800, 600, camera);
+    expect(
+      projectileAtPoint([missile], worldX, worldY, camera.zoom, camera.zoom * scale, false),
+    ).toBe("missile");
+    const [outsideX, outsideY] = screenToWorldPoint(x, y + 26, 800, 600, camera);
+    expect(
+      projectileAtPoint([missile], outsideX, outsideY, camera.zoom, camera.zoom * scale, false),
+    ).toBeNull();
   });
 });

@@ -12,8 +12,15 @@ import {
 } from "../src/components/FleetBuilder";
 import { GroupPreview, useDelayedPreview } from "../src/components/FleetPreviews";
 import { ARENA_RADIUS } from "../src/engine/arenaBoundary";
+import { FleetBreakdown } from "../src/engine/fleetBreakdown";
+import { fleetAdvantage } from "../src/engine/fleetAdvantage";
+import { inMountArc, mountPosition, slewTurret } from "../src/engine/fireControl";
 import { buildFleetFromSlots, type FleetSlot, GROUP_ANCHORS } from "../src/engine/fleetBuilder";
+import { capitalIntent } from "../src/engine/flightControl";
+import { normalizeAngle } from "../src/engine/math2d";
 import { shieldEnvelopeRadius } from "../src/engine/shieldGeometry";
+import { ClientCombatSimulation } from "../src/engine/simulation";
+import type { HullClass } from "../src/types/combat";
 
 describe("fleet spawn formations", () => {
   it("keeps massive fleets inside containment with shield clearance", () => {
@@ -278,21 +285,20 @@ describe("fleet previews", () => {
     try {
       hooks.value = "";
       hooks.refs = [];
-      const render = () => {
+      const usePreviewHarness = () => {
         hooks.refIndex = 0;
-        // biome-ignore lint/correctness/useHookAtTopLevel: This test invokes mocked hooks directly.
         return useDelayedPreview<string>(delay);
       };
-      render().show("first");
+      usePreviewHarness().show("first");
       vi.advanceTimersByTime(delay - 1);
-      expect(render().active).toBeNull();
-      render().show("second");
+      expect(usePreviewHarness().active).toBeNull();
+      usePreviewHarness().show("second");
       vi.advanceTimersByTime(delay);
-      expect(render().active).toBe("second");
-      render().show("third");
-      render().hide();
+      expect(usePreviewHarness().active).toBe("second");
+      usePreviewHarness().show("third");
+      usePreviewHarness().hide();
       vi.advanceTimersByTime(delay);
-      expect(render().active).toBeNull();
+      expect(usePreviewHarness().active).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -558,4 +564,165 @@ describe("FleetBuilder direct numeric stepper logic", () => {
       expect(updated).toEqual([{ id: "c1", hullClass: "corvette", groupId: 1 }]);
     });
   });
+});
+
+function spawnTestShip(hullClass: HullClass, team = 0) {
+  const result = buildFleetFromSlots([{ id: "test", hullClass, groupId: 1 }], team, 0, 0)[0];
+  result.pos = [0, 0];
+  return result;
+}
+
+describe("fleet breakdown", () => {
+  it("reports added and lost craft, actual damage, restoration, and remaining fleet capacity", () => {
+    const sim = new ClientCombatSimulation();
+    const [fighter] = buildFleetFromSlots(
+      [{ id: "fighter", hullClass: "strike_craft", groupId: 1 }],
+      0,
+      0,
+      0,
+    );
+    const [enemy] = buildFleetFromSlots(
+      [{ id: "enemy", hullClass: "corvette", groupId: 1 }],
+      1,
+      0,
+      0,
+    );
+    sim.addShip(fighter);
+    sim.addShip(enemy);
+    const breakdown = new FleetBreakdown(sim);
+    const added = { ...fighter, id: "fabricated", isAlive: true };
+    sim.addShip(added);
+    fighter.isAlive = false;
+    added.hullCurrent = added.hullMax / 2;
+    const before = [enemy.shieldCurrent, enemy.armorCurrent, enemy.hullCurrent];
+    enemy.hullCurrent -= 10;
+    breakdown.onDamage(enemy, added.id, undefined, "beam_laser", before);
+    breakdown.onShieldRegen(added, 12.4);
+    sim.timeElapsed = 5;
+    const text = breakdown.format(0);
+    expect(text).toContain("Strike Craft | 1 → 1 (+1, -1)");
+    expect(text).toContain("| 12 | 10 (2.0 DPS) |");
+    const expectedPercent = (
+      ((added.hullCurrent + added.armorCurrent + added.shieldCurrent) /
+        (2 * (added.hullMax + added.armorMax + added.shieldMax))) *
+      100
+    ).toFixed(1);
+    expect(text).toContain(`Fleet HP remaining: ${expectedPercent}%`);
+    expect(breakdown.format(1)).not.toContain("Strike Craft");
+    expect(text).toContain("| Total | 1 → 1 (+1, -1)");
+    const battle = breakdown.format();
+    expect(battle).toContain("## Battle Breakdown");
+    expect(battle).toContain("| Total | 2 → 2 (+1, -1)");
+    expect(battle).toContain("Corvette");
+    expect(battle).toContain("Strike Craft");
+  });
+});
+
+describe("fleet advantage", () => {
+  it("compares class power and weighs shield, armor and hull damage", () => {
+    const terran = spawnTestShip("battleship", 0);
+    const alien = spawnTestShip("cruiser", 1);
+    terran.shieldCurrent = 0;
+    terran.armorCurrent = terran.armorMax / 2;
+    terran.hullCurrent = terran.hullMax / 2;
+    // 75 × (0.35 × 0.5 + 0.45 × 0.5) = 30, against 40.
+    const [blue, red] = fleetAdvantage([terran, alien], null);
+    expect(blue).toBeCloseTo((30 / 70) * 100);
+    expect(red).toBeCloseTo((40 / 70) * 100);
+  });
+
+  it("counts newly added and docked craft, but excludes dead ships and debris", () => {
+    const carrier = spawnTestShip("carrier", 0);
+    const craft = spawnTestShip("strike_craft", 0);
+    craft.isDocked = true;
+    const enemy = spawnTestShip("battleship", 1);
+    const dead = { ...enemy, isAlive: false };
+    const debris = { ...enemy, isDebris: true };
+    const neutral = { ...enemy, team: -1 };
+    const [blue] = fleetAdvantage([carrier, craft, enemy, dead, debris, neutral], null);
+    expect(blue).toBeCloseTo((74 / 149) * 100);
+  });
+
+  it("handles empty fleets, missing defenses, and completed matches", () => {
+    expect(fleetAdvantage([], null)).toEqual([0, 0]);
+    const terran = spawnTestShip("corvette", 0);
+    terran.shieldMax = 0;
+    terran.armorMax = 0;
+    expect(fleetAdvantage([terran], null)).toEqual([100, 0]);
+    expect(fleetAdvantage([terran], 1)).toEqual([0, 100]);
+    expect(fleetAdvantage([], 0)).toEqual([100, 0]);
+    expect(fleetAdvantage([terran, spawnTestShip("corvette", 1)], -1)[0]).toBeCloseTo(
+      (0.45 / 1.45) * 100,
+    );
+  });
+});
+
+describe("activated expansion hulls", () => {
+  it("assembles both hulls with distinct IDs and four mounts each", () => {
+    const fleet = buildFleetFromSlots(
+      ["dreadnought", "missile_frigate", "dreadnought", "missile_frigate"].map(
+        (hullClass, index) => ({
+          id: `${index}`,
+          hullClass: hullClass as HullClass,
+          groupId: index + 1,
+        }),
+      ),
+      0,
+      0,
+      0,
+    );
+    expect(fleet).toHaveLength(4);
+    expect(new Set(fleet.map((s) => s.id)).size).toBe(4);
+    expect(fleet.every((s) => s.turrets.length === 4)).toBe(true);
+  });
+
+  it("concentrates three batteries on either broadside and permits aft slew across the stern", () => {
+    const dreadnought = spawnTestShip("dreadnought");
+    for (const side of [-1, 1]) {
+      expect(
+        dreadnought.turrets.filter((t) => inMountArc(dreadnought, t, [0, side * 800])),
+      ).toHaveLength(3);
+    }
+    const aft = dreadnought.turrets[3];
+    const muzzle = mountPosition(dreadnought, aft);
+    expect(inMountArc(dreadnought, aft, [muzzle[0] + 800, 0])).toBe(false);
+    expect(inMountArc(dreadnought, aft, [muzzle[0] - 800, 0])).toBe(true);
+    aft.currentLocalAngle = Math.PI - 0.05;
+    slewTurret(aft, -Math.PI + 0.05, 1);
+    expect(aft.currentLocalAngle).toBeCloseTo(-Math.PI + 0.05);
+    slewTurret(aft, 0, 100);
+    expect(Math.abs(aft.currentLocalAngle)).toBeCloseTo((40 * Math.PI) / 180);
+  });
+
+  it("holds a dreadnought broadside inside artillery range", () => {
+    const dreadnought = spawnTestShip("dreadnought");
+    const target = spawnTestShip("battleship", 1);
+    target.pos = [945, 0];
+    const intent = capitalIntent(dreadnought, target, [dreadnought, target], {
+      groupId: 1,
+      priority: "capitals",
+      stance: "optimal_range",
+    });
+    expect(Math.abs(normalizeAngle(intent.heading))).toBeCloseTo(Math.PI / 2);
+    expect(Math.abs(intent.velocity[1])).toBeGreaterThan(0);
+  });
+
+  it.each(["optimal_range", "max_range", "brawl"] as const)(
+    "keeps frigates moving at missile launch range under %s doctrine",
+    (stance) => {
+      const frigate = spawnTestShip("missile_frigate");
+      const target = spawnTestShip("battleship", 1);
+      const order = { groupId: 1, priority: "capitals" as const, stance };
+      target.pos = [900, 0];
+      expect(capitalIntent(frigate, target, [frigate, target], order).velocity[0]).toBeLessThan(0);
+      target.pos = [1200, 0];
+      const delivery = capitalIntent(frigate, target, [frigate, target], order);
+      expect(delivery.velocity[0]).toBeCloseTo(0);
+      expect(Math.abs(delivery.velocity[1])).toBeGreaterThan(0);
+      target.pos = [1400, 0];
+      expect(capitalIntent(frigate, target, [frigate, target], order).velocity[0]).toBeGreaterThan(
+        0,
+      );
+    },
+  );
 });

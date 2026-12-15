@@ -1,13 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { CollisionContactSolver } from "../src/engine/collisionContactSolver";
-import { sweptHit } from "../src/engine/fireControl";
+import { acquireMountTarget, prepareFireControlContext, sweptHit } from "../src/engine/fireControl";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
+import { calculateSeparation } from "../src/engine/flightBehaviors";
+import { debrisAvoidanceVelocity, fleetDefenseAnchor } from "../src/engine/flightControl";
 import { clamp, vecAdd, vecDistance, vecScale, vecSub } from "../src/engine/math2d";
+import { prepareNavigationContext } from "../src/engine/navigationContext";
 import { ProjectileEngine } from "../src/engine/projectileEngine";
 import { activeShieldRadius, shieldRepulsorRadius } from "../src/engine/shieldGeometry";
+import { findNavigationTarget } from "../src/engine/shipNavigationSystem";
 import { ClientCombatSimulation } from "../src/engine/simulation";
 import { WasmHotLoops } from "../src/engine/wasmHotLoops";
-import type { HullClass, ProjectileState, ShipState } from "../src/types/combat";
+import type { HullClass, ProjectileState, ShipState, Vector2 } from "../src/types/combat";
+
 
 type SweepArgs = [number, number, number, number, number, number, number, number, number];
 
@@ -500,5 +505,241 @@ describe("hot-loop engine integration", () => {
     );
     expect(hits).toEqual(["target", "target", "parent"]);
     expect(engine.projectiles.map((p) => p.id)).toEqual(["parent-graze", "dead-guest"]);
+  });
+});
+
+function worklistShip(hullClass: HullClass, id: string, team = 0) {
+  const result = buildFleetFromSlots([{ id, hullClass, groupId: 1 }], team, 0, 0)[0];
+  result.id = id;
+  result.pos = team === 0 ? [0, 0] : [300, 0];
+  result.velocity = [0, 0];
+  return result;
+}
+
+function worklistMissile(ownerTeam: number, targetId: string | null, id = "missile"): ProjectileState {
+  const weapon = worklistShip("missile_frigate", "launcher").turrets[0].weapon;
+  return {
+    id,
+    weaponType: "missile",
+    weapon,
+    damage: 10,
+    ownerId: "launcher",
+    ownerTeam,
+    targetId,
+    pos: [200, 0],
+    velocity: [-100, 0],
+    lifetime: 8,
+    hp: 25,
+    maxHp: 25,
+  };
+}
+
+describe("situational fire-control worklists", () => {
+  it("shares missile saturation indexing across mounts without revisiting projectile storage", () => {
+    const owner = worklistShip("missile_frigate", "owner");
+    const target = worklistShip("corvette", "target", 1);
+    const alternate = worklistShip("corvette", "alternate", 1);
+    alternate.pos = [350, 0];
+    const fleet = [owner, target, alternate];
+    const projectiles = Array.from({ length: 6 }, (_, i) => worklistMissile(0, target.id, `m-${i}`));
+    prepareFireControlContext(fleet, projectiles);
+    const iterator = vi.spyOn(projectiles, Symbol.iterator);
+    for (let i = 0; i < 3; i++)
+      expect(acquireMountTarget(owner, owner.turrets[0], target, fleet, projectiles)?.target).toBe(
+        alternate,
+      );
+    expect(iterator).not.toHaveBeenCalled();
+  });
+
+  it("falls back for a different projectile array and observes payload deaths in indexed lists", () => {
+    const owner = worklistShip("missile_frigate", "owner");
+    const target = worklistShip("corvette", "target", 1);
+    const fleet = [owner, target];
+    const projectiles = Array.from({ length: 6 }, (_, i) => worklistMissile(0, target.id, `m-${i}`));
+    prepareFireControlContext(fleet, projectiles);
+    expect(acquireMountTarget(owner, owner.turrets[0], target, fleet, projectiles)).toBeNull();
+    expect(acquireMountTarget(owner, owner.turrets[0], target, fleet, [])?.target).toBe(target);
+    projectiles[0].hp = 0;
+    expect(acquireMountTarget(owner, owner.turrets[0], target, fleet, projectiles)?.target).toBe(
+      target,
+    );
+  });
+
+  it("gates empty enemy missile lists and keeps null-lock threats for every opposing team", () => {
+    const defender = worklistShip("corvette", "defender");
+    const thirdTeam = worklistShip("corvette", "third-team", 2);
+    const turret = defender.turrets[0];
+    turret.offset = [0, 0];
+    const fleet = [defender, thirdTeam];
+    thirdTeam.pos = [5000, 0];
+    const friendly = worklistMissile(0, null, "friendly");
+    const dead = { ...worklistMissile(1, null, "dead"), hp: 0 };
+    const expired = { ...worklistMissile(1, null, "expired"), lifetime: 0 };
+    const projectiles = [friendly, dead, expired];
+    prepareFireControlContext(fleet, projectiles);
+    const iterator = vi.spyOn(projectiles, Symbol.iterator);
+    expect(acquireMountTarget(defender, turret, null, fleet, projectiles)).toBeNull();
+    expect(iterator).not.toHaveBeenCalled();
+    const hostile = worklistMissile(2, null, "hostile");
+    projectiles.push(hostile);
+    prepareFireControlContext(fleet, projectiles);
+    expect(acquireMountTarget(defender, turret, null, fleet, projectiles)?.target).toBe(hostile);
+    hostile.hp = 0;
+    expect(acquireMountTarget(defender, turret, null, fleet, projectiles)).toBeNull();
+  });
+
+  it("matches standalone point-defense tie-breaking with mixed projectile storage", () => {
+    const defender = worklistShip("corvette", "defender");
+    const turret = defender.turrets[0];
+    turret.offset = [0, 0];
+    const fleet = [defender];
+    const projectiles = [worklistMissile(1, null, "z"), worklistMissile(0, null), worklistMissile(1, null, "a")];
+    const standalone = acquireMountTarget(defender, turret, null, fleet, projectiles);
+    prepareFireControlContext(fleet, projectiles);
+    expect(acquireMountTarget(defender, turret, null, fleet, projectiles)).toEqual(standalone);
+    expect(standalone?.target.id).toBe("a");
+  });
+});
+
+describe("active wreck worklists", () => {
+  it("returns desired velocity without scanning a prepared wreck-free fleet", () => {
+    const pilot = worklistShip("corvette", "pilot");
+    const fleet = [pilot, worklistShip("carrier", "capital")];
+    prepareNavigationContext(fleet);
+    const filter = vi.spyOn(fleet, "filter");
+    const desired: Vector2 = [50, 0];
+    expect(debrisAvoidanceVelocity(pilot, desired, fleet)).toBe(desired);
+    expect(filter).not.toHaveBeenCalled();
+  });
+
+  it("matches standalone avoidance and stops responding to expired wrecks", () => {
+    const pilot = worklistShip("corvette", "pilot");
+    const wreck = worklistShip("cruiser", "wreck");
+    wreck.isDebris = true;
+    wreck.pos = [150, 0];
+    const fleet = [pilot, wreck];
+    const desired: Vector2 = [pilot.maxSpeed, 0];
+    const standalone = debrisAvoidanceVelocity(pilot, desired, fleet);
+    prepareNavigationContext(fleet);
+    expect(debrisAvoidanceVelocity(pilot, desired, fleet)).toEqual(standalone);
+    expect(standalone).not.toEqual(desired);
+    wreck.isAlive = false;
+    expect(debrisAvoidanceVelocity(pilot, desired, fleet)).toBe(desired);
+  });
+});
+
+describe("projectile target index", () => {
+  it("retains a lock outside the acquisition arc without a ship-array find", () => {
+    const target = worklistShip("corvette", "target", 1);
+    target.pos = [200, 200];
+    const fleet = [target];
+    const engine = new ProjectileEngine({
+      applyShipDamage: vi.fn(),
+      onMissileIntercept: vi.fn(),
+      onDetonate: vi.fn(),
+      onFlakAudio: vi.fn(),
+    });
+    const projectile = worklistMissile(0, target.id);
+    projectile.pos = [0, 0];
+    projectile.velocity = [100, 0];
+    engine.projectiles = [projectile];
+    const find = vi.spyOn(fleet, "find");
+    engine.updateProjectiles(1 / 60, fleet, new Map());
+    expect(find).not.toHaveBeenCalled();
+    expect(projectile.targetId).toBe(target.id);
+    expect(projectile.velocity[1]).toBeGreaterThan(0);
+  });
+
+  it.each(["dead", "debris", "friendly"])(
+    "reacquires an indexed %s lock in storage order",
+    (state) => {
+      const invalid = worklistShip("corvette", "invalid", 1);
+      invalid.pos = [500, 200];
+      if (state === "dead") invalid.isAlive = false;
+      if (state === "debris") invalid.isDebris = true;
+      if (state === "friendly") invalid.team = 0;
+      const first = worklistShip("corvette", "z-first", 1);
+      const second = worklistShip("corvette", "a-second", 1);
+      first.pos = [500, 0];
+      second.pos = [500, 0];
+      const engine = new ProjectileEngine({
+        applyShipDamage: vi.fn(),
+        onMissileIntercept: vi.fn(),
+        onDetonate: vi.fn(),
+        onFlakAudio: vi.fn(),
+      });
+      const projectile = worklistMissile(0, invalid.id);
+      projectile.pos = [0, 0];
+      projectile.velocity = [100, 0];
+      engine.projectiles = [projectile];
+      engine.updateProjectiles(1 / 60, [invalid, first, second], new Map());
+      expect(projectile.targetId).toBe(first.id);
+    },
+  );
+});
+
+function swarmShip(hullClass: HullClass, id: string, team = 0) {
+  const result = buildFleetFromSlots([{ id, hullClass, groupId: 1 }], team, 0, 0)[0];
+  result.id = id;
+  result.pos = [0, 0];
+  return result;
+}
+
+describe("swarm optimization invariants", () => {
+  it("preserves incremental squad allocation and ship-relative defense anchors", () => {
+    const ships = Array.from({ length: 8 }, (_, i) => swarmShip("corvette", `ally-${i}`));
+    const enemies = [swarmShip("corvette", "enemy-a", 1), swarmShip("corvette", "enemy-b", 1)];
+    enemies[0].pos = [500, 0];
+    enemies[1].pos = [510, 0];
+    const all = [...ships, ...enemies];
+    const order = { groupId: 1, priority: "nearest", stance: "optimal_range" } as const;
+    const expected = ships.map((pilot) => {
+      pilot.navigationTargetId = findNavigationTarget(pilot, order, all)?.id;
+      return pilot.navigationTargetId;
+    });
+    for (const pilot of ships) pilot.navigationTargetId = undefined;
+    const context = prepareNavigationContext(all);
+    const actual = ships.map((pilot) => {
+      pilot.navigationTargetId = findNavigationTarget(pilot, order, all)?.id;
+      context.adjust(context.navigationAssignments, pilot, pilot.navigationTargetId, 1);
+      return pilot.navigationTargetId;
+    });
+    expect(actual).toEqual(expected);
+    const capitals = [swarmShip("carrier", "far"), swarmShip("cruiser", "near")];
+    capitals[0].pos = [1000, 0];
+    capitals[1].pos = [100, 0];
+    const fleet = [ships[0], ...capitals];
+    const anchor = fleetDefenseAnchor(ships[0], fleet);
+    prepareNavigationContext(fleet);
+    expect(fleetDefenseAnchor(ships[0], fleet)).toBe(anchor);
+  });
+
+  it.each(["dreadnought", "battleship", "carrier", "cruiser"] as const)(
+    "keeps %s momentum and position when a fighter collides",
+    (hull) => {
+      const capital = swarmShip(hull, "capital");
+      const fighter = swarmShip("strike_craft", "fighter");
+      fighter.pos = [capital.size + fighter.size - 10, 0];
+      capital.velocity = [80, 12];
+      fighter.velocity = [-50, 0];
+      const simulation = new ClientCombatSimulation();
+      const solver = new CollisionContactSolver(simulation, (victim) => {
+        victim.isAlive = false;
+      });
+      solver.resolveShipCollisions([capital, fighter], 1 / 60, false);
+      expect(capital.pos).toEqual([0, 0]);
+      expect(capital.velocity).toEqual([80, 12]);
+      expect(fighter.pos[0]).toBeGreaterThanOrEqual(capital.size + fighter.size);
+    },
+  );
+
+  it("ignores fighter repulsion with other hulls present and retains the all-light fallback", () => {
+    const capital = swarmShip("battleship", "capital");
+    const fighter = swarmShip("strike_craft", "fighter");
+    fighter.pos = [10, 0];
+    const peer = swarmShip("cruiser", "peer");
+    peer.pos = [5000, 0];
+    expect(calculateSeparation(capital, [capital, fighter, peer])).toEqual([0, 0]);
+    expect(calculateSeparation(capital, [capital, fighter])[0]).toBeLessThan(0);
   });
 });

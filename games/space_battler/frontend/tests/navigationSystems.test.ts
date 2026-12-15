@@ -1,0 +1,763 @@
+import { describe, expect, it } from "vitest";
+import {
+  circleContactFraction,
+  createMapObstacles,
+  mapObstacleHitFraction,
+} from "../src/engine/battleMaps";
+import { FighterMissionSystem, swarmFlakFear } from "../src/engine/fighterMissionSystem";
+import { acquireMountTarget, capitalFinishPriority, mountPosition } from "../src/engine/fireControl";
+import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
+import { calculateSeparation } from "../src/engine/flightBehaviors";
+import {
+  capitalIntent,
+  limitVelocity,
+  obstacleFlankingVelocity,
+  rescueRouteRisk,
+  supportVelocity,
+  tenderRescueTarget,
+} from "../src/engine/flightControl";
+import { clamp, vecAdd, vecDistance, vecDot, vecScale, vecSub } from "../src/engine/math2d";
+import {
+  NavigationContext,
+  NavigationNeighborhoodCache,
+  prepareNavigationContext,
+} from "../src/engine/navigationContext";
+import {
+  obstacleCourseCorrection,
+  obstacleFlankingWaypoint,
+} from "../src/engine/obstacleNavigation";
+import { activeShieldRadius, isCapitalShip, shieldEnvelopeRadius } from "../src/engine/shieldGeometry";
+import { ShieldHavenSystem } from "../src/engine/shieldHaven";
+import {
+  findNavigationTarget,
+  hostileFlakThreats,
+  updateShipNavigation,
+} from "../src/engine/shipNavigationSystem";
+import { flakThreatRadius } from "../src/engine/shipProfiles";
+import { ClientCombatSimulation } from "../src/engine/simulation";
+import type {
+  GroupOrder,
+  HullClass,
+  ProjectileState,
+  ShipState,
+  Vector2,
+} from "../src/types/combat";
+
+function ship(hullClass: HullClass) {
+  const result = buildFleetFromSlots([{ id: hullClass, hullClass, groupId: 1 }], 0, 0, 0)[0];
+  result.pos = [0, 0];
+  result.velocity = [0, 0];
+  return result;
+}
+
+describe("predictive obstacle sphere casting", () => {
+  it("routes ingress tangent to a friendly capital shield before reaching it", () => {
+    const craft = ship("strike_craft");
+    const capital = ship("battleship");
+    capital.pos = [500, 0];
+    const correction = obstacleCourseCorrection(craft, [craft, capital], 200, 0);
+    expect(Math.abs(correction)).toBeGreaterThan(0.2);
+    expect(
+      obstacleCourseCorrection(
+        craft,
+        [capital],
+        200 * Math.cos(correction),
+        200 * Math.sin(correction),
+      ),
+    ).toBe(0);
+  });
+
+  it("predicts a crossing capital and ignores one moving away faster", () => {
+    const craft = ship("strike_craft");
+    const capital = ship("battleship");
+    capital.pos = [400, 400];
+    capital.velocity = [0, -200];
+    expect(Math.abs(obstacleCourseCorrection(craft, [capital], 200, 0))).toBeGreaterThan(0);
+    capital.pos = [400, 0];
+    capital.velocity = [300, 0];
+    expect(obstacleCourseCorrection(craft, [capital], 200, 0)).toBe(0);
+  });
+
+  it("capitals ignore light craft but yield to massive debris", () => {
+    const capital = ship("dreadnought");
+    const obstacle = ship("corvette");
+    obstacle.pos = [500, 0];
+    expect(obstacleCourseCorrection(capital, [obstacle], 100, 0)).toBe(0);
+    obstacle.isDebris = true;
+    obstacle.isAlive = false;
+    obstacle.size = 100;
+    expect(Math.abs(obstacleCourseCorrection(capital, [obstacle], 100, 0))).toBeGreaterThan(0);
+    obstacle.pos = [2000, 0];
+    expect(obstacleCourseCorrection(capital, [obstacle], 100, 0)).toBe(0);
+  });
+});
+
+describe("direct-fire obstacle flanking", () => {
+  it("extends a tangent waypoint outside the cruiser clearance envelope", () => {
+    const cruiser = ship("cruiser");
+    const target = ship("battleship");
+    cruiser.pos = [-600, 0];
+    target.pos = [600, 0];
+    const obstacles = createMapObstacles("megaboulder");
+    const waypoint = obstacleFlankingWaypoint(cruiser, target, obstacles);
+    expect(waypoint).not.toBeNull();
+    if (!waypoint) throw new Error("Missing flanking waypoint");
+    expect(Math.abs(waypoint[1])).toBeGreaterThan(obstacles[0].radius);
+    const clearance = activeShieldRadius(cruiser) + obstacles[0].radius + 60;
+    // A tangent may contact the envelope, but must never cross its interior.
+    expect(
+      circleContactFraction(
+        cruiser.pos[0],
+        cruiser.pos[1],
+        waypoint[0] - cruiser.pos[0],
+        waypoint[1] - cruiser.pos[1],
+        clearance - 1e-6,
+      ),
+    ).toBe(Infinity);
+    expect(obstacleFlankingWaypoint(cruiser, target, obstacles)).toEqual(waypoint);
+  });
+
+  it("leaves clear firing lines and missile-only hulls on their existing course", () => {
+    const cruiser = ship("cruiser");
+    const target = ship("battleship");
+    cruiser.pos = [-600, 500];
+    target.pos = [600, 500];
+    const obstacles = createMapObstacles("megaboulder");
+    expect(obstacleFlankingVelocity(cruiser, target, obstacles)).toBeNull();
+    expect(obstacleFlankingVelocity(cruiser, target, [])).toBeNull();
+    const frigate = ship("missile_frigate");
+    frigate.pos = [-600, 0];
+    target.pos = [600, 0];
+    expect(obstacleFlankingVelocity(frigate, target, obstacles)).toBeNull();
+  });
+
+  it("also flanks when only the predicted firing line is obscured", () => {
+    const cruiser = ship("cruiser");
+    const target = ship("battleship");
+    cruiser.pos = [-600, 500];
+    target.pos = [600, 500];
+    const obstacles = createMapObstacles("megaboulder");
+    expect(mapObstacleHitFraction(obstacles, cruiser.pos, target.pos)).toBe(Infinity);
+    expect(
+      obstacleFlankingWaypoint(cruiser, target, obstacles, cruiser.pos, [600, -500]),
+    ).not.toBeNull();
+  });
+
+  it("bounds incoming cruiser momentum while preserving boundary-orbit thrust", () => {
+    const cruiser = ship("cruiser");
+    const target = ship("battleship");
+    const obstacles = createMapObstacles("megaboulder");
+    const clearance = activeShieldRadius(cruiser) + obstacles[0].radius + 60;
+    cruiser.pos = [-clearance, 0];
+    cruiser.heading = 0;
+    cruiser.velocity = [cruiser.maxSpeed, 0];
+    target.id = "enemy";
+    target.team = 1;
+    target.pos = [600, 0];
+    const ships = [cruiser, target];
+    updateShipNavigation(
+      cruiser,
+      target,
+      ships,
+      1 / 60,
+      {
+        shieldHaven: new ShieldHavenSystem(),
+        orders: new Map(),
+        timeElapsed: 0,
+        projectiles: [],
+        ships,
+        mapObstacles: obstacles,
+      },
+      () => ({ heading: 0, speed: 0 }),
+    );
+    expect(Math.hypot(...cruiser.pos)).toBeGreaterThanOrEqual(clearance);
+    expect(cruiser.velocity[0]).toBeCloseTo(0);
+    expect(Math.abs(cruiser.velocity[1])).toBeGreaterThan(0);
+  });
+
+  it.each([600, 1200])(
+    "flies a cruiser around an asteroid and reacquires a firing solution from %s units away",
+    (distance) => {
+      const cruiser = ship("cruiser");
+      const target = ship("battleship");
+      cruiser.pos = [-distance, 0];
+      cruiser.heading = 0;
+      target.id = "enemy";
+      target.team = 1;
+      target.pos = [600, 0];
+      const ships = [cruiser, target];
+      const obstacles = createMapObstacles("megaboulder");
+      const gun = cruiser.turrets.find((turret) => turret.weapon.weaponType === "beam_laser");
+      if (!gun) throw new Error("Missing cruiser primary gun");
+      expect(acquireMountTarget(cruiser, gun, target, ships, [], [], obstacles)).toBeNull();
+      const context = {
+        shieldHaven: new ShieldHavenSystem(),
+        orders: new Map(),
+        timeElapsed: 0,
+        projectiles: [],
+        ships,
+        mapObstacles: obstacles,
+      };
+      let minimumDistance = distance;
+      let solution = null;
+      const dt = 1 / 60;
+      for (let frame = 0; frame < 60 * 40; frame++) {
+        context.timeElapsed = frame * dt;
+        updateShipNavigation(cruiser, target, ships, dt, context, () => ({ heading: 0, speed: 0 }));
+        minimumDistance = Math.min(minimumDistance, Math.hypot(...cruiser.pos));
+        expect(Math.hypot(...cruiser.velocity)).toBeLessThanOrEqual(cruiser.maxSpeed + 1e-9);
+        solution = acquireMountTarget(cruiser, gun, target, ships, [], [], obstacles);
+        if (solution) break;
+      }
+      expect(minimumDistance).toBeGreaterThanOrEqual(
+        activeShieldRadius(cruiser) + obstacles[0].radius + 60 - 1e-6,
+      );
+      expect(Math.abs(cruiser.pos[1])).toBeGreaterThan(obstacles[0].radius);
+      expect(solution).not.toBeNull();
+      expect(mapObstacleHitFraction(obstacles, mountPosition(cruiser, gun), target.pos)).toBe(
+        Infinity,
+      );
+      expect(obstacleFlankingVelocity(cruiser, target, obstacles)).toBeNull();
+    },
+  );
+});
+
+function cadenceShip(hullClass: HullClass, id: string, team = 0): ShipState {
+  const result = buildFleetFromSlots([{ id, hullClass, groupId: 1 }], team, 0, 0)[0];
+  result.id = id;
+  result.pos = [0, 0];
+  return result;
+}
+
+describe("navigation neighborhood reaction cadence", () => {
+  it("reuses all neighborhood values and refreshes only the staggered cohort", () => {
+    const ships = Array.from({ length: 12 }, (_, i) => cadenceShip("corvette", `ship-${i}`));
+    const cache = new NavigationNeighborhoodCache();
+    let previous = new NavigationContext(ships, cache);
+    for (let tick = 2; tick <= 7; tick++) {
+      const next = new NavigationContext([...ships], cache);
+      for (const [index, pilot] of ships.entries()) {
+        expect(next.localDensity.get(pilot) === previous.localDensity.get(pilot)).toBe(
+          index % 6 !== tick % 6,
+        );
+        expect(next.anchors.get(pilot)).toBe(previous.anchors.get(pilot));
+        expect(next.safe.get(pilot)).toBe(previous.safe.get(pilot));
+        expect(next.isolated.get(pilot)).toBe(previous.isolated.get(pilot));
+      }
+      previous = next;
+    }
+  });
+
+  it("shares an explicit battle cache between constructor and preparation calls", () => {
+    const pilot = cadenceShip("corvette", "pilot");
+    const fleet = [pilot];
+    const cache = new NavigationNeighborhoodCache();
+    const first = new NavigationContext(fleet, cache);
+    expect(prepareNavigationContext(fleet, cache).localDensity.get(pilot)).toBe(
+      first.localDensity.get(pilot),
+    );
+  });
+
+  it("refreshes anchor, flak safety, density, and isolation when the pilot cohort reacts", () => {
+    const pilot = cadenceShip("missile_frigate", "pilot");
+    const near = cadenceShip("carrier", "near");
+    const far = cadenceShip("carrier", "far");
+    const flak = [cadenceShip("corvette", "flak-a"), cadenceShip("corvette", "flak-b")];
+    near.pos = [100, 0];
+    far.pos = [200, 0];
+    const fleet = [pilot, near, far, ...flak];
+    const cache = new NavigationNeighborhoodCache();
+    const first = new NavigationContext(fleet, cache);
+    expect(first.anchors.get(pilot)).toBe(near);
+    expect(first.safe.get(pilot)).toBe(false);
+    expect(first.localDensity.get(pilot)?.get(0)).toBe(5);
+    expect(first.isolated.get(pilot)).toBe(false);
+    for (const peer of [near, ...flak]) peer.pos = [2000, 0];
+    for (let tick = 2; tick < 6; tick++) {
+      const retained = new NavigationContext(fleet, cache);
+      expect(retained.anchors.get(pilot)).toBe(near);
+      expect(retained.safe.get(pilot)).toBe(false);
+      expect(retained.localDensity.get(pilot)).toBe(first.localDensity.get(pilot));
+      expect(retained.isolated.get(pilot)).toBe(false);
+    }
+    const reaction = new NavigationContext(fleet, cache);
+    expect(reaction.anchors.get(pilot)).toBe(far);
+    expect(reaction.safe.get(pilot)).toBe(true);
+    expect(reaction.localDensity.get(pilot)?.get(0)).toBe(2);
+    expect(reaction.isolated.get(pilot)).toBe(true);
+  });
+
+  it("keeps standalone snapshots fresh when a supporting peer moves", () => {
+    const pilot = cadenceShip("missile_frigate", "pilot");
+    const peer = cadenceShip("corvette", "peer");
+    const fleet = [pilot, peer];
+    expect(prepareNavigationContext(fleet).localDensity.get(pilot)?.get(0)).toBe(2);
+    peer.pos = [2000, 0];
+    expect(prepareNavigationContext(fleet).localDensity.get(pilot)?.get(0)).toBe(1);
+  });
+
+  it("reuses at exactly 18 units but invalidates displacement beyond that bound", () => {
+    const pilot = cadenceShip("corvette", "pilot");
+    const cache = new NavigationNeighborhoodCache();
+    const first = new NavigationContext([pilot], cache);
+    pilot.pos = [18, 0];
+    const second = new NavigationContext([pilot], cache);
+    expect(second.localDensity.get(pilot)).toBe(first.localDensity.get(pilot));
+    pilot.pos = [18, 0.1];
+    expect(new NavigationContext([pilot], cache).localDensity.get(pilot)).not.toBe(
+      second.localDensity.get(pilot),
+    );
+  });
+
+  it.each(["death", "docking", "debris", "team", "hull", "replacement", "addition", "removal"])(
+    "invalidates immediately on fleet %s",
+    (change) => {
+      const pilot = cadenceShip("corvette", "pilot");
+      const capital = cadenceShip("carrier", "capital");
+      let fleet = [pilot, capital];
+      const cache = new NavigationNeighborhoodCache();
+      const first = new NavigationContext(fleet, cache);
+      if (change === "death") capital.isAlive = false;
+      if (change === "docking") capital.isDocked = true;
+      if (change === "debris") capital.isDebris = true;
+      if (change === "team") capital.team = 1;
+      if (change === "hull") capital.hullClass = "strike_craft";
+      if (change === "replacement") fleet = [pilot, cadenceShip("carrier", "capital")];
+      if (change === "addition") fleet.push(cadenceShip("corvette", "new"));
+      if (change === "removal") fleet = [pilot];
+      const next = new NavigationContext(fleet, cache);
+      expect(next.localDensity.get(pilot)).not.toBe(first.localDensity.get(pilot));
+      if (["death", "docking", "debris", "team", "hull", "removal"].includes(change))
+        expect(next.anchors.get(pilot)).toBeUndefined();
+      if (change === "replacement") expect(next.anchors.get(pilot)).toBe(fleet[1]);
+    },
+  );
+
+  it("invalidates flagship changes and capital haven envelope changes", () => {
+    const pilot = cadenceShip("corvette", "pilot");
+    const near = cadenceShip("carrier", "near");
+    const far = cadenceShip("carrier", "far");
+    far.pos = [1000, 0];
+    const fleet = [pilot, near, far];
+    const cache = new NavigationNeighborhoodCache();
+    const first = new NavigationContext(fleet, cache);
+    expect(first.anchors.get(pilot)).toBe(near);
+    pilot.flagshipId = far.id;
+    const second = new NavigationContext(fleet, cache);
+    expect(second.anchors.get(pilot)).toBe(far);
+    expect(second.localDensity.get(pilot)).not.toBe(first.localDensity.get(pilot));
+    far.havenRadiusMultiplier = 1.2;
+    expect(new NavigationContext(fleet, cache).localDensity.get(pilot)).not.toBe(
+      second.localDensity.get(pilot),
+    );
+  });
+
+  it("does not advance another battle's cadence", () => {
+    const pilot = cadenceShip("corvette", "pilot");
+    const fleet = [pilot];
+    const cache = new NavigationNeighborhoodCache();
+    const first = new NavigationContext(fleet, cache);
+    const other = cadenceShip("corvette", "other");
+    for (let i = 0; i < 8; i++) prepareNavigationContext([other]);
+    expect(new NavigationContext(fleet, cache).localDensity.get(pilot)).toBe(
+      first.localDensity.get(pilot),
+    );
+  });
+});
+
+function scalarShip(id: string, hullClass: HullClass, pos: Vector2, team = 0): ShipState {
+  const result = buildFleetFromSlots([{ id, hullClass, groupId: 1 }], team, 0, 0)[0];
+  result.id = id;
+  result.pos = pos;
+  result.heading = 0;
+  result.velocity = [0, 0];
+  return result;
+}
+
+// Legacy vector stage with no navigation target: compare exact IEEE-754 results,
+// including sequential shield projections and the final speed limit/integration.
+function coastingVelocity(craft: ShipState, ships: ShipState[], dt: number): Vector2 {
+  const forward: Vector2 = [Math.cos(craft.heading), Math.sin(craft.heading)];
+  const right: Vector2 = [-Math.sin(craft.heading), Math.cos(craft.heading)];
+  const forwardSpeed = vecDot(craft.velocity, forward);
+  const lateralSpeed =
+    vecDot(craft.velocity, right) *
+    Math.max(0, 1 - dt * (craft.hullClass === "strike_craft" ? 2.5 : 5.0));
+  const accel = craft.hullClass === "strike_craft" ? 240.0 : 110.0;
+  let velocity = vecAdd(
+    vecScale(forward, forwardSpeed + clamp(-forwardSpeed, -accel * dt, accel * dt)),
+    vecScale(right, lateralSpeed),
+  );
+  if (craft.hullClass === "strike_craft") {
+    for (const capital of ships) {
+      if (!capital.isAlive || !isCapitalShip(capital)) continue;
+      const distance = vecDistance(craft.pos, capital.pos);
+      if (distance < 1e-6) continue;
+      const clearance =
+        shieldEnvelopeRadius(capital) + shieldEnvelopeRadius(craft) + craft.size * 3;
+      const toward = vecScale(vecSub(capital.pos, craft.pos), 1 / distance);
+      const closing = vecDot(vecSub(velocity, capital.velocity), toward);
+      const safeClosing = Math.max(0, (distance - clearance) / 0.5);
+      if (closing > safeClosing)
+        velocity = vecSub(velocity, vecScale(toward, closing - safeClosing));
+    }
+  }
+  return limitVelocity(velocity, craft.maxSpeed);
+}
+
+describe("scalar navigation invariants", () => {
+  it("preserves flak order, inclusive range, and live eligibility with a prepared context", () => {
+    const craft = scalarShip("craft", "strike_craft", [0, 0]);
+    const first = scalarShip("first", "corvette", [0, 0], 2);
+    const second = scalarShip("second", "corvette", [0, 0], 1);
+    const initiallyDocked = scalarShip("docked", "corvette", [0, 0], 1);
+    initiallyDocked.isDocked = true;
+    const radius = flakThreatRadius(first);
+    first.pos = [radius, 0];
+    const far = scalarShip("far", "corvette", [radius + 1, 0], 1);
+    const ships = [
+      craft,
+      first,
+      scalarShip("ally", "corvette", [0, 0]),
+      second,
+      initiallyDocked,
+      far,
+    ];
+    expect(hostileFlakThreats(craft, ships)).toEqual([first, second]);
+    prepareNavigationContext(ships);
+    expect(hostileFlakThreats(craft, ships)).toEqual([first, second]);
+    first.isAlive = false;
+    second.isDebris = true;
+    initiallyDocked.isDocked = false;
+    expect(hostileFlakThreats(craft, ships)).toEqual([initiallyDocked]);
+  });
+
+  it.each(["strike_craft", "cruiser"] as const)(
+    "retains exact %s coasting velocity and position across shield projections",
+    (hullClass) => {
+      for (let sample = 0; sample < 24; sample++) {
+        const craft = scalarShip(`craft-${sample}`, hullClass, [13.125, -29.75]);
+        craft.heading = (sample - 12) * 0.237;
+        craft.velocity = [Math.cos(sample) * 430.125, Math.sin(sample) * 317.75];
+        const first = scalarShip("first", "battleship", [180.5, 35.25]);
+        const second = scalarShip("second", "cruiser", [-115.25, -170.5], 1);
+        const far = scalarShip("far", "carrier", [8000, 8000], 1);
+        first.velocity = [-17.125, 23.75];
+        second.velocity = [12.5, -8.125];
+        const ships = [craft, first, second, far];
+        const dt = sample % 2 ? 1 / 60 : 1 / 120;
+        const expectedVelocity = coastingVelocity(craft, ships, dt);
+        const expectedPos = vecAdd(craft.pos, vecScale(expectedVelocity, dt));
+        updateShipNavigation(
+          craft,
+          null,
+          ships,
+          dt,
+          {
+            timeElapsed: 0,
+            orders: new Map(),
+            projectiles: [],
+            ships,
+            shieldHaven: new ShieldHavenSystem(),
+          },
+          () => ({ heading: 0, speed: 0 }),
+        );
+        for (const axis of [0, 1]) {
+          expect(craft.velocity[axis]).toBe(expectedVelocity[axis]);
+          expect(craft.pos[axis]).toBe(expectedPos[axis]);
+        }
+      }
+    },
+  );
+});
+
+describe("safe haven occupancy invariants", () => {
+  it.each([false, true])(
+    "counts live docked/debris occupants and preserves ties with context=%s",
+    (prepared) => {
+      const craft = scalarShip("craft", "strike_craft", [0, 0]);
+      const first = scalarShip("first", "cruiser", [-500, 0]);
+      const second = scalarShip("second", "cruiser", [500, 0]);
+      const docked = scalarShip("docked", "strike_craft", [-500, 0]);
+      docked.isDocked = true;
+      docked.safeHavenId = first.id;
+      const debris = scalarShip("debris", "strike_craft", [-500, 0]);
+      debris.isDebris = true;
+      debris.safeHavenId = first.id;
+      const dead = scalarShip("dead", "strike_craft", [500, 0]);
+      dead.isAlive = false;
+      dead.safeHavenId = second.id;
+      const enemy = scalarShip("enemy", "battleship", [4000, 0], 1);
+      enemy.safeHavenId = second.id;
+      const ships = [craft, first, second, docked, debris, dead, enemy];
+      const context = {
+        timeElapsed: 0,
+        orders: new Map<number, GroupOrder>(),
+        projectiles: [] as ProjectileState[],
+      };
+      const system = new FighterMissionSystem(context, () => {});
+      system.ensureWings([craft]);
+      if (prepared) prepareNavigationContext(ships);
+      system.updateCycle(craft, enemy, 1 / 60, ships);
+      expect(craft.safeHavenId).toBe(second.id);
+      expect(craft.safeHavenTimer).toBe(2);
+
+      // Critical damage ignores occupancy; equal distances retain the first anchor.
+      craft.hullCurrent = craft.hullMax * 0.2;
+      context.timeElapsed = 0.3;
+      system.updateCycle(craft, enemy, 1 / 60, ships);
+      expect(craft.safeHavenId).toBe(first.id);
+
+      // An unexpired haven remains selected, then a live death invalidates the lookup.
+      craft.hullCurrent = craft.hullMax;
+      context.timeElapsed = 0.6;
+      system.updateCycle(craft, enemy, 1 / 60, ships);
+      expect(craft.safeHavenId).toBe(first.id);
+      expect(craft.safeHavenTimer).toBe(2 - (0.6 - 0.3));
+      first.isAlive = false;
+      context.timeElapsed = 0.9;
+      system.updateCycle(craft, enemy, 1 / 60, ships);
+      expect(craft.safeHavenId).toBe(second.id);
+    },
+  );
+});
+
+const GRID_HULLS: HullClass[] = [
+  "strike_craft",
+  "corvette",
+  "missile_frigate",
+  "cruiser",
+  "battleship",
+  "dreadnought",
+  "carrier",
+  "tender",
+];
+
+function makeGridShip(index: number): ShipState {
+  const hullClass = GRID_HULLS[index % GRID_HULLS.length];
+  const result = buildFleetFromSlots([{ id: `${index}`, hullClass, groupId: 1 }], index % 3, 0, 0)[0];
+  result.id = `${index}`;
+  return result;
+}
+
+function expectFullScan(ships: ShipState[]): void {
+  // This array has no prepared context, so it exercises the unchanged all-peer narrowphase.
+  const unindexed = [...ships];
+  for (const peer of ships) {
+    const expected = calculateSeparation(peer, unindexed);
+    const actual = calculateSeparation(peer, ships);
+    expect(Object.is(actual[0], expected[0])).toBe(true);
+    expect(Object.is(actual[1], expected[1])).toBe(true);
+  }
+}
+
+describe("separation spatial broadphase", () => {
+  it("is bit-identical to full scans across hulls, shields, velocities and storage orders", () => {
+    const cache = new NavigationNeighborhoodCache();
+    let seed = 123456789;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    for (let epoch = 0; epoch < 8; epoch++) {
+      const ships = Array.from({ length: 96 }, (_, index) => {
+        const peer = makeGridShip(index);
+        peer.pos = [(random() - 0.5) * 6500, (random() - 0.5) * 6500];
+        peer.velocity = [(random() - 0.5) * 600, (random() - 0.5) * 600];
+        peer.heading = random() * Math.PI * 2;
+        peer.size *= 0.5 + random() * 4;
+        peer.havenRadiusMultiplier = 1 + random() * 2;
+        if (index % 5 === 0) peer.shieldCurrent = 0;
+        if (index % 11 === 0) peer.isDocked = true;
+        if (index % 13 === 0) peer.isDebris = true;
+        if (index % 17 === 0) peer.isAlive = false;
+        return peer;
+      });
+      // Multiple contributing cells and coincident peers exercise addition order and ID ties.
+      for (let index = 1; index < 16; index++) ships[index].pos = [index * 23, index % 3];
+      ships[0].pos = [...ships[1].pos];
+      ships.reverse();
+      prepareNavigationContext(ships, cache);
+      expectFullScan(ships);
+      ships[3].isAlive = false;
+      ships[10].isAlive = true;
+      expectFullScan(ships);
+    }
+  });
+
+  it("keeps distant braking peers, enlarged envelopes and arena overflow conservative", () => {
+    const ships = Array.from({ length: 8 }, (_, index) => makeGridShip(index));
+    for (const peer of ships) {
+      peer.pos = [12000 + Number(peer.id) * 110, -12000];
+      peer.velocity = [0, 0];
+    }
+    ships[0].pos = [0, 0];
+    ships[0].velocity = [1600, 700];
+    ships[1].pos = [3000, 1000];
+    ships[1].velocity = [-1600, -700];
+    ships[3].size = 1500;
+    ships[3].havenRadiusMultiplier = 4;
+    prepareNavigationContext(ships);
+    expectFullScan(ships);
+    expect(calculateSeparation(ships[0], [...ships])).not.toEqual([0, 0]);
+  });
+
+  it("prunes remote cells, yields ascending source indices and reuses epoch storage", () => {
+    const cache = new NavigationNeighborhoodCache();
+    const ships = Array.from({ length: 300 }, (_, index) => {
+      const peer = makeGridShip(index);
+      peer.pos = index < 4 ? [index * 10, 0] : [1500, 1500];
+      peer.velocity = [0, 0];
+      return peer;
+    });
+    const boundaryIndices = [31, 32, 63, 64, 255, 256, 299];
+    for (const index of boundaryIndices) ships[index].pos = [index % 2 ? -250 : 250, 0];
+    const grid = prepareNavigationContext(ships, cache).separationGrid;
+    grid.query(ships[0]);
+    const indices: number[] = [];
+    for (let index = grid.nextIndex(0); index < ships.length; index = grid.nextIndex(index + 1))
+      indices.push(index);
+    expect(indices).toEqual([0, 1, 2, 3, ...boundaryIndices]);
+    expectFullScan(ships);
+    ships[5].pos = [25, 0];
+    expect(prepareNavigationContext(ships, cache).separationGrid).toBe(grid);
+    grid.query(ships[0]);
+    expect(grid.nextIndex(4)).toBe(5);
+    expectFullScan(ships);
+    prepareNavigationContext([], cache).separationGrid.query(ships[0]);
+    expect(grid.nextIndex(0)).toBe(0);
+  });
+
+  it("falls back for source-array aliases whose membership differs from the snapshot", () => {
+    const source = [makeGridShip(0), makeGridShip(1), makeGridShip(2)];
+    const snapshot = [source[0], source[2]];
+    for (const peer of source) {
+      peer.pos = [Number(peer.id) * 10, 0];
+      peer.velocity = [0, 0];
+    }
+    prepareNavigationContext(snapshot, new NavigationNeighborhoodCache(), [], source);
+    expectFullScan(source);
+  });
+});
+
+function wave9Ship(hullClass: HullClass, id: string, x = 0, team = 0) {
+  const result = buildFleetFromSlots([{ id, hullClass, groupId: 1 }], team, 0, 0)[0];
+  result.id = id;
+  result.pos = [x, 0];
+  result.velocity = [0, 0];
+  return result;
+}
+
+const wave9Order = { groupId: 1, priority: "capitals", stance: "optimal_range" } as const;
+
+describe("wave 9 tactical coordination", () => {
+  it("rescues globally and balances capital importance with distance", () => {
+    const tender = wave9Ship("tender", "t");
+    const dread = wave9Ship("dreadnought", "d", 1600);
+    const frigate = wave9Ship("missile_frigate", "f", 900);
+    dread.shieldCurrent = frigate.shieldCurrent = 0;
+    expect(tenderRescueTarget(tender, [tender, frigate, dread])).toBe(dread);
+    const nearer = wave9Ship("dreadnought", "n", 1000);
+    nearer.shieldCurrent = 0;
+    expect(tenderRescueTarget(tender, [dread, nearer])).toBe(nearer);
+  });
+
+  it("rescues heavy capitals through dense crossfire while vetoing exposed light allies", () => {
+    const tender = wave9Ship("tender", "t");
+    const wounded = wave9Ship("dreadnought", "d", 1800);
+    wounded.shieldCurrent = 0;
+    const a = wave9Ship("battleship", "a", 900, 1);
+    const b = wave9Ship("dreadnought", "b", 1000, 1);
+    const ships = [tender, wounded, a, b];
+    expect(rescueRouteRisk(tender, wounded, ships)).toBeGreaterThanOrEqual(1.5);
+    expect(tenderRescueTarget(tender, ships)).toBe(wounded);
+    const clearance = activeShieldRadius(wounded) + activeShieldRadius(tender) + 30;
+    tender.pos = [wounded.pos[0] + clearance, 0];
+    expect(supportVelocity(tender, ships)).toEqual([0, 0]);
+    const exposed = wave9Ship("missile_frigate", "f", 1800);
+    exposed.shieldCurrent = 0;
+    tender.pos = [0, 0];
+    expect(tenderRescueTarget(tender, [tender, exposed, a, b])).toBeUndefined();
+  });
+
+  it("routes a front-side tender around the capital instead of through its hull", () => {
+    const tender = wave9Ship("tender", "t", 300);
+    const wounded = wave9Ship("dreadnought", "d");
+    wounded.shieldCurrent = 0;
+    const enemy = wave9Ship("battleship", "e", 900, 1);
+    const ships = [tender, wounded, enemy];
+    expect(tenderRescueTarget(tender, ships)).toBe(wounded);
+    const velocity = supportVelocity(tender, ships);
+    expect(velocity[1]).not.toBe(0);
+    const closestTime = Math.max(
+      0,
+      -(tender.pos[0] * velocity[0]) / (velocity[0] ** 2 + velocity[1] ** 2),
+    );
+    const closestDistance = Math.hypot(
+      tender.pos[0] + velocity[0] * closestTime,
+      velocity[1] * closestTime,
+    );
+    expect(closestDistance).toBeGreaterThan(wounded.size + tender.size);
+  });
+
+  it("wounded capitals rendezvous with tenders beyond 800 units", () => {
+    const wounded = wave9Ship("battleship", "b");
+    wounded.shieldCurrent = 0;
+    wounded.hullCurrent = wounded.hullMax * 0.2;
+    wounded.heading = 0;
+    const tender = wave9Ship("tender", "t", 1400);
+    const context = new ClientCombatSimulation();
+    updateShipNavigation(wounded, null, [wounded, tender], 0.1, context, () => ({
+      heading: 0,
+      speed: 0,
+    }));
+    expect(wounded.velocity[0]).toBeGreaterThan(0);
+  });
+
+  it("heavy ships share finishing locks across groups without saturation penalties", () => {
+    const heavy = wave9Ship("battleship", "h");
+    const target = wave9Ship("carrier", "c", 700, 1);
+    target.shieldCurrent = 0;
+    target.velocity = [100, 0];
+    const alternative = wave9Ship("carrier", "other", 650, 1);
+    const allies = Array.from({ length: 4 }, (_, i) => {
+      const ally = wave9Ship("battleship", `ally${i}`);
+      ally.groupId = i + 2;
+      ally.navigationTargetId = target.id;
+      return ally;
+    });
+    const ships = [heavy, target, alternative, ...allies];
+    expect(capitalFinishPriority(heavy, target, ships)).toBe(9);
+    expect(findNavigationTarget(heavy, wave9Order, ships)).toBe(target);
+    for (const ally of allies) ally.groupId = heavy.groupId;
+    expect(findNavigationTarget(heavy, wave9Order, ships)).toBe(target);
+    target.shieldCurrent = 1;
+    expect(capitalFinishPriority(heavy, target, ships)).toBe(0);
+  });
+
+  it("closes on exposed retreaters and resumes standoff after shield recovery", () => {
+    const heavy = wave9Ship("battleship", "h");
+    const target = wave9Ship("carrier", "c", 650, 1);
+    target.velocity = [80, 0];
+    target.shieldCurrent = 0;
+    const aggressive = capitalIntent(heavy, target, [heavy, target], wave9Order);
+    target.shieldCurrent = target.shieldMax;
+    const normal = capitalIntent(heavy, target, [heavy, target], wave9Order);
+    expect(aggressive.velocity[0]).toBeGreaterThan(normal.velocity[0]);
+    expect(aggressive.velocity[0]).toBeGreaterThan(0);
+  });
+
+  it("requires four committed attackers for swarm courage", () => {
+    const corvette = wave9Ship("corvette", "c", 400, 1);
+    const fighters = Array.from({ length: 4 }, (_, i) => {
+      const fighter = wave9Ship("strike_craft", `f${i}`);
+      fighter.fighterPhase = "attack";
+      fighter.navigationTargetId = corvette.id;
+      return fighter;
+    });
+    expect(swarmFlakFear(fighters[0], corvette, fighters.slice(0, 3))).toBe(1);
+    expect(swarmFlakFear(fighters[0], corvette, fighters)).toBe(0.5);
+    fighters[3].fighterPhase = "recover";
+    expect(swarmFlakFear(fighters[0], corvette, fighters)).toBe(1);
+  });
+});

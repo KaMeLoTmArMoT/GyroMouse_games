@@ -11,7 +11,16 @@ import {
   shieldRepulsorRadius,
 } from "../src/engine/shieldGeometry";
 import { ShieldHavenSystem, shieldHavenSlotPosition } from "../src/engine/shieldHaven";
-import { updateShipNavigation } from "../src/engine/shipNavigationSystem";
+import {
+  CORVETTE_FLAK_THREAT_RADIUS,
+  prepareNavigationContext,
+} from "../src/engine/navigationContext";
+import {
+  findNavigationTarget,
+  hostileFlakThreats,
+  updateShipNavigation,
+} from "../src/engine/shipNavigationSystem";
+import { flakThreatRadius } from "../src/engine/shipProfiles";
 import { ClientCombatSimulation } from "../src/engine/simulation";
 import type { HullClass, ShipState, Vector2 } from "../src/types/combat";
 
@@ -494,5 +503,92 @@ describe("tender fleet and support flight", () => {
     expect(vecDistance(donor.pos, parent.pos)).toBeGreaterThan(350);
     expect(vecDistance(donor.pos, parent.pos)).toBeLessThan(500);
     expect(donor.havenState).toBe("none");
+  });
+});
+
+function flakShip(hullClass: HullClass, id: string, x: number, team: number) {
+  const result = buildFleetFromSlots([{ id, hullClass, groupId: 1 }], team, 0, 0)[0];
+  result.id = id;
+  result.pos = [x, 0];
+  return result;
+}
+
+describe("relative corvette flak screening radius", () => {
+  it("derives the nominal radius from muzzle, gun range, blast and hull clearance", () => {
+    const corvette = flakShip("corvette", "flak", 0, 1);
+    const gun = corvette.turrets[0];
+    const expected =
+      gun.weapon.range + Math.hypot(...gun.offset) + gun.barrelLength + 30 + corvette.size * 6;
+    expect(CORVETTE_FLAK_THREAT_RADIUS).toBeCloseTo(expected);
+    expect(flakThreatRadius(corvette)).toBeCloseTo(expected);
+    corvette.size *= 2;
+    expect(flakThreatRadius(corvette)).toBeCloseTo(expected + 120);
+    gun.weapon.range += 500;
+    expect(flakThreatRadius(corvette)).toBeCloseTo(expected + 620);
+    corvette.turrets = [];
+    expect(flakThreatRadius(corvette)).toBe(0);
+  });
+
+  it("keeps cached and uncached safety consistent after a range refit", () => {
+    const fighter = flakShip("strike_craft", "fighter", -300, 0);
+    const screened = flakShip("carrier", "screened", 0, 1);
+    const safe = flakShip("carrier", "safe", -1500, 1);
+    const flak = [flakShip("corvette", "flak1", 750, 1), flakShip("corvette", "flak2", 760, 1)];
+    for (const corvette of flak) {
+      for (const turret of corvette.turrets) turret.weapon.range = 900;
+    }
+    const order = { groupId: 1, priority: "capitals", stance: "optimal_range" } as const;
+    const ships = [fighter, screened, safe, ...flak];
+    expect(findNavigationTarget(fighter, order, ships)).toBe(safe);
+    const context = prepareNavigationContext(ships);
+    expect(context.safe.get(screened)).toBe(false);
+    expect(findNavigationTarget(fighter, order, ships)).toBe(safe);
+    expect(hostileFlakThreats(screened, [fighter, ...flak])).toEqual([]);
+    expect(hostileFlakThreats(fighter, flak)).toEqual(flak);
+  });
+});
+
+describe("tender state inspection", () => {
+  it("reports active transfer, four-second recharge, readiness, and restart", () => {
+    const tender = ship("tender", "tender");
+    const recipient = ship("recipient", "battleship", [100, 0]);
+    recipient.shieldCurrent = 0;
+    const system = new HarmonicShieldSystem();
+    expect(system.getTenderState(tender.id, 0)).toBeNull();
+    system.update([tender, recipient], 1, 1);
+    expect(system.getTenderState(tender.id, 1)).toEqual({
+      active: true,
+      recipientId: recipient.id,
+      timeRemaining: 5,
+      cooldownRemaining: 0,
+    });
+    expect(system.getTenderState(tender.id, 6)).toEqual({
+      active: false,
+      recipientId: null,
+      timeRemaining: 0,
+      cooldownRemaining: 4,
+    });
+    expect(system.getTenderState(tender.id, 10)?.cooldownRemaining).toBe(0);
+    system.update([tender, recipient], 11, 1);
+    expect(system.getTenderState(tender.id, 11)?.timeRemaining).toBe(5);
+    tender.isAlive = false;
+    expect(system.getTenderState(tender.id, 11)).toBeNull();
+    system.clear();
+    expect(system.getTenderState(tender.id, 11)).toBeNull();
+  });
+
+  it("reports interrupted channels without changing the original ready time", () => {
+    const tender = ship("tender", "tender");
+    const recipient = ship("recipient", "battleship", [100, 0]);
+    recipient.shieldCurrent = 0;
+    const system = new HarmonicShieldSystem();
+    system.update([tender, recipient], 1, 1);
+    recipient.pos = [600, 0];
+    expect(system.getTenderState(tender.id, 2)).toEqual({
+      active: false,
+      recipientId: null,
+      timeRemaining: 0,
+      cooldownRemaining: 8,
+    });
   });
 });
