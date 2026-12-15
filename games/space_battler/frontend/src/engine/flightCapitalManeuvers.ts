@@ -172,10 +172,11 @@ function defensiveStandoff(
     const predictedDistance = distance - closing * (closing / 220 + 0.5);
     if (predictedDistance >= minimum) continue;
     const retreat = clamp((minimum - predictedDistance) * 0.7, 0, ship.maxSpeed * 0.65);
+    const blend = clamp((minimum - predictedDistance) / 20, 0, 1);
     const inward = correctedX * towardX + correctedY * towardY;
     if (inward > -retreat) {
-      correctedX -= towardX * (inward + retreat);
-      correctedY -= towardY * (inward + retreat);
+      correctedX -= towardX * (inward + retreat) * blend;
+      correctedY -= towardY * (inward + retreat) * blend;
       changed = true;
     }
   }

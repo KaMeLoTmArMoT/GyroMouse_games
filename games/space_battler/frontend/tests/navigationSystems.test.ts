@@ -821,4 +821,20 @@ describe("wave 9 tactical coordination", () => {
     // Back-rank corvette must not shove forward (+X) into the front-rank corvette inside separation clearance.
     expect(back.velocity[0]).toBeLessThanOrEqual(0);
   });
+
+  it("retains committed in-range corvette wolfpack target even when 4+ allies are assigned to it", () => {
+    const corvette = wave9Ship("corvette", "c0", 0, 0);
+    const committed = wave9Ship("corvette", "e_committed", 250, 1);
+    const alternative = wave9Ship("corvette", "e_alt", 260, 1);
+    const allies = Array.from({ length: 4 }, (_, i) => {
+      const ally = wave9Ship("corvette", `ally${i}`, -20 * (i + 1), 0);
+      ally.navigationTargetId = committed.id;
+      return ally;
+    });
+    const ships = [corvette, ...allies, committed, alternative];
+    // Committed corvette must not drop its in-range target due to the >=4 assignment saturation cliff.
+    expect(findNavigationTarget(corvette, wave9Order, ships, committed.id)).toBe(committed);
+    // Uncommitted corvette still spreads to the unsaturated target.
+    expect(findNavigationTarget(corvette, wave9Order, ships)).toBe(alternative);
+  });
 });

@@ -420,11 +420,13 @@ function selectNavigationTarget(
       if (preferCapital && !isCapitalShip(enemy)) {
         if (!coordinated) continue;
         if (navigationDistanceSquared(hunter, enemy) > localEngagementRadiusSquared) continue;
-        const iso = context
-          ? (context.isolated.get(enemy) ??
-            (tacticalDensity(enemy, aliveShips).get(enemy.team) ?? 1) <= 2)
-          : (tacticalDensity(enemy, aliveShips).get(enemy.team) ?? 1) <= 2;
-        if (!iso) continue;
+        if (enemy.id !== previousId) {
+          const iso = context
+            ? (context.isolated.get(enemy) ??
+              (tacticalDensity(enemy, aliveShips).get(enemy.team) ?? 1) <= 2)
+            : (tacticalDensity(enemy, aliveShips).get(enemy.team) ?? 1) <= 2;
+          if (!iso) continue;
+        }
       }
     }
     let assignments =
@@ -454,15 +456,16 @@ function selectNavigationTarget(
         distanceSquared <= packEngagementRadiusSquared &&
         withinPursuitTheater(hunter, enemy, aliveShips)
       ) {
-        let rank = Infinity;
-        if (enemy.hullClass === "corvette") rank = 0;
-        else if (pack.length >= 2 && enemy.hullClass === "strike_craft" && isolated) rank = 1;
-        else if (enemy.hullClass !== "strike_craft") rank = 2;
-        if (teamIntel && !teamIntel.isSpotted(ship.team, enemy)) rank += 4;
-        rank += Math.max(0, assignments - 3) * 4 - isolationWeight - forceWeight;
-        if (rank < Infinity && enemy.id === previousId) {
+        let baseRank = Infinity;
+        if (enemy.hullClass === "corvette") baseRank = 0;
+        else if (pack.length >= 2 && enemy.hullClass === "strike_craft" && isolated) baseRank = 1;
+        else if (enemy.hullClass !== "strike_craft") baseRank = 2;
+        if (teamIntel && !teamIntel.isSpotted(ship.team, enemy)) baseRank += 4;
+        baseRank -= isolationWeight + forceWeight;
+        const rank = baseRank + Math.max(0, assignments - 3) * 4;
+        if (baseRank < Infinity && enemy.id === previousId) {
           localPrevious = enemy;
-          localPreviousRank = rank;
+          localPreviousRank = baseRank;
           localPreviousDistSq = distanceSquared;
         }
         if (
@@ -481,7 +484,12 @@ function selectNavigationTarget(
       }
     }
     if (fighter && enemy.id === wingTargetId && !wingTarget) wingTarget = enemy;
-    if (preferCapital && !isCapitalShip(enemy) && !(coordinated && isolated && local)) continue;
+    if (
+      preferCapital &&
+      !isCapitalShip(enemy) &&
+      !(coordinated && local && (isolated || enemy.id === previousId))
+    )
+      continue;
     if (preferCraft && enemy.hullClass !== "strike_craft" && enemy.hullClass !== "corvette")
       continue;
     const weaponDistanceSquared =
@@ -543,7 +551,7 @@ function selectNavigationTarget(
       (!teamIntel ||
         teamIntel.isSpotted(ship.team, localPrevious) ||
         !teamIntel.isSpotted(ship.team, localBest)) &&
-      localRank >= localPreviousRank - 0.5 &&
+      localRank >= localPreviousRank - 3.5 &&
       (localRank > localPreviousRank || localDistanceSquared >= localPreviousDistSq * 0.85)
     ) {
       return localPrevious;
@@ -966,12 +974,24 @@ export function updateShipNavigation(
     thrusterVelocity = mapVelocity;
     targetHeading = Math.atan2(mapVelocity[1], mapVelocity[0]);
   }
+  const maxTurnRate = ship.turnRate * thrustMultiplier;
   const angleDiff = normalizeAngle(targetHeading - ship.heading);
-  const turnStep = clamp(
-    angleDiff,
-    -ship.turnRate * thrustMultiplier * dt,
-    ship.turnRate * thrustMultiplier * dt,
-  );
+  let turnStep: number;
+  const currentRate = ship.angularVelocity ?? 0;
+  if (isCapitalShip(ship) && Math.abs(currentRate) > 1e-6) {
+    const angularAccel = maxTurnRate * 4;
+    const stopRate = Math.sqrt(2 * angularAccel * Math.abs(angleDiff));
+    const desiredRate = Math.sign(angleDiff) * Math.min(maxTurnRate, stopRate);
+    const clampedCurrent = clamp(currentRate, -maxTurnRate, maxTurnRate);
+    const nextRate =
+      clampedCurrent + clamp(desiredRate - clampedCurrent, -angularAccel * dt, angularAccel * dt);
+    turnStep =
+      Math.sign(nextRate) === Math.sign(angleDiff) && Math.abs(nextRate * dt) > Math.abs(angleDiff)
+        ? angleDiff
+        : nextRate * dt;
+  } else {
+    turnStep = clamp(angleDiff, -maxTurnRate * dt, maxTurnRate * dt);
+  }
   ship.heading = normalizeAngle(ship.heading + turnStep);
   const forwardX = Math.cos(ship.heading);
   const forwardY = Math.sin(ship.heading);
