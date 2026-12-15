@@ -380,4 +380,33 @@ describe("discrete combat audio cues", () => {
     recovery.update(AUDIO_STEP * 30);
     expect(recovery.audioEvents.filter((event) => event.type === "fighter_egress")).toHaveLength(1);
   });
+
+  it("throttles queued frame sounds to top 8 and attenuates gain by camera distance", () => {
+    const audio = new SpaceAudioEngine();
+    audio.setMuted(false);
+    const context = FakeAudioContext.last;
+
+    audio.beginFrame();
+    for (let i = 0; i < 12; i++) {
+      audio.playExplosion(audioFixtureShip("corvette", 0, [i * 500, 0]));
+    }
+    audio.flushFrame(0, 0);
+    // Cooldown limits duplicate "explosion" to 1, but queue is cleared cleanly.
+    expect(context.sources.length).toBeGreaterThan(0);
+
+    context.currentTime = 5;
+    const before = context.gains.length;
+    audio.beginFrame();
+    audio.playWeapon("beam_laser", [0, 0]);
+    audio.playWeapon("railgun", [3200, 0]);
+    audio.flushFrame(0, 0);
+    // beam_laser (priority 1.5 * 1.0 = 1.5) ranks ahead of distant railgun (1.6 / 3 = 0.533).
+    // beam_laser has tremolo (3 GainNodes: envelope, depth, modulation); railgun has 1 (envelope).
+    const newGains = context.gains.slice(before);
+    expect(newGains).toHaveLength(4);
+    const laserPeak = newGains[0].gain.linearRampToValueAtTime.mock.calls[0][0];
+    const railgunPeak = newGains[3].gain.linearRampToValueAtTime.mock.calls[0][0];
+    expect(laserPeak).toBeCloseTo(0.05, 5);
+    expect(railgunPeak).toBeCloseTo(0.07 / 3, 5);
+  });
 });

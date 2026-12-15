@@ -24,13 +24,15 @@ export interface SimulationWorkerConfig {
   }>;
   orders?: GroupOrder[];
   crewVeterancy?: Partial<Record<number, CrewVeterancy>>;
+  intelEnabled?: boolean;
 }
 
 export type SimulationWorkerCommand =
   | { kind: "GROUP_ORDER"; order: GroupOrder }
   | { kind: "STANCE"; groupId: number; stance: EngagementStance }
   | { kind: "TARGET_PRIORITY"; groupId: number; priority: TargetPriority }
-  | { kind: "TARGET_OVERRIDE"; shipId: string; targetId: string | null };
+  | { kind: "TARGET_OVERRIDE"; shipId: string; targetId: string | null }
+  | { kind: "SET_INTEL"; intelEnabled: boolean };
 
 export type SimulationWorkerRequest =
   | { type: "INIT"; epoch: number; config: SimulationWorkerConfig; buffers: ArrayBuffer[] }

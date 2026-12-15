@@ -1,10 +1,11 @@
 import type { HullClass, WeaponType } from "../types/combat";
 import type { ClientCombatSimulation } from "./simulation";
 import type { SimulationPresentationMetadata } from "./simulationPresentationMetadata";
+import { INTEL_GHOST, INTEL_SPOTTED } from "./teamIntel";
 
 // Presentation-only, native-endian protocol for same-browser transfer. Never feed
 // Float32 render values back into the double-precision authoritative simulation.
-export const SIMULATION_SNAPSHOT_VERSION = 1;
+export const SIMULATION_SNAPSHOT_VERSION = 2;
 export const MAX_WORKER_SHIPS = 2048;
 export const MAX_WORKER_PROJECTILES = 4096;
 export const MAX_WORKER_EVENTS = 1024;
@@ -12,7 +13,7 @@ export const MAX_WORKER_MOUNTS = MAX_WORKER_SHIPS * 8;
 
 // Strides/field offsets are in 32-bit words. Float and integer views OVERLAP;
 // integer fields must only be read/written through the integer view.
-export const SHIP_STRIDE = 16;
+export const SHIP_STRIDE = 20;
 export const PROJECTILE_STRIDE = 8;
 export const MOUNT_STRIDE = 4;
 export const EVENT_STRIDE = 16;
@@ -53,9 +54,16 @@ export const ShipWord = {
   flags: 13,
   mountStart: 14,
   mountCount: 15,
+  ghostX: 16,
+  ghostY: 17,
+  ghostHeading: 18,
 } as const;
 
 export const ShipFlags = { alive: 1, docked: 2, debris: 4 } as const;
+export const SHIP_BLUE_INTEL_SHIFT = 3;
+export const SHIP_RED_INTEL_SHIFT = 5;
+export const SHIP_INTEL_MASK = 3;
+export const SHIP_STATE_FLAGS_MASK = ShipFlags.alive | ShipFlags.docked | ShipFlags.debris;
 export const ProjectileWord = {
   posX: 0,
   posY: 1,
@@ -232,12 +240,42 @@ export function packSimulationSnapshot(
     sf[row + ShipWord.armorMax] = ship.armorMax;
     si[row + ShipWord.team] = ship.team; // Preserve neutral (-1) wrecks, too.
     si[row + ShipWord.hullClassIndex] = HULL_INDEX[ship.hullClass];
+    const slot = ship.shipSlot;
+    let blueIntel: number = INTEL_SPOTTED;
+    let redIntel: number = INTEL_SPOTTED;
+    let ghostX = 0;
+    let ghostY = 0;
+    let ghostHeading = 0;
+    if (sim.intelEnabled && slot !== undefined && (ship.team === 0 || ship.team === 1)) {
+      if (ship.team === 1) {
+        blueIntel = sim.teamIntel.getStatus(0, slot);
+        if (blueIntel === INTEL_GHOST) {
+          const store = sim.teamIntel.teams[0];
+          ghostX = store.lastX[slot];
+          ghostY = store.lastY[slot];
+          ghostHeading = store.lastHeading[slot];
+        }
+      } else {
+        redIntel = sim.teamIntel.getStatus(1, slot);
+        if (redIntel === INTEL_GHOST) {
+          const store = sim.teamIntel.teams[1];
+          ghostX = store.lastX[slot];
+          ghostY = store.lastY[slot];
+          ghostHeading = store.lastHeading[slot];
+        }
+      }
+    }
     si[row + ShipWord.flags] =
       (ship.isAlive ? ShipFlags.alive : 0) |
       (ship.isDocked ? ShipFlags.docked : 0) |
-      (ship.isDebris ? ShipFlags.debris : 0);
+      (ship.isDebris ? ShipFlags.debris : 0) |
+      ((blueIntel & SHIP_INTEL_MASK) << SHIP_BLUE_INTEL_SHIFT) |
+      ((redIntel & SHIP_INTEL_MASK) << SHIP_RED_INTEL_SHIFT);
     si[row + ShipWord.mountStart] = mountIndex;
     si[row + ShipWord.mountCount] = ship.turrets.length;
+    sf[row + ShipWord.ghostX] = ghostX;
+    sf[row + ShipWord.ghostY] = ghostY;
+    sf[row + ShipWord.ghostHeading] = ghostHeading;
     for (let j = 0; j < ship.turrets.length; j++, mountIndex++) {
       const mount = ship.turrets[j];
       const offset = mountIndex * MOUNT_STRIDE;

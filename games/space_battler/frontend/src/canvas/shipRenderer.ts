@@ -370,6 +370,7 @@ export function renderShip(
   elevation = Math.PI / 2,
   cameraScale?: number,
   cameraZoom?: number,
+  ghost = false,
 ): void {
   if (!ship.isAlive) return;
   if (ship.isDebris) {
@@ -427,7 +428,7 @@ export function renderShip(
 
   // Use the same detailed deck and turret painter at every camera elevation.
   renderShipPreview(ctx, ship, time, elevation, true, cameraScale, lowDetail);
-  if (!lowDetail) {
+  if (!ghost && !lowDetail) {
     ctx.save();
     ctx.rotate(ship.heading);
     if (hasFighterHazard(ship)) {
@@ -439,7 +440,7 @@ export function renderShip(
   }
 
   // 4. Render the authoritative shield envelope, including capital haven umbrellas.
-  if (ship.shieldCurrent > 0) {
+  if (!ghost && ship.shieldCurrent > 0) {
     if (lowDetail) {
       const radius = shieldEnvelopeRadius(ship);
       const strength = ship.shieldCurrent / ship.shieldMax;
@@ -464,7 +465,9 @@ export function renderShip(
   }
 
   // 5. Compact Status HUD Bar
-  renderHealthHUD(ctx, ship, elevation, cameraScale, lowDetail);
+  if (!ghost) {
+    renderHealthHUD(ctx, ship, elevation, cameraScale, lowDetail);
+  }
 
   ctx.restore();
 }
@@ -1060,10 +1063,12 @@ function drawNewHull(
 
   ctx.save();
   ctx.clip();
+  const baseAlpha = ctx.globalAlpha;
   if (!dread) drawLightHullDepth(ctx, ship);
   // Layered armor ribs frame the weapon decks and catch rotating preview light.
   ctx.strokeStyle = previewTime === undefined ? edge : accent;
-  ctx.globalAlpha = previewTime === undefined ? 0.55 : 0.55 + 0.2 * Math.sin(previewTime * 1.5);
+  ctx.globalAlpha =
+    baseAlpha * (previewTime === undefined ? 0.55 : 0.55 + 0.2 * Math.sin(previewTime * 1.5));
   ctx.lineWidth = Math.max(0.7, s * 0.015);
   for (const side of [-1, 1]) {
     ctx.beginPath();
@@ -1078,7 +1083,7 @@ function drawNewHull(
       ctx.stroke();
     }
   }
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = baseAlpha;
   if (dread) {
     // The recessed spinal rail is protected by sloped forward sponsons.
     ctx.fillStyle = dark;

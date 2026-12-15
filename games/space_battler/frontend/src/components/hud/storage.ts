@@ -4,6 +4,7 @@ import type { FleetSlot } from "../../engine/fleetBuilder";
 import { FLEET_PRESETS } from "../../engine/fleetPresets";
 import { type FleetComposition, SCENARIOS } from "../../engine/scenarios";
 import { HULL_PROFILES } from "../../engine/shipProfiles";
+import type { IntelView } from "../../types/combat";
 
 export const SPEED_LEVELS = [0, 0.5, 1, 2, 5];
 
@@ -16,6 +17,8 @@ export const STORAGE_KEYS = {
   selectedMap: "gyromouse_sb_selected_map",
   crewVeterancy: "gyromouse_sb_crew_veterancy",
   performanceHud: "gyromouse_sb_performance_hud",
+  fogOfWar: "gyromouse_sb_fog_of_war",
+  intelView: "gyromouse_sb_intel_view",
 } as const;
 
 export const DEFAULT_USER_SLOTS: FleetSlot[] = [
@@ -87,6 +90,15 @@ export function loadInitialBuilderSide(): "blue" | "red" {
 
 export function loadInitialPerformanceHud(): boolean {
   return readStorage(STORAGE_KEYS.performanceHud) === "true";
+}
+
+export function loadInitialFogOfWar(): boolean {
+  return readStorage(STORAGE_KEYS.fogOfWar) === "true";
+}
+
+export function loadInitialIntelView(): IntelView {
+  const saved = readStorage(STORAGE_KEYS.intelView);
+  return saved === "blue" || saved === "red" || saved === "god" ? saved : "god";
 }
 
 export function loadInitialBlueSlots(): FleetSlot[] {

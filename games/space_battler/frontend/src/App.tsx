@@ -10,6 +10,8 @@ import {
   loadInitialBuilderSide,
   loadInitialCrewVeterancy,
   loadInitialEnemyPreset,
+  loadInitialFogOfWar,
+  loadInitialIntelView,
   loadInitialPerformanceHud,
   loadInitialRedSlots,
   loadInitialSelectedMap,
@@ -29,14 +31,17 @@ import { FLEET_PRESETS } from "./engine/fleetPresets";
 import { SCENARIOS } from "./engine/scenarios";
 import { isCapitalShip } from "./engine/shieldGeometry";
 import { ClientCombatSimulation } from "./engine/simulation";
+import { INTEL_UNSEEN, shipIntelStatus } from "./engine/teamIntel";
+import type { IntelView } from "./types/combat";
 
 function assembleSimulation(
   blueSlots: FleetSlot[],
   redSlots: FleetSlot[],
   selectedMap: BattleMapId,
   crewVeterancy: Record<"blue" | "red", CrewVeterancy>,
+  intelEnabled = false,
 ): ClientCombatSimulation {
-  const s = new ClientCombatSimulation(selectedMap);
+  const s = new ClientCombatSimulation(selectedMap, { intelEnabled });
   s.crewVeterancy = { 0: crewVeterancy.blue, 1: crewVeterancy.red };
 
   for (const ship of buildFleetFromSlots(blueSlots, 0, -1100, 0)) s.addShip(ship);
@@ -60,8 +65,10 @@ export default function App() {
   const [showVictoryModal, setShowVictoryModal] = useState<boolean>(true);
   const [ingressRevision, setIngressRevision] = useState(0);
   const [showPerformance, setShowPerformance] = useState(loadInitialPerformanceHud);
+  const [fogOfWar, setFogOfWar] = useState(loadInitialFogOfWar);
+  const [intelView, setIntelView] = useState<IntelView>(loadInitialIntelView);
   const performanceSamples = useRef(new PerformanceSamples());
-  const [, setTick] = useState<number>(0);
+  const [tick, setTick] = useState<number>(0);
 
   const [blueSlots, setBlueSlots] = useState<FleetSlot[]>(loadInitialBlueSlots);
   const [budgetLimit, setBudgetLimit] = useState<number>(30000);
@@ -72,7 +79,7 @@ export default function App() {
   const [redSlots, setRedSlots] = useState<FleetSlot[]>(() => loadInitialRedSlots(enemyPresetId));
 
   const [sim, setSim] = useState<ClientCombatSimulation>(() =>
-    assembleSimulation(blueSlots, redSlots, selectedMap, crewVeterancy),
+    assembleSimulation(blueSlots, redSlots, selectedMap, crewVeterancy, fogOfWar),
   );
   const [selectedShipId, setSelectedShipId] = useState<string | null>("blue_bb_0");
   const [selectedProjectileId, setSelectedProjectileId] = useState<string | null>(null);
@@ -102,6 +109,8 @@ export default function App() {
   useEffect(() => writeStorage(STORAGE_KEYS.activeTab, activeTab), [activeTab]);
   useEffect(() => writeStorage(STORAGE_KEYS.builderActiveSide, builderActiveSide), [builderActiveSide]);
   useEffect(() => writeStorage(STORAGE_KEYS.performanceHud, String(showPerformance)), [showPerformance]);
+  useEffect(() => writeStorage(STORAGE_KEYS.fogOfWar, String(fogOfWar)), [fogOfWar]);
+  useEffect(() => writeStorage(STORAGE_KEYS.intelView, intelView), [intelView]);
   useEffect(() => writeStorage(STORAGE_KEYS.userSlots, JSON.stringify(blueSlots)), [blueSlots]);
   useEffect(() => writeStorage(STORAGE_KEYS.redSlots, JSON.stringify(redSlots)), [redSlots]);
   useEffect(() => writeStorage(STORAGE_KEYS.enemyPreset, enemyPresetId), [enemyPresetId]);
@@ -122,7 +131,16 @@ export default function App() {
     showPerformance,
     performanceSamples,
     () => setTick((tick) => (tick + 1) % 10000),
+    fogOfWar,
   );
+
+  useEffect(() => {
+    if (!fogOfWar || intelView === "god" || !selectedShipId) return;
+    const ship = sim.ships.find((s) => s.id === selectedShipId);
+    if (ship && shipIntelStatus(ship, intelView, fogOfWar) === INTEL_UNSEEN) {
+      setSelectedShipId(null);
+    }
+  }, [fogOfWar, intelView, selectedShipId, sim.ships, tick]);
 
   useBattleHotkeys({
     sim,
@@ -157,7 +175,7 @@ export default function App() {
   };
 
   const resetBattle = () => {
-    const s = assembleSimulation(blueSlots, redSlots, selectedMap, crewVeterancy);
+    const s = assembleSimulation(blueSlots, redSlots, selectedMap, crewVeterancy, fogOfWar);
     setSim(s);
     setSelectedShipId(s.ships[0]?.id ?? null);
     setSelectedProjectileId(null);
@@ -203,7 +221,7 @@ export default function App() {
 
   const continueBattle = () => {
     if (!canContinueWithRemnants) return;
-    const next = new ClientCombatSimulation(sim.selectedMap);
+    const next = new ClientCombatSimulation(sim.selectedMap, { intelEnabled: fogOfWar });
     next.crewVeterancy = { ...sim.crewVeterancy };
     for (const ship of structuredClone(sim.ships)) next.addShip(ship);
     for (const order of sim.orders.values()) next.setGroupOrder({ ...order });
@@ -277,6 +295,17 @@ export default function App() {
           if (showPerformance) performanceSamples.current = new PerformanceSamples();
           setShowPerformance(!showPerformance);
         }}
+        fogOfWar={fogOfWar}
+        onToggleFogOfWar={() => {
+          const next = !fogOfWar;
+          setFogOfWar(next);
+          sim.setIntelEnabled(next);
+          if (workerClient) {
+            void workerClient.command({ kind: "SET_INTEL", intelEnabled: next });
+          }
+        }}
+        intelView={intelView}
+        onSelectIntelView={setIntelView}
         muted={muted}
         onToggleMute={() => setMuted(spaceAudio.toggleMute())}
         onResetBattle={resetBattle}
@@ -315,6 +344,8 @@ export default function App() {
               speed={speed}
               ingressRevision={ingressRevision}
               performanceSamples={showPerformance ? performanceSamples.current : undefined}
+              intelView={intelView}
+              fogOfWarEnabled={fogOfWar}
               selectedShipId={selectedShipId}
               selectedProjectileId={selectedProjectileId}
               onSelectShip={(id) => {

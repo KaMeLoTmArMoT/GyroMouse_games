@@ -6,7 +6,14 @@ import { ARENA_RADIUS } from "../engine/flightControl";
 import { HARMONIC_RANGE } from "../engine/harmonicShieldSystem";
 import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import type { ClientCombatSimulation } from "../engine/simulation";
-import type { ShipState } from "../types/combat";
+import {
+  INTEL_GHOST,
+  INTEL_SPOTTED,
+  INTEL_UNSEEN,
+  isProjectileVisibleInIntel,
+  shipIntelStatus,
+} from "../engine/teamIntel";
+import type { IntelView, ShipState, Vector2 } from "../types/combat";
 import type { VisualEffectsManager, WarpGateEffect } from "./effects";
 import { renderPostHullEffects, renderPreHullEffects } from "./effectsRenderer";
 import { renderHavenSlots, renderHavenTethers } from "./havenRenderer";
@@ -30,36 +37,79 @@ import { discVisible, unpitchedStrokeContext, worldViewport } from "./viewport";
 
 type DepthItem =
   | { kind: "obstacle"; y: number; obstacle: MapObstacle }
-  | { kind: "ship"; y: number; ship: ShipState };
+  | { kind: "ship"; y: number; ship: ShipState; ghost: boolean };
 
 const depthItemsScratch: DepthItem[] = [];
 const ingressGateMapScratch = new Map<string | undefined, WarpGateEffect>();
 const visibleShipsScratch: ShipState[] = [];
+const ghostShipScratch = {} as ShipState;
+
+function isPosVisibleForAudio(
+  pos: readonly [number, number],
+  ships: readonly ShipState[],
+  intelView: IntelView,
+  fogOfWarEnabled: boolean,
+  ownerTeam?: number,
+): boolean {
+  if (!fogOfWarEnabled || intelView === "god") return true;
+  const viewerTeam = intelView === "blue" ? 0 : 1;
+  if (ownerTeam === viewerTeam) return true;
+  for (let i = 0; i < ships.length; i++) {
+    const s = ships[i];
+    if (!s.isAlive || s.isDocked) continue;
+    const status = shipIntelStatus(s, intelView, fogOfWarEnabled);
+    if (status === INTEL_UNSEEN) continue;
+    const dx = s.pos[0] - pos[0];
+    const dy = s.pos[1] - pos[1];
+    const r = s.team === viewerTeam ? 1100 : s.size * 2.5 + 40;
+    if (dx * dx + dy * dy <= r * r) return true;
+  }
+  return false;
+}
 
 export function bindSimulationEvents(
   sim: ClientCombatSimulation,
   effects: VisualEffectsManager,
+  intelView: IntelView = "god",
+  fogOfWarEnabled = false,
 ): () => void {
   sim.onBeamFire = (from, to, color, width, ownerTeam, channeled) => {
     if (!channeled) effects.addBeam(from, to, color, width, ownerTeam, 0.16);
-    spaceAudio.playWeapon("beam_laser");
+    if (
+      isPosVisibleForAudio(from, sim.ships, intelView, fogOfWarEnabled, ownerTeam) ||
+      isPosVisibleForAudio(to, sim.ships, intelView, fogOfWarEnabled)
+    ) {
+      spaceAudio.playWeapon("beam_laser", from);
+    }
   };
   sim.onFlakBurst = (pos, radius, ownerTeam) => {
     effects.addFlakBurst(pos, radius, ownerTeam);
   };
-  sim.onProjectileFire = (type) => {
-    if (type !== "missile") spaceAudio.playWeapon(type);
+  sim.onProjectileFire = (type, pos) => {
+    if (type !== "missile" && isPosVisibleForAudio(pos, sim.ships, intelView, fogOfWarEnabled)) {
+      spaceAudio.playWeapon(type, pos);
+    }
   };
   sim.onAudioEvent = (event) => {
     // Fleet ingress is queued before the canvas mounts and plays with its visual effect.
-    if (event.type !== "warp_ingress") spaceAudio.playCombatEvent(event.type);
+    if (
+      event.type !== "warp_ingress" &&
+      isPosVisibleForAudio(event.pos, sim.ships, intelView, fogOfWarEnabled, event.team)
+    ) {
+      spaceAudio.playCombatEvent(event.type, event.pos);
+    }
   };
-  sim.onShieldHit = (_pos, intensity) => spaceAudio.playShieldHit(intensity);
+  sim.onShieldHit = (pos, intensity) => {
+    if (isPosVisibleForAudio(pos, sim.ships, intelView, fogOfWarEnabled)) {
+      spaceAudio.playShieldHit(intensity, pos);
+    }
+  };
   sim.onWeaponImpact = (ship, origin, shield, armor, hull) => {
+    if (shipIntelStatus(ship, intelView, fogOfWarEnabled) === INTEL_UNSEEN) return;
     const angle = Math.atan2(origin[1] - ship.pos[1], origin[0] - ship.pos[0]);
     if (shield) effects.addShieldImpact(ship.id, ship.pos, shieldEnvelopeRadius(ship), angle);
     if (armor || hull) {
-      const pos: [number, number] = [
+      const pos: Vector2 = [
         ship.pos[0] + Math.cos(angle) * ship.size * 0.5,
         ship.pos[1] + Math.sin(angle) * ship.size * 0.5,
       ];
@@ -69,6 +119,7 @@ export function bindSimulationEvents(
     }
   };
   sim.onShipDestroyed = (ship) => {
+    if (shipIntelStatus(ship, intelView, fogOfWarEnabled) === INTEL_UNSEEN) return;
     effects.addShipExplosion(ship);
     spaceAudio.playExplosion(ship);
   };
@@ -93,6 +144,8 @@ export function renderTacticalFrame(
   camera: TacticalCamera,
   selectedShipId: string | null | undefined,
   selectedProjectileId: string | null | undefined,
+  intelView: IntelView = "god",
+  fogOfWarEnabled = false,
 ): void {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -124,7 +177,8 @@ export function renderTacticalFrame(
       ship.id === selectedShipId &&
       ship.isAlive &&
       !ship.isDebris &&
-      ship.hullClass === "tender",
+      ship.hullClass === "tender" &&
+      shipIntelStatus(ship, intelView, fogOfWarEnabled) === INTEL_SPOTTED,
   );
   if (selectedTender) {
     ctx.save();
@@ -138,15 +192,29 @@ export function renderTacticalFrame(
     ctx.restore();
   }
 
-  const wings = sim.getFighterWingVisuals();
-  drawEchelonIndicators(ctx, wings, sim.ships, verticalScale);
-
-  renderPreHullEffects(ctx, effects, viewport, sim.projectiles, sim.timeElapsed);
-
   visibleShipsScratch.length = 0;
   for (let i = 0; i < sim.ships.length; i++) {
-    if (!sim.ships[i].isDocked) visibleShipsScratch.push(sim.ships[i]);
+    const ship = sim.ships[i];
+    if (ship.isDocked) continue;
+    if (shipIntelStatus(ship, intelView, fogOfWarEnabled) === INTEL_SPOTTED) {
+      visibleShipsScratch.push(ship);
+    }
   }
+
+  const wings = sim.getFighterWingVisuals();
+  drawEchelonIndicators(ctx, wings, visibleShipsScratch, verticalScale);
+
+  renderPreHullEffects(
+    ctx,
+    effects,
+    viewport,
+    sim.projectiles,
+    sim.timeElapsed,
+    sim.ships,
+    intelView,
+    fogOfWarEnabled,
+  );
+
   renderHavenTethers(ctx, visibleShipsScratch, sim.timeElapsed, selectedShipId);
 
   ingressGateMapScratch.clear();
@@ -158,9 +226,14 @@ export function renderTacticalFrame(
     const obstacle = sim.mapObstacles[i];
     depthItemsScratch.push({ kind: "obstacle", y: obstacle.pos[1], obstacle });
   }
-  for (let i = 0; i < visibleShipsScratch.length; i++) {
-    const ship = visibleShipsScratch[i];
-    depthItemsScratch.push({ kind: "ship", y: ship.pos[1], ship });
+  for (let i = 0; i < sim.ships.length; i++) {
+    const ship = sim.ships[i];
+    if (ship.isDocked) continue;
+    const status = shipIntelStatus(ship, intelView, fogOfWarEnabled);
+    if (status === INTEL_UNSEEN) continue;
+    const ghost = status === INTEL_GHOST;
+    const y = ghost && ship.ghostPos ? ship.ghostPos[1] : ship.pos[1];
+    depthItemsScratch.push({ kind: "ship", y, ship, ghost });
   }
   if (camera.pitchDeg < 89.5) {
     depthItemsScratch.sort((a, b) => a.y - b.y);
@@ -175,18 +248,27 @@ export function renderTacticalFrame(
       continue;
     }
     const ship = item.ship;
+    const ghost = item.ghost;
+    const renderShipTarget = ghost
+      ? Object.assign(ghostShipScratch, ship, {
+          pos: ship.ghostPos ?? ship.pos,
+          heading: ship.ghostHeading ?? ship.heading,
+        })
+      : ship;
     if (
-      ship.id !== selectedShipId &&
+      (ghost || ship.id !== selectedShipId) &&
       !discVisible(
         viewport,
-        ship.pos,
+        renderShipTarget.pos,
         Math.max(ship.size * 2, shieldEnvelopeRadius(ship) / verticalScale),
       )
     )
       continue;
-    const gate = ingressGateMapScratch.get(ship.id);
+    const gate = ghost ? undefined : ingressGateMapScratch.get(ship.id);
     ctx.save();
-    if (gate) {
+    if (ghost) {
+      ctx.globalAlpha *= 0.5;
+    } else if (gate) {
       const progress = Math.min(1, (gate.maxDuration - gate.remainingDuration) / 0.5);
       const eased = progress * progress * (3 - 2 * progress);
       const offset = (1 - eased) * ship.size;
@@ -195,15 +277,16 @@ export function renderTacticalFrame(
     }
     renderShip(
       ctx,
-      ship,
-      ship.id === selectedShipId,
-      effects.impactDecals.get(ship),
+      renderShipTarget,
+      !ghost && ship.id === selectedShipId,
+      ghost ? [] : effects.impactDecals.get(ship),
       sim.timeElapsed,
       pitchRad,
       cameraScale,
       camera.zoom,
+      ghost,
     );
-    if (ship.isAlive && Math.hypot(...ship.pos) > ARENA_RADIUS) {
+    if (!ghost && ship.isAlive && Math.hypot(...ship.pos) > ARENA_RADIUS) {
       drawRadiationWarning(ctx, ship, sim.timeElapsed, verticalScale);
     }
     ctx.restore();
@@ -211,7 +294,11 @@ export function renderTacticalFrame(
 
   if (selectedShipId) {
     const selectedShip = sim.ships.find(
-      (s) => s.id === selectedShipId && s.isAlive && !s.isDocked,
+      (s) =>
+        s.id === selectedShipId &&
+        s.isAlive &&
+        !s.isDocked &&
+        shipIntelStatus(s, intelView, fogOfWarEnabled) === INTEL_SPOTTED,
     );
     if (selectedShip) {
       if (!selectedShip.isDebris) {
@@ -222,14 +309,17 @@ export function renderTacticalFrame(
   }
 
   const selectedProjectile = sim.projectiles.find((p) => p.id === selectedProjectileId);
-  if (selectedProjectile) {
+  if (
+    selectedProjectile &&
+    isProjectileVisibleInIntel(selectedProjectile, sim.ships, intelView, fogOfWarEnabled)
+  ) {
     const target = sim.ships.find((s) => s.id === selectedProjectile.targetId && s.isAlive);
     const overlay = unpitchedStrokeContext(ctx, verticalScale);
     renderProjectileGuidance(overlay, selectedProjectile, target, camera.zoom);
     renderProjectileThreats(overlay, selectedProjectile, sim.ships, camera.zoom);
   }
 
-  renderPostHullEffects(ctx, effects, viewport, sim.ships, camera.zoom);
+  renderPostHullEffects(ctx, effects, viewport, sim.ships, camera.zoom, intelView, fogOfWarEnabled);
 
   const [minX, minY] = screenToWorldPoint(0, 0, width, height, camera);
   const [maxX, maxY] = screenToWorldPoint(width, height, width, height, camera);

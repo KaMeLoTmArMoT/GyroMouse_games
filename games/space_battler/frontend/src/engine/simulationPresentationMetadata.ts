@@ -61,6 +61,10 @@ const DEFINITION_OR_PACKED_KEYS = new Set([
   "isDebris",
   "turrets",
   "formationOffset",
+  "intelBlueStatus",
+  "intelRedStatus",
+  "ghostPos",
+  "ghostHeading",
 ]);
 
 export class SimulationPresentationMetadataPacker {

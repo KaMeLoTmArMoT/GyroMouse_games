@@ -1,4 +1,4 @@
-import type { CombatAudioCue, ShipState, WeaponType } from "../types/combat";
+import type { CombatAudioCue, ShipState, Vector2, WeaponType } from "../types/combat";
 
 type Sound = WeaponType | CombatAudioCue | "shield" | "explosion" | "chime";
 interface Layer {
@@ -12,6 +12,16 @@ interface Layer {
   bandpass?: boolean;
   tremolo?: boolean;
 }
+
+interface QueuedSound {
+  sound: Sound;
+  layers: Layer[];
+  pos?: Vector2;
+  basePriority: number;
+}
+
+const MAX_VOICES_PER_FRAME = 8;
+const ATTENUATION_HALF_DISTANCE = 1600;
 
 const COOLDOWNS: Record<Sound, number> = {
   beam_laser: 0.1,
@@ -38,6 +48,36 @@ export class SpaceAudioEngine {
   private noise?: AudioBuffer;
   private activeSources = 0;
   private lastPlayed = new Map<Sound, number>();
+  private inFrame = false;
+  private frameQueue: QueuedSound[] = [];
+
+  beginFrame(): void {
+    this.inFrame = true;
+    this.frameQueue.length = 0;
+  }
+
+  flushFrame(cameraX: number, cameraY: number): void {
+    this.inFrame = false;
+    const queue = this.frameQueue;
+    if (queue.length === 0) return;
+    const ctx = this.context;
+    if (this.muted || !ctx || ctx.state !== "running" || !this.compressor) {
+      queue.length = 0;
+      return;
+    }
+    const scored = queue.map((item) => {
+      const dist = item.pos ? Math.hypot(item.pos[0] - cameraX, item.pos[1] - cameraY) : 0;
+      const attenuation = 1 / (1 + dist / ATTENUATION_HALF_DISTANCE);
+      return { item, attenuation, score: item.basePriority * attenuation };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    const limit = Math.min(MAX_VOICES_PER_FRAME, scored.length);
+    for (let i = 0; i < limit; i++) {
+      const { item, attenuation } = scored[i];
+      this.play(item.sound, item.layers, attenuation);
+    }
+    queue.length = 0;
+  }
 
   constructor() {
     try {
@@ -97,10 +137,13 @@ export class SpaceAudioEngine {
     }
   }
 
-  playWeapon(type: WeaponType): void {
+  playWeapon(type: WeaponType, pos?: Vector2): void {
+    let layers: Layer[];
+    let priority = 1.2;
     switch (type) {
       case "beam_laser":
-        this.play(type, [
+        priority = 1.5;
+        layers = [
           {
             wave: "sine",
             frequency: 420,
@@ -110,10 +153,11 @@ export class SpaceAudioEngine {
             cutoff: 1200,
             tremolo: true,
           },
-        ]);
+        ];
         break;
       case "railgun":
-        this.play(type, [
+        priority = 1.6;
+        layers = [
           {
             wave: "sine",
             frequency: 140,
@@ -122,10 +166,10 @@ export class SpaceAudioEngine {
             gain: 0.07,
             cutoff: 400,
           },
-        ]);
+        ];
         break;
       case "plasma":
-        this.play(type, [
+        layers = [
           {
             wave: "triangle",
             frequency: 520,
@@ -134,10 +178,10 @@ export class SpaceAudioEngine {
             gain: 0.05,
             cutoff: 1000,
           },
-        ]);
+        ];
         break;
       case "missile":
-        this.play(type, [
+        layers = [
           { wave: "noise", frequency: 0, duration: 0.24, gain: 0.04, cutoff: 500, endCutoff: 180 },
           {
             wave: "sine",
@@ -147,10 +191,11 @@ export class SpaceAudioEngine {
             gain: 0.035,
             cutoff: 400,
           },
-        ]);
+        ];
         break;
       case "point_defense":
-        this.play(type, [
+        priority = 0.9;
+        layers = [
           {
             wave: "noise",
             frequency: 0,
@@ -159,21 +204,26 @@ export class SpaceAudioEngine {
             cutoff: 380,
             bandpass: true,
           },
-        ]);
+        ];
         break;
     }
+    this.enqueueOrPlay(type, layers, priority, pos);
   }
 
-  playCombatEvent(event: CombatAudioCue): void {
+  playCombatEvent(event: CombatAudioCue, pos?: Vector2): void {
+    let layers: Layer[];
+    let priority = 1.4;
     switch (event) {
       case "torpedo_launch":
-        this.play(event, [
+        priority = 1.8;
+        layers = [
           { wave: "noise", frequency: 0, duration: 0.3, gain: 0.045, cutoff: 550, endCutoff: 160 },
           { wave: "sine", frequency: 70, endFrequency: 180, duration: 0.25, gain: 0.04 },
-        ]);
+        ];
         break;
       case "flak_burst":
-        this.play(event, [
+        priority = 1.5;
+        layers = [
           {
             wave: "noise",
             frequency: 0,
@@ -183,10 +233,11 @@ export class SpaceAudioEngine {
             endCutoff: 250,
           },
           { wave: "sine", frequency: 160, endFrequency: 55, duration: 0.12, gain: 0.035 },
-        ]);
+        ];
         break;
       case "laser_intercept":
-        this.play(event, [
+        priority = 1.1;
+        layers = [
           {
             wave: "triangle",
             frequency: 1050,
@@ -195,16 +246,18 @@ export class SpaceAudioEngine {
             gain: 0.035,
             cutoff: 1800,
           },
-        ]);
+        ];
         break;
       case "warp_ingress":
-        this.play(event, [
+        priority = 2.0;
+        layers = [
           { wave: "noise", frequency: 0, duration: 0.8, gain: 0.035, cutoff: 180, endCutoff: 1200 },
           { wave: "sine", frequency: 90, endFrequency: 320, duration: 0.7, gain: 0.045 },
-        ]);
+        ];
         break;
       case "fighter_egress":
-        this.play(event, [
+        priority = 1.2;
+        layers = [
           {
             wave: "triangle",
             frequency: 600,
@@ -213,33 +266,45 @@ export class SpaceAudioEngine {
             gain: 0.035,
             cutoff: 1300,
           },
-        ]);
+        ];
         break;
     }
+    this.enqueueOrPlay(event, layers, priority, pos);
   }
 
-  playShieldHit(intensity: number): void {
-    const gain = 0.06 * Math.min(1, Math.max(0.25, intensity));
-    this.play("shield", [
-      { wave: "sine", frequency: 320, duration: 0.12, gain: gain * 0.8, cutoff: 1200 },
-      { wave: "sine", frequency: 640, duration: 0.1, gain: gain * 0.2, cutoff: 1200 },
-    ]);
+  playShieldHit(intensity: number, pos?: Vector2): void {
+    const clamped = Math.min(1, Math.max(0.25, intensity));
+    const gain = 0.06 * clamped;
+    this.enqueueOrPlay(
+      "shield",
+      [
+        { wave: "sine", frequency: 320, duration: 0.12, gain: gain * 0.8, cutoff: 1200 },
+        { wave: "sine", frequency: 640, duration: 0.1, gain: gain * 0.2, cutoff: 1200 },
+      ],
+      1.3 * clamped,
+      pos,
+    );
   }
 
   playExplosion(ship: ShipState): void {
     const capital = ship.hullClass === "battleship" || ship.hullClass === "cruiser";
     const duration = capital ? 0.6 : 0.25;
-    this.play("explosion", [
-      { wave: "noise", frequency: 0, duration, gain: 0.06, cutoff: 250, endCutoff: 100 },
-      {
-        wave: "sine",
-        frequency: capital ? 60 : 90,
-        endFrequency: capital ? 25 : 40,
-        duration,
-        gain: 0.06,
-        cutoff: 250,
-      },
-    ]);
+    this.enqueueOrPlay(
+      "explosion",
+      [
+        { wave: "noise", frequency: 0, duration, gain: 0.06, cutoff: 250, endCutoff: 100 },
+        {
+          wave: "sine",
+          frequency: capital ? 60 : 90,
+          endFrequency: capital ? 25 : 40,
+          duration,
+          gain: 0.06,
+          cutoff: 250,
+        },
+      ],
+      capital ? 3.5 : 2.2,
+      ship.pos,
+    );
   }
 
   playVictory(winnerTeam: number): void {
@@ -257,7 +322,20 @@ export class SpaceAudioEngine {
     );
   }
 
-  private play(sound: Sound, layers: Layer[]): void {
+  private enqueueOrPlay(
+    sound: Sound,
+    layers: Layer[],
+    basePriority: number,
+    pos?: Vector2,
+  ): void {
+    if (this.inFrame) {
+      this.frameQueue.push({ sound, layers, pos, basePriority });
+      return;
+    }
+    this.play(sound, layers, 1);
+  }
+
+  private play(sound: Sound, layers: Layer[], gainScale = 1): void {
     const ctx = this.context;
     if (this.muted || !ctx || ctx.state !== "running" || !this.compressor) return;
     const now = ctx.currentTime;
@@ -266,10 +344,16 @@ export class SpaceAudioEngine {
     if (this.activeSources + sources > (sound === "chime" ? 19 : 16)) return;
     if (now - (this.lastPlayed.get(sound) ?? -Infinity) < COOLDOWNS[sound]) return;
     this.lastPlayed.set(sound, now);
-    for (const layer of layers) this.playLayer(ctx, this.compressor, layer, now);
+    for (const layer of layers) this.playLayer(ctx, this.compressor, layer, now, gainScale);
   }
 
-  private playLayer(ctx: AudioContext, bus: AudioNode, layer: Layer, now: number): void {
+  private playLayer(
+    ctx: AudioContext,
+    bus: AudioNode,
+    layer: Layer,
+    now: number,
+    gainScale = 1,
+  ): void {
     const end = now + layer.duration;
     const filter = ctx.createBiquadFilter();
     filter.type = layer.bandpass ? "bandpass" : "lowpass";
@@ -278,7 +362,7 @@ export class SpaceAudioEngine {
     filter.frequency.exponentialRampToValueAtTime(layer.endCutoff ?? layer.cutoff ?? 1200, end);
     const envelope = ctx.createGain();
     envelope.gain.setValueAtTime(0, now);
-    envelope.gain.linearRampToValueAtTime(layer.gain, now + 0.008);
+    envelope.gain.linearRampToValueAtTime(layer.gain * gainScale, now + 0.008);
     envelope.gain.exponentialRampToValueAtTime(0.00001, end - 0.005);
     envelope.gain.linearRampToValueAtTime(0, end);
     filter.connect(envelope);

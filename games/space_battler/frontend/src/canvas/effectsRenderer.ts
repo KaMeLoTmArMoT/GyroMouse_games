@@ -1,8 +1,15 @@
 // Batched world-space rendering for particles, explosions, flak bursts, debris, and shield impacts.
 
 import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
-import type { ProjectileState, ShipState } from "../types/combat";
-import type { ParticleEffect, VisualEffectsManager } from "./effects";
+import {
+  INTEL_GHOST,
+  INTEL_SPOTTED,
+  INTEL_UNSEEN,
+  isProjectileVisibleInIntel,
+  shipIntelStatus,
+} from "../engine/teamIntel";
+import type { IntelView, ProjectileState, ShipState } from "../types/combat";
+import type { LaserBeamEffect, ParticleEffect, VisualEffectsManager } from "./effects";
 import { drawGlowLine, explosionCoreSprite, shieldImpactGlowSprite } from "./glowSprites";
 import { renderBeam, renderProjectile } from "./projectileRenderer";
 import { discVisible, segmentVisible, type Viewport } from "./viewport";
@@ -10,6 +17,101 @@ import { discVisible, segmentVisible, type Viewport } from "./viewport";
 const ALPHA_BUCKETS = 8;
 const batchBuckets = new Map<string, ParticleEffect[]>();
 const batchBucketPool: ParticleEffect[][] = [];
+const BEAM_UNSEEN_RAY_LENGTH = 250;
+const ENEMY_EFFECT_REVEAL_RADIUS_SQ = 1100 * 1100;
+const clippedBeamScratch: LaserBeamEffect = {
+  id: "",
+  from: [0, 0],
+  to: [0, 0],
+  color: "",
+  width: 1,
+  ownerTeam: 0,
+  remainingDuration: 0,
+  maxDuration: 0,
+};
+
+function nearAnyFriendlyShip(
+  pos: readonly [number, number],
+  ships: readonly ShipState[],
+  viewerTeam: number,
+  radiusSq: number,
+): boolean {
+  for (let i = 0; i < ships.length; i++) {
+    const s = ships[i];
+    if (!s.isAlive || s.isDocked || s.team !== viewerTeam) continue;
+    const dx = s.pos[0] - pos[0];
+    const dy = s.pos[1] - pos[1];
+    if (dx * dx + dy * dy <= radiusSq) return true;
+  }
+  return false;
+}
+
+function resolveBeamForIntel(
+  beam: LaserBeamEffect,
+  ships: readonly ShipState[],
+  intelView: IntelView,
+  fogOfWarEnabled: boolean,
+): LaserBeamEffect | null {
+  if (!fogOfWarEnabled || intelView === "god") return beam;
+  const viewerTeam = intelView === "blue" ? 0 : 1;
+  if (beam.ownerTeam === viewerTeam) return beam;
+
+  let shooter: ShipState | null = null;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < ships.length; i++) {
+    const s = ships[i];
+    if (!s.isAlive || s.isDocked || s.team !== beam.ownerTeam) continue;
+    const dx = s.pos[0] - beam.from[0];
+    const dy = s.pos[1] - beam.from[1];
+    const dSq = dx * dx + dy * dy;
+    const maxR = s.size * 2.5 + 30;
+    if (dSq <= maxR * maxR && dSq < bestDistSq) {
+      bestDistSq = dSq;
+      shooter = s;
+    }
+  }
+
+  const shooterStatus = shooter
+    ? shipIntelStatus(shooter, intelView, fogOfWarEnabled)
+    : INTEL_UNSEEN;
+  if (shooterStatus === INTEL_SPOTTED) return beam;
+
+  if (shooterStatus === INTEL_GHOST && shooter?.ghostPos) {
+    Object.assign(clippedBeamScratch, beam);
+    clippedBeamScratch.from = [shooter.ghostPos[0], shooter.ghostPos[1]];
+    clippedBeamScratch.to = beam.to;
+    return clippedBeamScratch;
+  }
+
+  // Shooter is unseen: check if target endpoint is near a visible ship.
+  let targetVisible = false;
+  for (let i = 0; i < ships.length; i++) {
+    const s = ships[i];
+    if (!s.isAlive || s.isDocked) continue;
+    if (shipIntelStatus(s, intelView, fogOfWarEnabled) === INTEL_UNSEEN) continue;
+    const dx = s.pos[0] - beam.to[0];
+    const dy = s.pos[1] - beam.to[1];
+    const maxR = s.size * 2 + 40;
+    if (dx * dx + dy * dy <= maxR * maxR) {
+      targetVisible = true;
+      break;
+    }
+  }
+  if (!targetVisible) return null;
+
+  const dx = beam.from[0] - beam.to[0];
+  const dy = beam.from[1] - beam.to[1];
+  const len = Math.hypot(dx, dy);
+  Object.assign(clippedBeamScratch, beam);
+  if (len > BEAM_UNSEEN_RAY_LENGTH) {
+    const scale = BEAM_UNSEEN_RAY_LENGTH / len;
+    clippedBeamScratch.from = [beam.to[0] + dx * scale, beam.to[1] + dy * scale];
+  } else {
+    clippedBeamScratch.from = beam.from;
+  }
+  clippedBeamScratch.to = beam.to;
+  return clippedBeamScratch;
+}
 
 function renderParticleBatch(
   ctx: CanvasRenderingContext2D,
@@ -115,13 +217,17 @@ export function renderPreHullEffects(
   viewport: Viewport,
   projectiles: readonly ProjectileState[],
   timeElapsed: number,
+  ships: readonly ShipState[] = [],
+  intelView: IntelView = "god",
+  fogOfWarEnabled = false,
 ): void {
   effects.render(ctx);
 
   for (let i = 0; i < effects.beams.length; i++) {
-    const beam = effects.beams[i];
-    if (!segmentVisible(viewport, beam.from, beam.to, beam.width * 4 + 40)) continue;
-    renderBeam(ctx, beam, timeElapsed);
+    const resolved = resolveBeamForIntel(effects.beams[i], ships, intelView, fogOfWarEnabled);
+    if (!resolved) continue;
+    if (!segmentVisible(viewport, resolved.from, resolved.to, resolved.width * 4 + 40)) continue;
+    renderBeam(ctx, resolved, timeElapsed);
   }
 
   const coreSprite = explosionCoreSprite();
@@ -186,8 +292,18 @@ export function renderPreHullEffects(
 
   renderParticleBatch(ctx, effects.engineParticles, viewport, 1);
 
+  const viewerTeam = intelView === "blue" ? 0 : 1;
+  const filterIntel = fogOfWarEnabled && intelView !== "god";
+
   for (let i = 0; i < effects.flakBursts.length; i++) {
     const burst = effects.flakBursts[i];
+    if (
+      filterIntel &&
+      burst.ownerTeam !== viewerTeam &&
+      !nearAnyFriendlyShip(burst.pos, ships, viewerTeam, ENEMY_EFFECT_REVEAL_RADIUS_SQ)
+    ) {
+      continue;
+    }
     if (!discVisible(viewport, burst.pos, burst.radius + 3)) continue;
     const alpha = Math.max(0, burst.remainingDuration / burst.maxDuration);
 
@@ -212,11 +328,20 @@ export function renderPreHullEffects(
 
   for (let i = 0; i < projectiles.length; i++) {
     const proj = projectiles[i];
+    if (filterIntel && !isProjectileVisibleInIntel(proj, ships, intelView, fogOfWarEnabled)) {
+      continue;
+    }
     if (!discVisible(viewport, proj.pos, 30)) continue;
     renderProjectile(ctx, proj);
   }
   for (let i = 0; i < effects.expiredProjectiles.length; i++) {
     const effect = effects.expiredProjectiles[i];
+    if (
+      filterIntel &&
+      !isProjectileVisibleInIntel(effect.projectile, ships, intelView, fogOfWarEnabled)
+    ) {
+      continue;
+    }
     if (!discVisible(viewport, effect.projectile.pos, 30)) continue;
     const alpha = effect.remainingDuration / effect.maxDuration;
     ctx.save();
@@ -238,13 +363,24 @@ export function renderPostHullEffects(
   viewport: Viewport,
   ships: readonly ShipState[],
   zoom: number,
+  intelView: IntelView = "god",
+  fogOfWarEnabled = false,
 ): void {
+  const viewerTeam = intelView === "blue" ? 0 : 1;
+  const filterIntel = fogOfWarEnabled && intelView !== "god";
   if (effects.shieldImpacts.length > 0) {
     const impactSprite = shieldImpactGlowSprite();
     ctx.save();
     for (let i = 0; i < effects.shieldImpacts.length; i++) {
       const impact = effects.shieldImpacts[i];
       const ship = ships.find((s) => s.id === impact.shipId && s.isAlive);
+      if (filterIntel) {
+        if (ship) {
+          if (shipIntelStatus(ship, intelView, fogOfWarEnabled) === INTEL_UNSEEN) continue;
+        } else if (!nearAnyFriendlyShip(impact.pos, ships, viewerTeam, ENEMY_EFFECT_REVEAL_RADIUS_SQ)) {
+          continue;
+        }
+      }
       const [x, y] = ship?.pos ?? impact.pos;
       const radius = ship ? shieldEnvelopeRadius(ship) : impact.shipRadius;
       if (!discVisible(viewport, [x, y], radius * 1.5 + 20)) continue;

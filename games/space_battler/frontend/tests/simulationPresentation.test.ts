@@ -301,13 +301,20 @@ describe("worker presentation event dispatch", () => {
       effects,
       audio,
     );
-    expect(audio.playCombatEvent.mock.calls).toEqual([["torpedo_launch"], ["warp_ingress"]]);
+    expect(audio.playCombatEvent.mock.calls).toEqual([
+      ["torpedo_launch", [1, 2]],
+      ["warp_ingress"],
+    ]);
     expect(effects.warpGates.map((gate) => gate.pos)).toEqual([
       [1, 2],
       [3, 4],
     ]);
-    expect(audio.playWeapon.mock.calls).toEqual([["railgun"], ["beam_laser"], ["beam_laser"]]);
-    expect(audio.playShieldHit).toHaveBeenCalledWith(0.7);
+    expect(audio.playWeapon.mock.calls).toEqual([
+      ["railgun", [0, 0]],
+      ["beam_laser", [0, 0]],
+      ["beam_laser", [0, 0]],
+    ]);
+    expect(audio.playShieldHit).toHaveBeenCalledWith(0.7, [0, 0]);
     expect(effects.shieldImpacts[0].pos).toEqual([10, 20]);
     expect(effects.shieldImpacts[0].impactAngle).toBeCloseTo(Math.PI / 2);
     expect(decal).toHaveBeenCalledWith(ship, Math.PI / 2);

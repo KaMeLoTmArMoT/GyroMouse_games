@@ -2,6 +2,8 @@ import {
   ArrowLeft,
   BarChart3,
   Compass,
+  Eye,
+  EyeOff,
   RotateCcw,
   SkipForward,
   Swords,
@@ -10,6 +12,7 @@ import {
   Wrench,
   Zap,
 } from "lucide-react";
+import type { IntelView } from "../../types/combat";
 import { SPEED_LEVELS } from "./storage";
 
 interface BattleHeaderProps {
@@ -21,6 +24,10 @@ interface BattleHeaderProps {
   onShowVictoryModal: () => void;
   showPerformance: boolean;
   onTogglePerformance: () => void;
+  fogOfWar: boolean;
+  onToggleFogOfWar: () => void;
+  intelView: IntelView;
+  onSelectIntelView: (view: IntelView) => void;
   muted: boolean;
   onToggleMute: () => void;
   onResetBattle: () => void;
@@ -38,6 +45,10 @@ export function BattleHeader({
   onShowVictoryModal,
   showPerformance,
   onTogglePerformance,
+  fogOfWar,
+  onToggleFogOfWar,
+  intelView,
+  onSelectIntelView,
   muted,
   onToggleMute,
   onResetBattle,
@@ -124,6 +135,46 @@ export function BattleHeader({
           >
             <Zap className="w-3.5 h-3.5" /> Perf
           </button>
+          <button
+            type="button"
+            onClick={onToggleFogOfWar}
+            aria-pressed={fogOfWar}
+            title="Toggle Fog of War"
+            className={`px-2 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 cursor-pointer ${
+              fogOfWar
+                ? "border-cyan-700 text-cyan-400 bg-cyan-950/40"
+                : "border-zinc-800 text-zinc-400 bg-zinc-900 hover:text-zinc-200"
+            }`}
+          >
+            {fogOfWar ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} Fog
+          </button>
+          {fogOfWar && (
+            <div
+              className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-0.5"
+              role="group"
+              aria-label="Intel View"
+            >
+              {(
+                [
+                  { id: "god", label: "God", active: "bg-zinc-200 text-zinc-950" },
+                  { id: "blue", label: "Blue", active: "bg-cyan-500 text-zinc-950" },
+                  { id: "red", label: "Red", active: "bg-rose-500 text-zinc-950" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onSelectIntelView(opt.id)}
+                  aria-pressed={intelView === opt.id}
+                  className={`px-2 py-1 text-[11px] rounded font-medium transition-colors cursor-pointer ${
+                    intelView === opt.id ? `${opt.active} font-semibold` : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
           {winner !== null && !showVictoryModal && (
             <button
               type="button"

@@ -9,6 +9,7 @@ export function useWorkerSimulation(
   showPerformance: boolean,
   performanceSamples: React.RefObject<PerformanceSamples>,
   onTick: () => void,
+  intelEnabled = false,
 ) {
   const [workerClient, setWorkerClient] = useState<SimulationWorkerClient>();
   const workerPresenter = useRef<SimulationPresenter | null>(null);
@@ -20,6 +21,7 @@ export function useWorkerSimulation(
       fleets: [],
       ships: sim.ships,
       orders: [...sim.orders.values()],
+      intelEnabled,
     });
     const presenter = new SimulationPresenter(sim, client);
     workerPresenter.current = presenter;

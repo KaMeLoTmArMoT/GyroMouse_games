@@ -1,4 +1,4 @@
-import type { HullClass, ShipState, Vector2, WeaponDefinition } from "../types/combat";
+import type { HullClass, IntelView, ProjectileState, ShipState, Vector2, WeaponDefinition } from "../types/combat";
 import { type MapObstacle, mapObstacleHitFraction } from "./battleMaps";
 import type { NavigationContext } from "./navigationContext";
 import { isCapitalShip } from "./shieldGeometry";
@@ -8,6 +8,51 @@ export const INTEL_UNSEEN = 0 as const;
 export const INTEL_GHOST = 1 as const;
 export const INTEL_SPOTTED = 2 as const;
 export type IntelStatus = typeof INTEL_UNSEEN | typeof INTEL_GHOST | typeof INTEL_SPOTTED;
+
+const UNGUIDED_PROJECTILE_REVEAL_RADIUS_SQ = 900 * 900;
+
+export function shipIntelStatus(
+  ship: Pick<ShipState, "team" | "intelBlueStatus" | "intelRedStatus">,
+  intelView: IntelView,
+  fogOfWarEnabled: boolean,
+): IntelStatus {
+  if (!fogOfWarEnabled || intelView === "god") return INTEL_SPOTTED;
+  if (intelView === "blue") {
+    if (ship.team === 0) return INTEL_SPOTTED;
+    if (ship.team === 1) return (ship.intelBlueStatus ?? INTEL_SPOTTED) as IntelStatus;
+    return INTEL_SPOTTED;
+  }
+  if (ship.team === 1) return INTEL_SPOTTED;
+  if (ship.team === 0) return (ship.intelRedStatus ?? INTEL_SPOTTED) as IntelStatus;
+  return INTEL_SPOTTED;
+}
+
+export function isProjectileVisibleInIntel(
+  proj: Pick<ProjectileState, "ownerTeam" | "targetId" | "pos">,
+  ships: readonly ShipState[],
+  intelView: IntelView,
+  fogOfWarEnabled: boolean,
+): boolean {
+  if (!fogOfWarEnabled || intelView === "god") return true;
+  const viewerTeam = intelView === "blue" ? 0 : 1;
+  if (proj.ownerTeam === viewerTeam) return true;
+  if (proj.targetId) {
+    for (let i = 0; i < ships.length; i++) {
+      const s = ships[i];
+      if (s.id === proj.targetId) {
+        return shipIntelStatus(s, intelView, fogOfWarEnabled) !== INTEL_UNSEEN;
+      }
+    }
+  }
+  for (let i = 0; i < ships.length; i++) {
+    const s = ships[i];
+    if (!s.isAlive || s.isDocked || s.team !== viewerTeam) continue;
+    const dx = s.pos[0] - proj.pos[0];
+    const dy = s.pos[1] - proj.pos[1];
+    if (dx * dx + dy * dy <= UNGUIDED_PROJECTILE_REVEAL_RADIUS_SQ) return true;
+  }
+  return false;
+}
 
 /** Ticks a spotted contact remains `spotted` after its last detection before decaying to `ghost`. */
 export const SPOT_HOLD_TICKS = 12;

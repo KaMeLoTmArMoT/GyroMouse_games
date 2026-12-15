@@ -6,6 +6,10 @@ import {
   ProjectileFlags,
   ProjectileWord,
   type RenderInterpolationState,
+  SHIP_BLUE_INTEL_SHIFT,
+  SHIP_INTEL_MASK,
+  SHIP_RED_INTEL_SHIFT,
+  SHIP_STATE_FLAGS_MASK,
   SHIP_STRIDE,
   ShipFlags,
   ShipWord,
@@ -69,7 +73,11 @@ export function interpolateSimulationSnapshot(
     const before = previousIndex === undefined ? -1 : previousIndex * SHIP_STRIDE;
     const flags = current.shipsInt[row + ShipWord.flags];
     // Docking/death transitions are discrete; do not sweep through a warp jump.
-    const continuous = old && before >= 0 && old.shipsInt[before + ShipWord.flags] === flags;
+    const continuous =
+      old &&
+      before >= 0 &&
+      (old.shipsInt[before + ShipWord.flags] & SHIP_STATE_FLAGS_MASK) ===
+        (flags & SHIP_STATE_FLAGS_MASK);
     const scalar = (word: number) => current.shipsFloat[row + word];
     ship.pos[0] = continuous
       ? lerp(old.shipsFloat[before + ShipWord.posX], scalar(ShipWord.posX))
@@ -93,6 +101,17 @@ export function interpolateSimulationSnapshot(
     ship.isAlive = (flags & ShipFlags.alive) !== 0;
     ship.isDocked = (flags & ShipFlags.docked) !== 0;
     ship.isDebris = (flags & ShipFlags.debris) !== 0;
+    ship.intelBlueStatus = (flags >>> SHIP_BLUE_INTEL_SHIFT) & SHIP_INTEL_MASK;
+    ship.intelRedStatus = (flags >>> SHIP_RED_INTEL_SHIFT) & SHIP_INTEL_MASK;
+    const ghostX = scalar(ShipWord.ghostX);
+    const ghostY = scalar(ShipWord.ghostY);
+    if (ship.ghostPos) {
+      ship.ghostPos[0] = ghostX;
+      ship.ghostPos[1] = ghostY;
+    } else {
+      ship.ghostPos = [ghostX, ghostY];
+    }
+    ship.ghostHeading = scalar(ShipWord.ghostHeading);
     const start = current.shipsInt[row + ShipWord.mountStart];
     const oldStart = continuous ? old.shipsInt[before + ShipWord.mountStart] : 0;
     const oldCount = continuous ? old.shipsInt[before + ShipWord.mountCount] : 0;

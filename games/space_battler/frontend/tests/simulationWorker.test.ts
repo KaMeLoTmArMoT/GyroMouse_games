@@ -36,6 +36,7 @@ import {
   prepareSimulationSnapshotBuffer,
   RenderInterpolationState,
   SHIP_BYTE_OFFSET,
+  SHIP_STATE_FLAGS_MASK,
   SHIP_STRIDE,
   ShipFlags,
   ShipWord,
@@ -495,7 +496,9 @@ describe("transferable simulation snapshot protocol", () => {
     expect(MAX_WORKER_PROJECTILES).toBe(4096);
     expect(MAX_WORKER_MOUNTS).toBe(16384);
     expect(MAX_WORKER_EVENTS).toBe(1024);
-    expect(SIMULATION_SNAPSHOT_BYTE_LENGTH).toBe(589888);
+    expect(SIMULATION_SNAPSHOT_VERSION).toBe(2);
+    expect(SHIP_STRIDE).toBe(20);
+    expect(SIMULATION_SNAPSHOT_BYTE_LENGTH).toBe(622656);
     expect(SHIP_BYTE_OFFSET).toBe(HEADER_WORDS * 4);
     expect(MOUNT_BYTE_OFFSET).toBe(SHIP_BYTE_OFFSET + MAX_WORKER_SHIPS * SHIP_STRIDE * 4);
     expect(PROJECTILE_BYTE_OFFSET).toBe(MOUNT_BYTE_OFFSET + MAX_WORKER_MOUNTS * MOUNT_STRIDE * 4);
@@ -571,7 +574,7 @@ describe("transferable simulation snapshot protocol", () => {
       expect(WORKER_HULL_CLASSES[views.shipsInt[row + ShipWord.hullClassIndex]]).toBe(
         ship.hullClass,
       );
-      expect(views.shipsInt[row + ShipWord.flags]).toBe(
+      expect(views.shipsInt[row + ShipWord.flags] & SHIP_STATE_FLAGS_MASK).toBe(
         (ship.isAlive ? ShipFlags.alive : 0) |
           (ship.isDocked ? ShipFlags.docked : 0) |
           (ship.isDebris ? ShipFlags.debris : 0),

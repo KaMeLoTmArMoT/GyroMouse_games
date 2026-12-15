@@ -66,7 +66,7 @@ const FIXED_STEP = 1 / 60;
 export class ClientCombatSimulation {
   mapObstacles: MapObstacle[];
   readonly selectedMap: BattleMapId;
-  readonly intelEnabled: boolean;
+  intelEnabled: boolean;
   readonly teamIntel = new TeamIntel();
   tickCount = 0;
   private nextShipSlot = 0;
@@ -75,6 +75,38 @@ export class ClientCombatSimulation {
     this.selectedMap = selectedMap;
     this.intelEnabled = options?.intelEnabled ?? false;
     this.mapObstacles = createMapObstacles(selectedMap);
+  }
+
+  setIntelEnabled(enabled: boolean): void {
+    if (this.intelEnabled === enabled) return;
+    this.intelEnabled = enabled;
+    if (enabled) {
+      this.aliveShipsBuffer.length = 0;
+      this.activeWrecksBuffer.length = 0;
+      for (const ship of this.ships) {
+        this.allocateShipSlot(ship);
+        if (ship.isAlive && !ship.isDocked && !ship.isDebris) {
+          this.aliveShipsBuffer.push(ship);
+        } else if (ship.isDebris) {
+          this.activeWrecksBuffer.push(ship);
+        }
+      }
+      const navContext = prepareNavigationContext(
+        this.aliveShipsBuffer,
+        this.neighborhoodCache,
+        this.activeWrecksBuffer,
+        this.ships,
+      );
+      this.teamIntel.update(
+        this.tickCount,
+        0,
+        this.aliveShipsBuffer,
+        navContext,
+        this.mapObstacles,
+      );
+    } else {
+      this.teamIntel.clear();
+    }
   }
   readonly shieldHaven = new ShieldHavenSystem();
   private readonly releaseMapGuest = (ship: ShipState): void => {

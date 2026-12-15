@@ -1,6 +1,12 @@
 // Camera projection, viewport fitting, and screen-to-world hit-testing for TacticalCanvas.
 
-import type { ProjectileState, ShipState } from "../types/combat";
+import {
+  INTEL_GHOST,
+  INTEL_UNSEEN,
+  isProjectileVisibleInIntel,
+  shipIntelStatus,
+} from "../engine/teamIntel";
+import type { IntelView, ProjectileState, ShipState } from "../types/combat";
 import { projectileAtPoint } from "./projectileSelection";
 
 export type TacticalCamera = { x: number; y: number; zoom: number; pitchDeg: number };
@@ -65,6 +71,8 @@ export function pickShipAtClientPoint(
   clientY: number,
   camera: TacticalCamera,
   ships: readonly ShipState[],
+  intelView: IntelView = "god",
+  fogOfWarEnabled = false,
 ): string | null {
   const rect = canvas.getBoundingClientRect();
   const clickX = ((clientX - rect.left) * canvas.clientWidth) / rect.width;
@@ -82,7 +90,10 @@ export function pickShipAtClientPoint(
   for (let i = 0; i < ships.length; i++) {
     const ship = ships[i];
     if (!ship.isAlive || ship.isDocked) continue;
-    const d = Math.hypot(ship.pos[0] - worldX, ship.pos[1] - worldY);
+    const status = shipIntelStatus(ship, intelView, fogOfWarEnabled);
+    if (status === INTEL_UNSEEN) continue;
+    const pos = status === INTEL_GHOST && ship.ghostPos ? ship.ghostPos : ship.pos;
+    const d = Math.hypot(pos[0] - worldX, pos[1] - worldY);
     if (d < Math.max(ship.size * 1.5, minD)) {
       minD = d;
       clickedShip = ship.id;
@@ -98,6 +109,9 @@ export function pickProjectileAtClientPoint(
   camera: TacticalCamera,
   projectiles: ProjectileState[],
   shipClicked: boolean,
+  ships: readonly ShipState[] = [],
+  intelView: IntelView = "god",
+  fogOfWarEnabled = false,
 ): string | null {
   const rect = canvas.getBoundingClientRect();
   const x = ((clientX - rect.left) * canvas.clientWidth) / rect.width;
@@ -109,8 +123,12 @@ export function pickProjectileAtClientPoint(
     canvas.clientHeight,
     camera,
   );
+  const visibleProjectiles =
+    fogOfWarEnabled && intelView !== "god"
+      ? projectiles.filter((p) => isProjectileVisibleInIntel(p, ships, intelView, fogOfWarEnabled))
+      : projectiles;
   return projectileAtPoint(
-    projectiles,
+    visibleProjectiles,
     worldX,
     worldY,
     (camera.zoom * rect.width) / canvas.clientWidth,

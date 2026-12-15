@@ -14,6 +14,7 @@ export type HullClass =
   | "strike_craft";
 export type TargetPriority = "capitals" | "screen_and_defend" | "strike_craft" | "nearest";
 export type EngagementStance = "max_range" | "optimal_range" | "brawl";
+export type IntelView = "god" | "blue" | "red";
 export type WingPhase = "staging" | "attack" | "egress" | "rejoin";
 export type FighterPhase = WingPhase | "intercept" | "recover";
 export type HavenState = "none" | "seeking" | "approaching" | "tethered" | "releasing";
@@ -143,6 +144,10 @@ export interface ShipState {
   escapeSide?: number;
   escapeUntil?: number;
   evasionUntil?: number;
+  intelBlueStatus?: number;
+  intelRedStatus?: number;
+  ghostPos?: Vector2;
+  ghostHeading?: number;
 }
 
 export interface ProjectileState {

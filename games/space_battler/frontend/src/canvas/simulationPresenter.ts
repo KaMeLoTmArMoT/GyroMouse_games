@@ -10,6 +10,7 @@ import {
   PROJECTILE_STRIDE,
   ProjectileWord,
   type RenderInterpolationState,
+  SHIP_STATE_FLAGS_MASK,
   SHIP_STRIDE,
   ShipWord,
 } from "../engine/simulationWorkerProtocol";
@@ -212,7 +213,11 @@ export class SimulationPresenter {
       if (previousIndex === undefined) return;
       const before = previousIndex * SHIP_STRIDE;
       const row = i * SHIP_STRIDE;
-      if (old.shipsInt[before + ShipWord.flags] !== current.shipsInt[row + ShipWord.flags]) return;
+      if (
+        (old.shipsInt[before + ShipWord.flags] & SHIP_STATE_FLAGS_MASK) !==
+        (current.shipsInt[row + ShipWord.flags] & SHIP_STATE_FLAGS_MASK)
+      )
+        return;
       for (const [axis, position, velocity] of [
         [0, ShipWord.posX, ShipWord.velX],
         [1, ShipWord.posY, ShipWord.velY],

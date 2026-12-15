@@ -5,6 +5,7 @@ import type { PerformanceSamples } from "../components/PerformanceHud";
 import { spaceAudio } from "../engine/audioEngine";
 import type { ClientCombatSimulation } from "../engine/simulation";
 import type { SimulationWorkerClient } from "../engine/simulationWorkerClient";
+import type { IntelView } from "../types/combat";
 import { VisualEffectsManager } from "./effects";
 import { SimulationPresenter } from "./simulationPresenter";
 import {
@@ -35,6 +36,8 @@ interface TacticalCanvasProps {
   selectedProjectileId?: string | null;
   onSelectProjectile?: (projectileId: string | null) => void;
   performanceSamples?: PerformanceSamples;
+  intelView?: IntelView;
+  fogOfWarEnabled?: boolean;
 }
 
 export function TacticalCanvas({
@@ -48,6 +51,8 @@ export function TacticalCanvas({
   selectedProjectileId,
   onSelectProjectile,
   performanceSamples,
+  intelView = "god",
+  fogOfWarEnabled = false,
 }: TacticalCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const effectsRef = useRef<VisualEffectsManager>(new VisualEffectsManager());
@@ -105,7 +110,12 @@ export function TacticalCanvas({
 
   useEffect(() => {
     const directSimulation = sim;
-    const unbindEvents = bindSimulationEvents(sim, effectsRef.current);
+    const unbindEvents = bindSimulationEvents(
+      sim,
+      effectsRef.current,
+      intelView,
+      fogOfWarEnabled,
+    );
 
     let animId: number;
     let lastTime: number | null = null;
@@ -140,6 +150,7 @@ export function TacticalCanvas({
       const previousProjectiles = presenter.state.projectiles.slice();
       const previousTime = presenter.state.timeElapsed;
       const activeSpeed = focused && !document.hidden ? speed : 0;
+      spaceAudio.beginFrame();
       if (workerClient) {
         presenter.frame(
           renderStart,
@@ -152,6 +163,8 @@ export function TacticalCanvas({
               (id) => presenter.shipById(id),
               effectsRef.current,
               spaceAudio,
+              intelView,
+              fogOfWarEnabled,
             ),
         );
       }
@@ -188,6 +201,10 @@ export function TacticalCanvas({
         effectsRef.current.updateWarpGates(simulationDelta);
         effectsRef.current.syncBeams(simState.activeBeams);
       }
+      spaceAudio.flushFrame(
+        -cameraRef.current.x / cameraRef.current.zoom,
+        -cameraRef.current.y / cameraRef.current.zoom,
+      );
 
       const measuredTime = workerClient
         ? workerClient.latestSnapshot?.timeElapsed
@@ -214,6 +231,8 @@ export function TacticalCanvas({
           cameraRef.current,
           selectedShipId,
           selectedProjectileId,
+          intelView,
+          fogOfWarEnabled,
         );
       }
 
@@ -237,6 +256,8 @@ export function TacticalCanvas({
     selectedShipId,
     selectedProjectileId,
     performanceSamples,
+    intelView,
+    fogOfWarEnabled,
   ]);
 
   const handleMouseDown = (e: React.MouseEvent) => {
@@ -283,6 +304,8 @@ export function TacticalCanvas({
         e.clientY,
         cameraRef.current,
         presentation.ships,
+        intelView,
+        fogOfWarEnabled,
       );
       const projectile = pickProjectileAtClientPoint(
         canvasRef.current,
@@ -291,6 +314,9 @@ export function TacticalCanvas({
         cameraRef.current,
         presentation.projectiles,
         Boolean(clickedShip),
+        presentation.ships,
+        intelView,
+        fogOfWarEnabled,
       );
       if (projectile) {
         followRef.current = false;
@@ -311,6 +337,8 @@ export function TacticalCanvas({
       e.clientY,
       cameraRef.current,
       presentation.ships,
+      intelView,
+      fogOfWarEnabled,
     );
     const ship = presentation.ships.find((s) => s.id === shipId && s.isAlive && !s.isDocked);
     if (ship) {
@@ -326,6 +354,9 @@ export function TacticalCanvas({
         cameraRef.current,
         presentation.projectiles,
         false,
+        presentation.ships,
+        intelView,
+        fogOfWarEnabled,
       )
     ) {
       if (cameraRef.current.pitchDeg < 90) {

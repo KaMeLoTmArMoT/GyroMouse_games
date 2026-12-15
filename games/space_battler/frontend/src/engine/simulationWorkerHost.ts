@@ -57,7 +57,9 @@ export class SimulationWorkerHost {
         this.epoch = message.epoch;
         this.buffers = message.buffers;
         for (const buffer of this.buffers) prepareSimulationSnapshotBuffer(buffer);
-        const sim = new ClientCombatSimulation(message.config.selectedMap);
+        const sim = new ClientCombatSimulation(message.config.selectedMap, {
+          intelEnabled: message.config.intelEnabled,
+        });
         this.simulation = sim;
         sim.crewVeterancy = { ...message.config.crewVeterancy };
         this.attachEvents(sim);
@@ -156,6 +158,10 @@ export class SimulationWorkerHost {
     if (!sim) return;
     if (command.kind === "TARGET_OVERRIDE")
       throw new Error("Explicit target-ID overrides are not supported by the combat engine");
+    if (command.kind === "SET_INTEL") {
+      sim.setIntelEnabled(command.intelEnabled);
+      return;
+    }
     if (command.kind === "GROUP_ORDER") {
       sim.setGroupOrder({ ...command.order });
       return;
