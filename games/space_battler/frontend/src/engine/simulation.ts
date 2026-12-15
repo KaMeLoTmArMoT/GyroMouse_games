@@ -11,7 +11,7 @@ import type {
   Vector2,
   WeaponType,
 } from "../types/combat";
-import { ARENA_RADIUS, applyArenaRadiation } from "./arenaBoundary";
+import { activeArenaRadius, applyArenaRadiation } from "./arenaBoundary";
 import {
   type BattleMapId,
   createMapObstacles,
@@ -448,17 +448,18 @@ export class ClientCombatSimulation {
   }
 
   private tick(dt: number): void {
-    this.stepLifecycle(dt);
+    const safeRadius = activeArenaRadius(this.timeElapsed + dt);
+    this.stepLifecycle(dt, safeRadius);
     const navContext = this.buildBroadphase();
     this.solveNavigation(dt, navContext);
     this.resolveCollisions(dt);
     this.resolveFireControl(dt);
-    this.stepProjectilesAndHazards(dt);
+    this.stepProjectilesAndHazards(dt, safeRadius);
     this.emitTelemetryAndOutcome(dt);
     this.tickCount++;
   }
 
-  private stepLifecycle(dt: number): void {
+  private stepLifecycle(dt: number, safeRadius = activeArenaRadius(this.timeElapsed + dt)): void {
     this.timeElapsed += dt;
     updateMapObstacles(this.mapObstacles, this.timeElapsed);
     let write = 0;
@@ -520,7 +521,7 @@ export class ClientCombatSimulation {
         ship.shieldDelayTimer = Math.max(0, ship.shieldDelayTimer - dt);
       } else if (
         ship.shieldCurrent < ship.shieldMax &&
-        ship.pos[0] * ship.pos[0] + ship.pos[1] * ship.pos[1] <= ARENA_RADIUS * ARENA_RADIUS
+        ship.pos[0] * ship.pos[0] + ship.pos[1] * ship.pos[1] <= safeRadius * safeRadius
       ) {
         const before = this.observer ? ship.shieldCurrent : 0;
         ship.shieldCurrent = Math.min(ship.shieldMax, ship.shieldCurrent + ship.shieldRegen * dt);
@@ -752,7 +753,10 @@ export class ClientCombatSimulation {
     pendingShots.length = 0;
   }
 
-  private stepProjectilesAndHazards(dt: number): void {
+  private stepProjectilesAndHazards(
+    dt: number,
+    safeRadius = activeArenaRadius(this.timeElapsed),
+  ): void {
     const combatShips = this.combatShipsBuffer;
     const aliveShips = this.aliveShipsBuffer;
     const projectileShips = this.projectileShipsBuffer;
@@ -771,14 +775,14 @@ export class ClientCombatSimulation {
     for (const ship of aliveShips) {
       if (
         !ship.isAlive ||
-        ship.pos[0] * ship.pos[0] + ship.pos[1] * ship.pos[1] <= ARENA_RADIUS * ARENA_RADIUS
+        ship.pos[0] * ship.pos[0] + ship.pos[1] * ship.pos[1] <= safeRadius * safeRadius
       ) {
         continue;
       }
       const before = this.observer
         ? [ship.shieldCurrent, ship.armorCurrent, ship.hullCurrent]
         : null;
-      applyArenaRadiation(ship, dt);
+      applyArenaRadiation(ship, dt, safeRadius);
       if (before) this.observer?.onDamage(ship, undefined, undefined, "radiation", before);
       if (ship.shieldCurrent <= 0) this.shieldHaven.releaseGuests(ship.id);
       if (ship.hullCurrent <= 0) this.weapons.destroyShip(ship);

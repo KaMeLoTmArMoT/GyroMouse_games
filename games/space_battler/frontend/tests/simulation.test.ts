@@ -742,8 +742,8 @@ describe("mount eligibility and projectile contracts", () => {
     expect(initialLifetime).toBe(expected);
     const missile = sim.projectiles[0];
     expect(missile.lifetime).toBeCloseTo(expected - 1 / 60);
-    // Evade outside the seeker cone and disable further launches.
-    target.pos = [0, 1000];
+    // Evade outside the seeker cone (and inside the Battle Royale floor) and disable further launches.
+    target.pos = [0, 400];
     owner.turrets = [];
     advance(sim, expected - 2 / 60);
     expect(sim.projectiles).toEqual([missile]);
@@ -1037,7 +1037,7 @@ describe("tactical maneuvers", () => {
     expect(fighters.every((f) => f.fighterPhase === "attack")).toBe(true);
   });
 
-  it.each([10, 12])("launches %i craft as three bounded echelons 102 frames apart", (count) => {
+  it.each([16, 20])("launches %i craft as three bounded echelons 102 frames apart", (count) => {
     for (const team of [0, 1]) {
       const fighters = fleet(Array<HullClass>(count).fill("strike_craft"), team, team ? 800 : -800);
       for (const fighter of fighters) {
@@ -1055,7 +1055,7 @@ describe("tactical maneuvers", () => {
           if (fighter.fighterPhase === "attack" && !launches.has(index)) launches.set(index, frame);
         }
         expect(fighters.filter((fighter) => fighter.fighterPhase === "attack")).toHaveLength(
-          frame < 102 ? 4 : frame < 204 ? (count === 10 ? 7 : 8) : count,
+          frame < 102 ? (count === 16 ? 6 : 7) : frame < 204 ? (count === 16 ? 11 : 14) : count,
         );
       }
       expect([...launches.values()]).toEqual([0, 102, 204]);
@@ -1063,13 +1063,13 @@ describe("tactical maneuvers", () => {
         [...launches.keys()].map(
           (index) => fighters.filter((fighter) => fighter.wingIndex === index).length,
         ),
-      ).toEqual(count === 10 ? [4, 3, 3] : [4, 4, 4]);
+      ).toEqual(count === 16 ? [6, 5, 5] : [7, 7, 6]);
       expect(fighters.every((fighter) => fighter.navigationTargetId === target.id)).toBe(true);
     }
   });
 
   it("keeps independent echelons staggered when they complete and rejoin on the same frame", () => {
-    const fighters = fleet(Array<HullClass>(10).fill("strike_craft"), 0, -800);
+    const fighters = fleet(Array<HullClass>(15).fill("strike_craft"), 0, -800);
     for (const fighter of fighters) {
       stationary(fighter);
       fighter.turrets[0].cooldownTimer = 100;

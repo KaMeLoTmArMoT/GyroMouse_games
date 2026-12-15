@@ -10,6 +10,12 @@ import {
   skirmishFleetVelocity,
 } from "../src/engine/flightBehaviors";
 import {
+  activeArenaRadius,
+  applyArenaRadiation,
+  BATTLE_ROYALE_SHRINK_DELAY_S,
+  radiationIntensity,
+} from "../src/engine/arenaBoundary";
+import {
   ARENA_HARD_PULL_RADIUS,
   ARENA_RADIUS,
   arenaVelocity,
@@ -1061,5 +1067,49 @@ describe("doctrine-driven behavior composition", () => {
     } finally {
       doctrine.retreat = original;
     }
+  });
+});
+
+describe("battle royale shrinking arena", () => {
+  it("holds ARENA_RADIUS until the delay and shrinks smoothly to the floor afterward", () => {
+    expect(activeArenaRadius(0)).toBe(ARENA_RADIUS);
+    expect(activeArenaRadius(BATTLE_ROYALE_SHRINK_DELAY_S)).toBe(ARENA_RADIUS);
+    const mid = activeArenaRadius(BATTLE_ROYALE_SHRINK_DELAY_S + 75);
+    expect(mid).toBeLessThan(ARENA_RADIUS);
+    const floor = Math.max(450, ARENA_RADIUS * 0.25);
+    expect(mid).toBeGreaterThan(floor);
+    expect(activeArenaRadius(BATTLE_ROYALE_SHRINK_DELAY_S + 150)).toBeCloseTo(floor);
+    expect(activeArenaRadius(BATTLE_ROYALE_SHRINK_DELAY_S + 300)).toBe(floor);
+  });
+
+  it("applies arena radiation and steers ships inward relative to safeRadius", () => {
+    const safeRadius = activeArenaRadius(BATTLE_ROYALE_SHRINK_DELAY_S + 90);
+    const frigate = ship("missile_frigate");
+    frigate.pos = [safeRadius + 120, 0];
+    frigate.velocity = [frigate.maxSpeed, 0];
+    const enemy = ship("cruiser", 1);
+    enemy.pos = [0, 0];
+
+    expect(radiationIntensity(frigate.pos, safeRadius)).toBeGreaterThan(1);
+    const shieldBefore = frigate.shieldCurrent;
+    applyArenaRadiation(frigate, 1, safeRadius);
+    expect(frigate.shieldCurrent).toBeLessThan(shieldBefore);
+
+    const steered = arenaVelocity(frigate, [frigate.maxSpeed, 0], [frigate, enemy], safeRadius);
+    expect(steered[0]).toBeLessThan(0);
+
+    const sim = new ClientCombatSimulation();
+    sim.timeElapsed = BATTLE_ROYALE_SHRINK_DELAY_S + 90;
+    const simShip = ship("missile_frigate");
+    simShip.pos = [safeRadius + 120, 0];
+    simShip.velocity = [0, 0];
+    simShip.shieldDelayTimer = 0;
+    const simShieldBefore = simShip.shieldCurrent;
+    const simEnemy = ship("cruiser", 1);
+    simEnemy.pos = [0, 0];
+    sim.ships = [simShip, simEnemy];
+    sim.update(1 / 60);
+    expect(simShip.shieldCurrent).toBeLessThan(simShieldBefore);
+    expect(simShip.velocity[0]).toBeLessThan(0);
   });
 });

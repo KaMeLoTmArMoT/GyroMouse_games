@@ -5,7 +5,7 @@ import type {
   TurretMountState,
   Vector2,
 } from "../types/combat";
-import { ARENA_RADIUS, arenaAnticipation, arenaVelocity } from "./arenaBoundary";
+import { activeArenaRadius, arenaAnticipation, arenaVelocity } from "./arenaBoundary";
 import {
   closeToKillTarget,
   damagedTargetPriority,
@@ -565,10 +565,11 @@ export function capitalIntent(
       breakoffReload: doctrine.breakoffReload,
       reacquireReload: doctrine.reacquireReload,
     });
+    const safeRadius = activeArenaRadius(time);
     if (
       ship.skirmishCycle.phase === "breakoff" &&
       previousPhase !== "breakoff" &&
-      arenaAnticipation(vecDistance([0, 0], ship.pos)) > 0
+      arenaAnticipation(vecDistance([0, 0], ship.pos), safeRadius) > 0
     ) {
       const bearing = Math.atan2(dy, dx);
       const side = ship.skirmishCycle.side;
@@ -597,7 +598,7 @@ export function capitalIntent(
       },
     );
     if (ship.skirmishCycle.phase === "breakoff" && intent.rangePhase !== "approach") {
-      const corrected = arenaVelocity(ship, intent.velocity, ships);
+      const corrected = arenaVelocity(ship, intent.velocity, ships, safeRadius);
       if (vecDistance([0, 0], corrected) > 1e-6) {
         const heading = Math.atan2(corrected[1], corrected[0]);
         intent = {
@@ -694,7 +695,7 @@ export function capitalIntent(
   }
   const rangePhase = classifyRange(distance, standoffThreshold);
   const closing = rangePhase === "approach";
-  const boundary = clamp((vecDistance([0, 0], ship.pos) - (ARENA_RADIUS - 200)) / 200, 0, 1);
+  const boundary = clamp((vecDistance([0, 0], ship.pos) - (activeArenaRadius(time) - 200)) / 200, 0, 1);
   const line = doctrine.formationWeave && !closing && formationWeaveCount > 0;
   const slot = Number(ship.id.split("_").at(-1)) || 0;
   const phase = time * 0.35 + slot * 2.1;
@@ -741,9 +742,24 @@ export function capitalIntent(
       doctrine.lateralSpeedRatio,
       rangePhase,
     );
+  const retreatVelocity = defensiveStandoff(ship, ships, velocity, radius);
+  let finalVelocity = limitVelocity(retreatVelocity, ship.maxSpeed);
+  let heading = intent.heading;
+  if (
+    ship.hullClass === "cruiser" &&
+    damagedWeight > 0 &&
+    (retreatVelocity !== velocity || finalVelocity[0] * dx + finalVelocity[1] * dy < 0)
+  ) {
+    const speed = Math.hypot(finalVelocity[0], finalVelocity[1]);
+    if (speed > 1e-6) {
+      heading = Math.atan2(finalVelocity[1], finalVelocity[0]);
+      finalVelocity = vecScale(finalVelocity, ship.maxSpeed / speed);
+    }
+  }
   return {
     ...intent,
-    velocity: limitVelocity(defensiveStandoff(ship, ships, velocity, radius), ship.maxSpeed),
+    heading,
+    velocity: finalVelocity,
   };
 }
 

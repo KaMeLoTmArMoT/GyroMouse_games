@@ -12,27 +12,37 @@ export let ARENA_RADIUS = DEFAULT_ARENA_RADIUS;
 export let ARENA_HARD_PULL_RADIUS = 2200;
 export const RADIATION_SHIELD_DECAY = 0.1;
 export const RADIATION_HULL_DPS = 30;
+export const BATTLE_ROYALE_SHRINK_DELAY_S = 75;
+const BATTLE_ROYALE_SHRINK_DURATION_S = 150;
 
 export function configureArena(radius: number, hazardMarker = radius * (22 / 19)): void {
   ARENA_RADIUS = radius;
   ARENA_HARD_PULL_RADIUS = hazardMarker;
 }
 
-function radiationIntensityXY(x: number, y: number): number {
-  if (x * x + y * y <= ARENA_RADIUS * ARENA_RADIUS) return 0;
-  const excessDist = Math.hypot(x, y) - ARENA_RADIUS;
-  return excessDist > 0 ? 1 + (excessDist / (ARENA_RADIUS * 0.15)) ** 2 : 0;
+export function activeArenaRadius(timeElapsed: number): number {
+  if (timeElapsed <= BATTLE_ROYALE_SHRINK_DELAY_S) return ARENA_RADIUS;
+  const floor = Math.max(450, ARENA_RADIUS * 0.25);
+  if (ARENA_RADIUS <= floor) return ARENA_RADIUS;
+  const shrinkRate = (ARENA_RADIUS - floor) / BATTLE_ROYALE_SHRINK_DURATION_S;
+  return Math.max(floor, ARENA_RADIUS - shrinkRate * (timeElapsed - BATTLE_ROYALE_SHRINK_DELAY_S));
+}
+
+function radiationIntensityXY(x: number, y: number, safeRadius = ARENA_RADIUS): number {
+  if (x * x + y * y <= safeRadius * safeRadius) return 0;
+  const excessDist = Math.hypot(x, y) - safeRadius;
+  return excessDist > 0 ? 1 + (excessDist / (safeRadius * 0.15)) ** 2 : 0;
 }
 
 /** At 15% of arena radius beyond the edge, both rates double; depth has no hard cutoff. */
-export function radiationIntensity(pos: Vector2): number {
-  return radiationIntensityXY(pos[0], pos[1]);
+export function radiationIntensity(pos: Vector2, safeRadius = ARENA_RADIUS): number {
+  return radiationIntensityXY(pos[0], pos[1], safeRadius);
 }
 
 /** Environmental exposure bypasses armor only after shields collapse, including mid-step. */
-export function applyArenaRadiation(ship: ShipState, dt: number): void {
+export function applyArenaRadiation(ship: ShipState, dt: number, safeRadius = ARENA_RADIUS): void {
   if (!ship.isAlive || ship.isDocked || ship.isDebris || dt <= 0) return;
-  const intensity = radiationIntensity(ship.pos);
+  const intensity = radiationIntensity(ship.pos, safeRadius);
   if (intensity === 0) return;
   const shieldDps = ship.shieldMax * RADIATION_SHIELD_DECAY * intensity;
   const shieldedTime = shieldDps > 0 ? Math.min(dt, ship.shieldCurrent / shieldDps) : 0;
@@ -45,9 +55,9 @@ export function applyArenaRadiation(ship: ShipState, dt: number): void {
     ship.shieldRechargeDelay ?? HULL_PROFILES[ship.hullClass].shieldRechargeDelay;
 }
 
-export function arenaAnticipation(distance: number): number {
-  const width = ARENA_RADIUS * 0.25;
-  const t = clamp((distance - (ARENA_RADIUS - width)) / width, 0, 1);
+export function arenaAnticipation(distance: number, safeRadius = ARENA_RADIUS): number {
+  const width = safeRadius * 0.25;
+  const t = clamp((distance - (safeRadius - width)) / width, 0, 1);
   return t * t * (3 - 2 * t);
 }
 
@@ -281,6 +291,7 @@ function returnRouteCost(
   heading: number,
   threats: ReturnThreat[],
   maxCost = Infinity,
+  safeRadius = ARENA_RADIUS,
 ) {
   const posX = ship.pos[0];
   const posY = ship.pos[1];
@@ -294,12 +305,12 @@ function returnRouteCost(
     (dirX * inwardX + dirY * inwardY) * ship.maxSpeed,
   );
   const turnTime = Math.abs(normalizeAngle(heading - ship.heading)) / Math.max(ship.turnRate, 0.01);
-  const travelTime = Math.max((distance - ARENA_RADIUS + ship.size * 2) / inwardSpeed, 1);
+  const travelTime = Math.max((distance - safeRadius + ship.size * 2) / inwardSpeed, 1);
   const travelDistance = ship.maxSpeed * travelTime;
   const endX = posX + dirX * travelDistance;
   const endY = posY + dirY * travelDistance;
   const endDistance = Math.hypot(endX, endY);
-  const returnTime = Math.max(0, endDistance - ARENA_RADIUS + ship.size * 2) / ship.maxSpeed;
+  const returnTime = Math.max(0, endDistance - safeRadius + ship.size * 2) / ship.maxSpeed;
   const returnScale = -1 / Math.max(endDistance, 1);
   const returnDirX = endX * returnScale;
   const returnDirY = endY * returnScale;
@@ -374,7 +385,7 @@ function returnRouteCost(
       const time = elapsed + localTime;
       const sampleX = legStartX + legVelX * localTime;
       const sampleY = legStartY + legVelY * localTime;
-      const intensity = radiationIntensityXY(sampleX, sampleY);
+      const intensity = radiationIntensityXY(sampleX, sampleY, safeRadius);
       if (intensity > 0) {
         const shieldDps = radShieldCoeff * intensity;
         const radHullStep = RADIATION_HULL_DPS * intensity;
@@ -447,18 +458,23 @@ function desperateBreakthrough(ship: ShipState): boolean {
 }
 
 /** Desired thrust only. Actual momentum is changed exclusively by ordinary ship thrusters. */
-export function arenaVelocity(ship: ShipState, desired: Vector2, ships: ShipState[] = []): Vector2 {
+export function arenaVelocity(
+  ship: ShipState,
+  desired: Vector2,
+  ships: ShipState[] = [],
+  safeRadius = ARENA_RADIUS,
+): Vector2 {
   const px = ship.pos[0];
   const py = ship.pos[1];
-  const innerRadius = ARENA_RADIUS * 0.75;
+  const innerRadius = safeRadius * 0.75;
   if (ship.maxSpeed <= 0 || px * px + py * py <= innerRadius * innerRadius) return desired;
   const distance = Math.hypot(px, py);
-  const anticipation = arenaAnticipation(distance);
+  const anticipation = arenaAnticipation(distance, safeRadius);
   if (anticipation === 0) return desired;
   const outward = vecScale(ship.pos, 1 / distance);
   const radial = vecDot(desired, outward);
   const outwardMotion = Math.max(0, vecDot(ship.velocity, outward));
-  if (distance <= ARENA_RADIUS) {
+  if (distance <= safeRadius) {
     if (radial <= 0 && outwardMotion === 0) return desired;
     const tangent: Vector2 = [-outward[1], outward[0]];
     const side = Math.sign(vecDot(desired, tangent) || vecDot(ship.velocity, tangent) || 1);
@@ -481,18 +497,18 @@ export function arenaVelocity(ship: ShipState, desired: Vector2, ships: ShipStat
   const shipRadius = shieldEnvelopeRadius(ship);
   const maxTurn = Math.PI / Math.max(ship.turnRate, 0.01);
   const maxTravelTime = Math.max(
-    (distance - ARENA_RADIUS + ship.size * 2) / (ship.maxSpeed * 0.5),
+    (distance - safeRadius + ship.size * 2) / (ship.maxSpeed * 0.5),
     1,
   );
   const maxEndDist = distance + ship.maxSpeed * maxTravelTime;
-  const maxReturnTime = Math.max(0, maxEndDist - ARENA_RADIUS + ship.size * 2) / ship.maxSpeed;
+  const maxReturnTime = Math.max(0, maxEndDist - safeRadius + ship.size * 2) / ship.maxSpeed;
   const maxRouteTime = maxTurn + maxTravelTime + maxTurn + maxReturnTime;
   const maxRouteLength = ship.maxSpeed * (maxTravelTime + maxReturnTime);
   const navCtx = navigationContext(ships);
   const enemies = navCtx?.teamEnemies.get(ship.team) ?? ships;
   const tickCache = navCtx ? getTickThreatCache(navCtx) : undefined;
   const grid = navCtx?.separationGrid.ships === ships ? navCtx.separationGrid : undefined;
-  const halfDist = Math.max(0, distance - ARENA_RADIUS + ship.size * 2) * 0.5;
+  const halfDist = Math.max(0, distance - safeRadius + ship.size * 2) * 0.5;
   const midX = px - (px / distance) * halfDist;
   const midY = py - (py / distance) * halfDist;
   let hasLivingEnemy = false;
@@ -554,11 +570,11 @@ export function arenaVelocity(ship: ShipState, desired: Vector2, ships: ShipStat
   }
   if (!hasLivingEnemy)
     return [Math.cos(heading) * ship.maxSpeed, Math.sin(heading) * ship.maxSpeed];
-  const direct = returnRouteCost(ship, heading, returnThreats);
+  const direct = returnRouteCost(ship, heading, returnThreats, Infinity, safeRadius);
   let best = direct;
   for (let i = 0; i < RETURN_HEADING_OFFSETS.length; i++) {
     const candidate = inwardHeading + RETURN_HEADING_OFFSETS[i];
-    const route = returnRouteCost(ship, candidate, returnThreats, best.cost);
+    const route = returnRouteCost(ship, candidate, returnThreats, best.cost, safeRadius);
     if (route.cost < best.cost) {
       heading = candidate;
       best = route;

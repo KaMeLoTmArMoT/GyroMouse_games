@@ -10,7 +10,7 @@ import {
   mapObstacleAvoidanceVelocity,
 } from "./flightBehaviors";
 import {
-  ARENA_RADIUS,
+  activeArenaRadius,
   arenaVelocity,
   capitalIntent,
   corvetteWolfpack,
@@ -862,8 +862,9 @@ export function updateShipNavigation(
       rangePhase = undefined;
     }
   }
+  const safeRadius = activeArenaRadius(context.timeElapsed);
   if (SHIP_DOCTRINES[ship.hullClass].flight.kind === "skirmish") {
-    const breakout = emergencySkirmishBreakout(ship, aliveShips, ARENA_RADIUS);
+    const breakout = emergencySkirmishBreakout(ship, aliveShips, safeRadius);
     if (breakout) {
       emergencyBreakout = true;
       targetHeading = breakout.heading;
@@ -894,7 +895,7 @@ export function updateShipNavigation(
     intendedVelocity = thrusterVelocity;
     targetHeading = Math.atan2(route[1], route[0]);
   }
-  const returningToArena = vecDistance([0, 0], ship.pos) > ARENA_RADIUS;
+  const returningToArena = vecDistance([0, 0], ship.pos) > safeRadius;
   const cover =
     target &&
     !emergencyBreakout &&
@@ -927,7 +928,7 @@ export function updateShipNavigation(
     thrusterVelocity = flank;
     targetHeading = Math.atan2(flank[1], flank[0]);
   }
-  const boundaryVelocity = arenaVelocity(ship, intendedVelocity, aliveShips);
+  const boundaryVelocity = arenaVelocity(ship, intendedVelocity, aliveShips, safeRadius);
   if (boundaryVelocity !== intendedVelocity) {
     intendedVelocity = boundaryVelocity;
     thrusterVelocity = boundaryVelocity;
