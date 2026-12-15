@@ -80,10 +80,11 @@ export function drawRadiationInterference(
   viewport: Viewport,
   zoom: number,
   time: number,
+  safeRadius = ARENA_RADIUS,
 ): void {
   const furthestX = Math.max(Math.abs(viewport.minX), Math.abs(viewport.maxX));
   const furthestY = Math.max(Math.abs(viewport.minY), Math.abs(viewport.maxY));
-  if (Math.hypot(furthestX, furthestY) <= ARENA_RADIUS) return;
+  if (Math.hypot(furthestX, furthestY) <= safeRadius) return;
 
   const width = viewport.maxX - viewport.minX;
   const height = viewport.maxY - viewport.minY;
@@ -99,12 +100,14 @@ export function drawRadiationInterference(
   ctx.save();
   ctx.beginPath();
   ctx.rect(viewport.minX, viewport.minY, width, height);
-  ctx.moveTo(ARENA_RADIUS, 0);
-  ctx.arc(0, 0, ARENA_RADIUS, 0, Math.PI * 2);
+  ctx.moveTo(safeRadius, 0);
+  ctx.arc(0, 0, safeRadius, 0, Math.PI * 2);
   ctx.clip("evenodd");
 
   // Crossfade sparse sensor grain rather than replacing every hit at once.
   ctx.fillStyle = "#c5ffda";
+  const hardRadius = safeRadius + Math.max(1, ARENA_HARD_PULL_RADIUS - ARENA_RADIUS);
+  const bufferWidth = Math.max(1, hardRadius - safeRadius);
   for (let layer = 0; layer < 2; layer++) {
     const opacity = layer === 0 ? 1 - blend : blend;
     for (let i = 0; i < 1000; i++) {
@@ -112,11 +115,10 @@ export function drawRadiationInterference(
       const x = viewport.minX + random(seed) * width;
       const y = viewport.minY + random(seed + 1) * height;
       const radius = Math.hypot(x, y);
-      const depth = radius - ARENA_RADIUS;
+      const depth = radius - safeRadius;
       if (depth <= 0) continue;
-      const bufferWidth = Math.max(1, ARENA_HARD_PULL_RADIUS - ARENA_RADIUS);
       const buffer = Math.min(1, depth / bufferWidth);
-      const deep = Math.min(1, Math.max(0, radius - ARENA_HARD_PULL_RADIUS) / bufferWidth);
+      const deep = Math.min(1, Math.max(0, radius - hardRadius) / bufferWidth);
       const smoothBuffer = buffer * buffer * (3 - 2 * buffer);
       const smoothDeep = deep * deep * (3 - 2 * deep);
       if (i >= 650 && deep === 0) continue;
@@ -130,7 +132,12 @@ export function drawRadiationInterference(
   ctx.restore();
 }
 
-export function drawTacticalGrid(ctx: CanvasRenderingContext2D, time: number, pitchDeg: number): void {
+export function drawTacticalGrid(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  pitchDeg: number,
+  safeRadius = ARENA_RADIUS,
+): void {
   const gridSize = 100;
   const radius = ARENA_RADIUS;
   const tilt = Math.cos((pitchDeg * Math.PI) / 180);
@@ -210,6 +217,50 @@ export function drawTacticalGrid(ctx: CanvasRenderingContext2D, time: number, pi
     label(bufferLabel, bufferCenter);
     label("☢ DEEP COSMIC RADIATION HAZARD", -ARENA_HARD_PULL_RADIUS - 20 / verticalScale);
     label("☢ DEEP COSMIC RADIATION HAZARD", ARENA_HARD_PULL_RADIUS + 20 / verticalScale);
+    ctx.restore();
+  }
+
+  if (safeRadius < radius) {
+    const pulse = 0.55 + 0.25 * Math.sin(time * 3.5);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.moveTo(safeRadius, 0);
+    ctx.arc(0, 0, safeRadius, 0, Math.PI * 2, true);
+    ctx.fillStyle = "rgba(239, 68, 68, 0.06)";
+    ctx.fill("evenodd");
+
+    const innerGlow = Math.max(0, safeRadius - 80);
+    const outerGlow = safeRadius + 80;
+    const ringGlow = ctx.createRadialGradient(0, 0, innerGlow, 0, 0, outerGlow);
+    ringGlow.addColorStop(0, "rgba(245, 158, 11, 0)");
+    ringGlow.addColorStop(0.5, `rgba(245, 158, 11, ${0.14 * pulse})`);
+    ringGlow.addColorStop(1, "rgba(239, 68, 68, 0)");
+    ctx.fillStyle = ringGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, outerGlow, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(245, 158, 11, ${pulse * (1 - tilt * 0.35)})`;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([14, 8]);
+    ctx.beginPath();
+    ctx.arc(0, 0, safeRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    ctx.fillStyle = `rgba(251, 191, 36, ${0.65 + 0.2 * pulse})`;
+    ctx.font = "10px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const shrinkLabel = `☢ COLLAPSING CONTAINMENT • R=${Math.round(safeRadius)}`;
+    for (const y of [-safeRadius + 16 / verticalScale, safeRadius - 16 / verticalScale]) {
+      ctx.save();
+      ctx.translate(0, y);
+      ctx.scale(1, 1 / verticalScale);
+      ctx.fillText(shrinkLabel, 0, 0);
+      ctx.restore();
+    }
     ctx.restore();
   }
 

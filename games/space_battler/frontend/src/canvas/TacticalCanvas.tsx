@@ -18,6 +18,12 @@ import {
   type TacticalCamera,
 } from "./tacticalCamera";
 import { bindSimulationEvents, renderTacticalFrame } from "./tacticalFrameRenderer";
+import {
+  MINIMAP_SIZE,
+  minimapToWorldPoint,
+  panCameraToWorldPoint,
+  renderTacticalMinimap,
+} from "./tacticalMinimap";
 import { dispatchWorkerPresentationEvents } from "./workerPresentationEvents";
 
 export { clampCameraPitch, pitchVerticalScale, screenToWorldPoint };
@@ -55,6 +61,16 @@ export function TacticalCanvas({
   fogOfWarEnabled = false,
 }: TacticalCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapDraggingRef = useRef(false);
+  const intelViewRef = useRef(intelView);
+  const fogOfWarRef = useRef(fogOfWarEnabled);
+  const selectedShipIdRef = useRef(selectedShipId);
+  useEffect(() => {
+    intelViewRef.current = intelView;
+    fogOfWarRef.current = fogOfWarEnabled;
+    selectedShipIdRef.current = selectedShipId;
+  }, [intelView, fogOfWarEnabled, selectedShipId]);
   const effectsRef = useRef<VisualEffectsManager>(new VisualEffectsManager());
   const pendingIngressRef = useRef(false);
   const presenter = useMemo(
@@ -124,18 +140,19 @@ export function TacticalCanvas({
     const handleBlur = () => {
       focused = false;
       lastTime = null;
+      performanceSamples?.resetSimulationClock();
       presenter.frame(performance.now(), 0, 0);
     };
     const handleFocus = () => {
       focused = true;
       lastTime = null;
-      skipPerfFrames = 2;
+      skipPerfFrames = 6;
       performanceSamples?.resetSimulationClock();
     };
     const handleVisibilityChange = () => {
       lastTime = null;
       if (!document.hidden) {
-        skipPerfFrames = 2;
+        skipPerfFrames = 6;
       }
       performanceSamples?.resetSimulationClock();
       if (document.hidden) presenter.frame(performance.now(), 0, 0);
@@ -250,6 +267,19 @@ export function TacticalCanvas({
           intelView,
           fogOfWarEnabled,
         );
+        const minimapCanvas = minimapCanvasRef.current;
+        if (minimapCanvas) {
+          renderTacticalMinimap(
+            minimapCanvas,
+            simState,
+            cameraRef.current,
+            canvas.clientWidth,
+            canvas.clientHeight,
+            selectedShipIdRef.current,
+            intelViewRef.current,
+            fogOfWarRef.current,
+          );
+        }
       }
 
       performanceSamples?.addRender(performance.now() - renderStart);
@@ -409,6 +439,40 @@ export function TacticalCanvas({
     return () => canvas.removeEventListener("wheel", onWheel);
   }, []);
 
+  const panToMinimapPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const minimap = e.currentTarget;
+    const rect = minimap.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const mx = Math.max(0, Math.min(MINIMAP_SIZE, ((e.clientX - rect.left) * MINIMAP_SIZE) / rect.width));
+    const my = Math.max(0, Math.min(MINIMAP_SIZE, ((e.clientY - rect.top) * MINIMAP_SIZE) / rect.height));
+    const [worldX, worldY] = minimapToWorldPoint(mx, my, MINIMAP_SIZE);
+    panCameraToWorldPoint(cameraRef.current, worldX, worldY);
+    followRef.current = false;
+  };
+
+  const handleMinimapPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    minimapDraggingRef.current = true;
+    panToMinimapPointer(e);
+  };
+
+  const handleMinimapPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!minimapDraggingRef.current) return;
+    e.stopPropagation();
+    panToMinimapPointer(e);
+  };
+
+  const handleMinimapPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!minimapDraggingRef.current) return;
+    e.stopPropagation();
+    minimapDraggingRef.current = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
   return (
     <div className="relative w-full h-full overflow-hidden select-none cursor-grab active:cursor-grabbing">
       <canvas
@@ -422,10 +486,23 @@ export function TacticalCanvas({
         onDoubleClick={handleDoubleClick}
         className="w-full h-full block"
       />
+      <canvas
+        ref={minimapCanvasRef}
+        width={MINIMAP_SIZE}
+        height={MINIMAP_SIZE}
+        aria-label="Tactical minimap"
+        onPointerDown={handleMinimapPointerDown}
+        onPointerMove={handleMinimapPointerMove}
+        onPointerUp={handleMinimapPointerUp}
+        onPointerCancel={handleMinimapPointerUp}
+        onMouseDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        className="absolute bottom-3 left-3 w-[176px] h-[176px] rounded-lg border border-zinc-800/90 bg-zinc-950/85 backdrop-blur-sm shadow-lg touch-none cursor-crosshair"
+      />
       {pitchDeg < 89.5 && (
         <button
           type="button"
-          className="absolute bottom-3 left-3 rounded-full border border-cyan-700 bg-slate-950/90 px-3 py-1 text-xs text-cyan-200 cursor-pointer"
+          className="absolute bottom-3 left-[200px] rounded-full border border-cyan-700 bg-slate-950/90 px-3 py-1 text-xs text-cyan-200 cursor-pointer"
           onClick={() => {
             cameraRef.current.pitchDeg = 90;
             setPitchDeg(90);

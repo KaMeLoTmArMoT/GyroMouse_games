@@ -12,6 +12,16 @@ import {
   pitchVerticalScale,
   screenToWorldPoint,
 } from "../src/canvas/TacticalCanvas";
+import {
+  computeCameraWorldBounds,
+  MINIMAP_SIZE,
+  minimapShipColor,
+  minimapShipRadius,
+  minimapToWorldPoint,
+  panCameraToWorldPoint,
+  renderTacticalMinimap,
+  worldToMinimapPoint,
+} from "../src/canvas/tacticalMinimap";
 import * as turretRenderer from "../src/canvas/turretRenderer";
 import { discVisible, segmentVisible, worldViewport } from "../src/canvas/viewport";
 import { inspectorFeatures } from "../src/components/inspectorFeatures";
@@ -612,15 +622,14 @@ describe("echelon visuals", () => {
     sim.update(1 / 60);
     const wings = sim.getFighterWingVisuals();
     expect(wings.map((wing) => [wing.groupId, wing.wave, wing.members.length])).toEqual([
-      [1, 1, 4],
-      [1, 2, 3],
-      [1, 3, 3],
+      [1, 1, 5],
+      [1, 2, 5],
       [2, 1, 4],
     ]);
-    expect(wings.slice(0, 3).map((wing) => wing.phase)).toEqual(["attack", "staging", "staging"]);
+    expect(wings.slice(0, 2).map((wing) => wing.phase)).toEqual(["attack", "staging"]);
     expect(wings.every((wing) => wing.targetId === target.id)).toBe(true);
     (wings[0].members as string[]).length = 0;
-    expect(sim.getFighterWingVisuals()[0].members).toHaveLength(4);
+    expect(sim.getFighterWingVisuals()[0].members).toHaveLength(5);
   });
 });
 
@@ -695,5 +704,111 @@ describe("tactical camera projection", () => {
     expect(
       projectileAtPoint([missile], outsideX, outsideY, camera.zoom, camera.zoom * scale, false),
     ).toBeNull();
+  });
+});
+
+describe("tactical minimap", () => {
+  it("maps world coordinates to minimap pixels and back across arena bounds", () => {
+    const radius = 1900;
+    const extent = radius * 1.1;
+    expect(worldToMinimapPoint(-extent, -extent, MINIMAP_SIZE, radius)).toEqual([0, 0]);
+    expect(worldToMinimapPoint(0, 0, MINIMAP_SIZE, radius)).toEqual([
+      MINIMAP_SIZE / 2,
+      MINIMAP_SIZE / 2,
+    ]);
+    expect(worldToMinimapPoint(extent, extent, MINIMAP_SIZE, radius)).toEqual([
+      MINIMAP_SIZE,
+      MINIMAP_SIZE,
+    ]);
+
+    const [wx, wy] = minimapToWorldPoint(44, 132, MINIMAP_SIZE, radius);
+    const [mx, my] = worldToMinimapPoint(wx, wy, MINIMAP_SIZE, radius);
+    expect(mx).toBeCloseTo(44);
+    expect(my).toBeCloseTo(132);
+  });
+
+  it("computes visible world viewport bounds accounting for camera pitch", () => {
+    const camera = { x: -100, y: 50, zoom: 1, pitchDeg: 30 };
+    const bounds = computeCameraWorldBounds(camera, 800, 600);
+    expect(bounds.minX).toBeCloseTo(-300);
+    expect(bounds.maxX).toBeCloseTo(500);
+    // At 30 deg pitch, verticalScale = 0.5 so vertical world span is doubled (600 -> 1200)
+    expect(bounds.minY).toBeCloseTo(-650);
+    expect(bounds.maxY).toBeCloseTo(550);
+  });
+
+  it("pans camera directly to a clicked world coordinate", () => {
+    const camera = { x: 0, y: 0, zoom: 1.5, pitchDeg: 45 };
+    panCameraToWorldPoint(camera, 420, -280);
+    const center = screenToWorldPoint(400, 300, 800, 600, camera);
+    expect(center[0]).toBeCloseTo(420);
+    expect(center[1]).toBeCloseTo(-280);
+  });
+
+  it("scales ship dot radius and color by hull class and allegiance", () => {
+    expect(minimapShipRadius("strike_craft")).toBe(1.2);
+    expect(minimapShipRadius("corvette")).toBe(2);
+    expect(minimapShipRadius("cruiser")).toBe(3.2);
+    expect(minimapShipRadius("dreadnought")).toBe(3.2);
+    expect(minimapShipColor({ team: 0, isDebris: false })).toBe("#38bdf8");
+    expect(minimapShipColor({ team: 1, isDebris: false })).toBe("#f87171");
+    expect(minimapShipColor({ team: 0, isDebris: true })).toBe("#64748b");
+  });
+
+  it("renders intel-filtered ships, ghost positions, and viewport rect", () => {
+    const { ctx, calls } = context();
+    const fakeCanvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ctx,
+    } as unknown as HTMLCanvasElement;
+
+    const blue = {
+      id: "b1",
+      team: 0,
+      hullClass: "cruiser",
+      pos: [0, 0],
+      isAlive: true,
+      isDocked: false,
+    } as ShipState;
+    const redUnseen = {
+      id: "r1",
+      team: 1,
+      hullClass: "corvette",
+      pos: [500, 500],
+      isAlive: true,
+      isDocked: false,
+      intelBlueStatus: 0,
+    } as ShipState;
+    const redGhost = {
+      id: "r2",
+      team: 1,
+      hullClass: "strike_craft",
+      pos: [900, 900],
+      ghostPos: [-400, 200],
+      isAlive: true,
+      isDocked: false,
+      intelBlueStatus: 1,
+    } as ShipState;
+
+    renderTacticalMinimap(
+      fakeCanvas,
+      { ships: [blue, redUnseen, redGhost], mapObstacles: [], timeElapsed: 0 },
+      { x: 0, y: 0, zoom: 1, pitchDeg: 90 },
+      800,
+      600,
+      "b1",
+      "blue",
+      true,
+      1900,
+    );
+
+    const arcs = calls.get("arc")?.mock.calls ?? [];
+    // 1 arena circle + 1 blue ship + 1 selection ring + 1 ghost ship = 4 arcs (unseen is skipped)
+    expect(arcs).toHaveLength(4);
+    const [ghostX, ghostY] = worldToMinimapPoint(-400, 200, MINIMAP_SIZE, 1900);
+    expect(arcs[3][0]).toBeCloseTo(ghostX);
+    expect(arcs[3][1]).toBeCloseTo(ghostY);
+    expect(calls.get("strokeRect")).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,7 +2,7 @@
 
 import type { MapObstacle } from "../engine/battleMaps";
 import { spaceAudio } from "../engine/audioEngine";
-import { ARENA_RADIUS } from "../engine/flightControl";
+import { activeArenaRadius } from "../engine/flightControl";
 import { HARMONIC_RANGE } from "../engine/harmonicShieldSystem";
 import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import type { ClientCombatSimulation } from "../engine/simulation";
@@ -171,7 +171,8 @@ export function renderTacticalFrame(
   ctx.scale(camera.zoom, camera.zoom * verticalScale);
   const viewport = worldViewport(width, height / verticalScale, camera);
 
-  drawTacticalGrid(ctx, sim.timeElapsed, camera.pitchDeg);
+  const safeRadius = activeArenaRadius(sim.timeElapsed);
+  drawTacticalGrid(ctx, sim.timeElapsed, camera.pitchDeg, safeRadius);
   const selectedTender = sim.ships.find(
     (ship) =>
       ship.id === selectedShipId &&
@@ -293,7 +294,7 @@ export function renderTacticalFrame(
       camera.zoom,
       ghost,
     );
-    if (!ghost && ship.isAlive && Math.hypot(...ship.pos) > ARENA_RADIUS) {
+    if (!ghost && ship.isAlive && Math.hypot(...ship.pos) > safeRadius) {
       drawRadiationWarning(ctx, ship, sim.timeElapsed, verticalScale);
     }
     ctx.restore();
@@ -330,6 +331,6 @@ export function renderTacticalFrame(
 
   const [minX, minY] = screenToWorldPoint(0, 0, width, height, camera);
   const [maxX, maxY] = screenToWorldPoint(width, height, width, height, camera);
-  drawRadiationInterference(ctx, { minX, maxX, minY, maxY }, camera.zoom, sim.timeElapsed);
+  drawRadiationInterference(ctx, { minX, maxX, minY, maxY }, camera.zoom, sim.timeElapsed, safeRadius);
   ctx.restore();
 }
