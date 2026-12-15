@@ -703,11 +703,12 @@ async function main(): Promise<void> {
     } else throw new Error(`Unknown option: ${args[i]}`);
   }
 
-  const passes = passesOverride ?? (saveBaselinePath || checkBaselinePath ? 3 : 1);
+  const isBaselineMode = Boolean(saveBaselinePath || checkBaselinePath);
+  const passes = passesOverride ?? (isBaselineMode ? 3 : 1);
   const selected = filter ? SCENARIOS.filter((s) => s.key === filter) : SCENARIOS;
 
   let results: MedianScenarioResult[];
-  if (selected.length > 1) {
+  if (selected.length > 1 && !isBaselineMode) {
     results = await Promise.all(selected.map((spec) => runScenarioInWorker(spec, passes)));
   } else {
     installModuleHooks();
