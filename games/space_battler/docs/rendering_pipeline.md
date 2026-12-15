@@ -8,7 +8,7 @@
 
 `glowSprites.ts` lazily creates a 64×64 radial gradient on an HTML canvas for each color. `drawGlowLine` rotates and stretches its middle slice along a segment and draws the two half-sprite caps at its ends; a zero-length segment makes a round glow. Beams, projectile effects and shield impacts can reuse these sprites instead of repeatedly rendering a blurred line. Other effects still use their own gradients or shadows.
 
-## Phase 2: pre-rendered hull sprites
+## Pre-rendered hull sprites
 
 The battlefield uses `ShipSpriteCache` for all eight static hulls; the preview retains procedural vectors and its lighting and offset lower hull. A cache instance takes a fixed bitmap size and a static-hull drawing callback; `get(hullClass, team)` lazily creates an `OffscreenCanvas` once per pair. Unsupported offscreen rendering retains the vector fallback. `shipRenderer.ts` bounds the instances to 32, keyed by hull, team, exact ship size, raster resolution and hardpoint layout (offsets, base radii and weapon types). Thus cached deck sockets follow the current loadout without baking turret aiming or firing into the sprite. Size-specific rasterization preserves fixed-width strokes. Sprites are centered with 1.6× hull-size padding plus four world units, at least three pixels per world unit; higher camera scales select power-of-two resolution tiers. Smooth rotation/scaling keeps heading and world size unchanged. `clear()` invalidates an instance when its drawing implementation or palette changes.
 
@@ -23,6 +23,6 @@ The static drawing path excludes carrier recess lights, tender lights, the alien
 
 ### Fidelity and memory budget
 
-Choose sprite resolution and transparent padding to include the full hull, strokes and shadows without clipping. Rasterize at a representative scale and compare at the maximum supported zoom; fixed-width strokes and per-ship size variation may require size-specific keys or a vector fallback rather than scaling one bitmap. Avoid caching a preview's dynamic lighting as a static battle hull. Smooth bitmap rotation and scaling can soften fine details, so only enable a class after visual comparison.
+Choose sprite resolution and transparent padding to include the full hull, strokes and shadows without clipping. Rasterize at a representative scale and compare at the maximum supported zoom; fixed-width strokes and per-ship size variation may require size-specific keys or a vector fallback rather than scaling one bitmap. Smooth bitmap rotation and scaling can soften fine details, so only enable a class after visual comparison.
 
 An RGBA bitmap costs approximately `width × height × 4` bytes: 128×128 is 64 KiB and 256×256 is 256 KiB per hull/team entry, excluding browser overhead. For eight hull classes and two teams this is roughly 1 MiB or 4 MiB respectively; additional skins, resolutions or layout variants multiply that cost. Allocate lazily, clear obsolete caches, and budget for canvas/browser overhead and any future eviction policy before adding unbounded variants.
