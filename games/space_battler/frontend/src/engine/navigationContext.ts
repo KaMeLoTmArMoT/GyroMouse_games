@@ -1,5 +1,6 @@
 import type { ShipState, TurretMountState, Vector2 } from "../types/combat";
 import { compareById, vecDistanceSqCoords } from "./math2d";
+import { MediumSquadState } from "./mediumSquadSystem";
 import { ProjectileSpatialGrid } from "./projectileSpatialGrid";
 import { SeparationSpatialGrid } from "./separationSpatialGrid";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
@@ -210,6 +211,7 @@ export class NavigationNeighborhoodCache {
   readonly escortDecisions = new WeakMap<ShipState, CachedEscortDecision>();
   readonly capitalIntentDecisions = new WeakMap<ShipState, CachedCapitalIntentDecision>();
   readonly safeRallyCache = new Map<string, CachedSafeRally>();
+  readonly mediumSquads = new MediumSquadState();
   reusableContext?: NavigationContext;
   tick = 0;
   fleetSignature = 0;
@@ -250,7 +252,44 @@ export class NavigationNeighborhoodCache {
 type AssignmentCounts = Map<number, Map<number, Map<string, number>>>;
 type WingCenters = Map<number, Map<string, { pos: Vector2; count: number }>>;
 
+export const EW_JAM_RADIUS = 600;
+export const EW_JAM_RADIUS_SQ = EW_JAM_RADIUS * EW_JAM_RADIUS;
+
+export function isJammedByEnemyEw(
+  x: number,
+  y: number,
+  team: number,
+  navContext?: NavigationContext,
+): boolean {
+  if (!navContext || navContext.ewCount === 0) return false;
+  const enemyTeam: 0 | 1 | null = team === 0 ? 1 : team === 1 ? 0 : null;
+  if (enemyTeam === null) return false;
+  const jammers = navContext.ewByTeam[enemyTeam];
+  for (let i = 0; i < jammers.length; i++) {
+    const j = jammers[i];
+    const dx = x - j.pos[0];
+    const dy = y - j.pos[1];
+    if (dx * dx + dy * dy <= EW_JAM_RADIUS_SQ) return true;
+  }
+  return false;
+}
+
+export function isInAlliedEwAura(ship: ShipState, navContext?: NavigationContext): boolean {
+  if (!navContext || navContext.ewCount === 0) return false;
+  if (ship.team !== 0 && ship.team !== 1) return false;
+  const jammers = navContext.ewByTeam[ship.team];
+  for (let i = 0; i < jammers.length; i++) {
+    const j = jammers[i];
+    const dx = ship.pos[0] - j.pos[0];
+    const dy = ship.pos[1] - j.pos[1];
+    if (dx * dx + dy * dy <= EW_JAM_RADIUS_SQ) return true;
+  }
+  return false;
+}
+
 export class NavigationContext {
+  readonly ewByTeam: readonly [ShipState[], ShipState[]] = [[], []];
+  ewCount = 0;
   readonly byId = new Map<string, ShipState>();
   readonly teams = new Map<number, ShipState[]>();
   readonly teamEnemies = new Map<number, ShipState[]>();
@@ -275,6 +314,7 @@ export class NavigationContext {
   activeWrecks!: ShipState[];
   separationGrid!: SeparationSpatialGrid;
   projectileGrid!: ProjectileSpatialGrid;
+  mediumSquads!: MediumSquadState;
   tick!: number;
   tickEpoch = 0;
   fleetSignature!: number;
@@ -349,6 +389,9 @@ export class NavigationContext {
     this.clearShipArrayMap(this.pointDefenseEnemiesByTeam);
     this.clearShipArrayMap(this.teamEnemyCapitals);
     this.aliveCapitals.length = 0;
+    this.ewByTeam[0].length = 0;
+    this.ewByTeam[1].length = 0;
+    this.ewCount = 0;
     this.clearShipArrayMap(this.capitalsByTeam);
     this.clearShipArrayMap(this.hulls);
     for (const inner of this.flakFearByTeam.values()) inner.clear();
@@ -382,6 +425,7 @@ export class NavigationContext {
     this.separationGrid.rebuild(ships);
     this.projectileGrid = resolvedCache.projectileGrid;
     this.projectileGrid.clear();
+    this.mediumSquads = resolvedCache.mediumSquads.update(ships);
     if (activeWrecks) {
       this.activeWrecks = activeWrecks;
       for (let i = 0; i < activeWrecks.length; i++) {
@@ -415,6 +459,14 @@ export class NavigationContext {
       }
       if (ship.isDebris && !activeWrecks) this.activeWrecks.push(ship);
       if (!ship.isDebris) {
+        if (
+          ship.hullClass === "ew_frigate" &&
+          !ship.isDocked &&
+          (ship.team === 0 || ship.team === 1)
+        ) {
+          this.ewByTeam[ship.team].push(ship);
+          this.ewCount++;
+        }
         if (ship.hullClass === "corvette") this.corvettes.push(ship);
         if (isCapitalShip(ship) || ship.hullClass === "corvette") {
           let anchors = this.anchorsByTeam.get(ship.team);
@@ -809,8 +861,10 @@ export function distanceSquared(a: ShipState, b: ShipState): number {
 // Stock doctrine horizons are calibration points, not caps on refitted/scaled hulls.
 const SUPPORT_HORIZONS: Record<ShipState["hullClass"], number> = {
   strike_craft: 400,
+  scout: 400,
   corvette: 400,
   missile_frigate: 500,
+  ew_frigate: 600,
   cruiser: 500,
   battleship: 600,
   dreadnought: 600,

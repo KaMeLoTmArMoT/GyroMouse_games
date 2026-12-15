@@ -21,6 +21,7 @@ import {
   missileObstacleCoverVelocity,
   obstacleFlankingVelocity,
   rescueRouteRisk,
+  scoutVelocity,
   separation,
   spinalEscape,
   supportVelocity,
@@ -30,6 +31,7 @@ import {
 import type { RangePhase } from "./flightCycles";
 import { hostileFlakThreats, isCombatAlive } from "./flightThreats";
 import { HARMONIC_RANGE } from "./harmonicShieldSystem";
+import { blendMediumSquadVelocity } from "./mediumSquadSystem";
 import {
   clamp,
   compareById,
@@ -41,6 +43,7 @@ import {
   vecSub,
 } from "./math2d";
 import {
+  isJammedByEnemyEw,
   type NavigationContext,
   navigationContext,
   navigationSpatialScale,
@@ -212,6 +215,25 @@ export function findNavigationTarget(
     return target;
   }
   const context = navContext ?? navigationContext(aliveShips);
+  const squadMember = context?.mediumSquads.get(ship);
+  if (squadMember && squadMember.slotIndex > 0) {
+    const leader = squadMember.leader;
+    if (
+      isCombatAlive(leader) &&
+      context?.byId.get(leader.id) === leader &&
+      leader.navigationTargetId
+    ) {
+      const leaderTarget = context.byId.get(leader.navigationTargetId);
+      if (
+        leaderTarget &&
+        isCombatAlive(leaderTarget) &&
+        (leaderTarget.team === ship.team || !teamIntel || teamIntel.isKnown(ship.team, leaderTarget)) &&
+        withinPursuitTheater(ship, leaderTarget, aliveShips)
+      ) {
+        return leaderTarget;
+      }
+    }
+  }
   if (context?.persistentCache) {
     const cached = context.cache.nonFighterTargets.get(ship);
     const refreshTick =
@@ -669,6 +691,40 @@ export function updateShipNavigation(
       ship.maxSpeed * thrustMultiplier,
     );
     targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+  } else if (ship.hullClass === "ew_frigate") {
+    thrusterVelocity = limitVelocity(
+      vecAdd(supportVelocity(ship, aliveShips, undefined), separation(ship, aliveShips)),
+      ship.maxSpeed,
+    );
+    targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+  } else if (ship.hullClass === "scout") {
+    let clusterPos: Vector2 | undefined;
+    if (
+      !target &&
+      context.intelEnabled &&
+      context.teamIntel &&
+      context.teamIntel.getCoarseClusterPos(
+        ship.team,
+        context.tickCount ?? 0,
+        aliveShips,
+        coarseClusterScratch,
+      )
+    ) {
+      clusterPos = coarseClusterScratch;
+    }
+    const scoutVel = scoutVelocity(
+      ship,
+      target ?? undefined,
+      aliveShips,
+      activeArenaRadius(context.timeElapsed),
+      clusterPos,
+    );
+    const avoid = vecAdd(
+      separation(ship, aliveShips),
+      spinalEscape(ship, aliveShips, context.projectiles, context.timeElapsed),
+    );
+    thrusterVelocity = limitVelocity(vecAdd(scoutVel, avoid), ship.maxSpeed);
+    targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
   } else if (ship.hullClass === "corvette") {
     let orbit = escortVelocity(ship, target, aliveShips);
     if (
@@ -694,6 +750,8 @@ export function updateShipNavigation(
       }
     }
     const sep = separation(ship, aliveShips);
+    const squadCtx = navContext ?? navigationContext(aliveShips);
+    orbit = blendMediumSquadVelocity(ship, orbit, sep, squadCtx?.mediumSquads, squadCtx?.byId);
     const sepMag = Math.hypot(sep[0], sep[1]);
     if (sepMag > 1e-6) {
       const sx = sep[0] / sepMag;
@@ -747,6 +805,21 @@ export function updateShipNavigation(
     );
     targetHeading = intent.heading;
     thrusterVelocity = intent.velocity;
+    if (ship.hullClass === "missile_frigate" && thrusterVelocity) {
+      const squadCtx = navContext ?? navigationContext(aliveShips);
+      const sep = separation(ship, aliveShips);
+      const blended = blendMediumSquadVelocity(
+        ship,
+        thrusterVelocity,
+        sep,
+        squadCtx?.mediumSquads,
+        squadCtx?.byId,
+      );
+      if (blended !== thrusterVelocity) {
+        thrusterVelocity = limitVelocity(blended, ship.maxSpeed);
+        targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+      }
+    }
     rangePhase = intent.rangePhase;
     evadingOrdnance = intent.evadingOrdnance ?? false;
     // Translational escape must not be clipped by the focused target's bow-ingress envelope.
@@ -975,7 +1048,12 @@ export function updateShipNavigation(
     thrusterVelocity = mapVelocity;
     targetHeading = Math.atan2(mapVelocity[1], mapVelocity[0]);
   }
-  const maxTurnRate = ship.turnRate * thrustMultiplier;
+  const ewTurnMult =
+    ship.hullClass === "strike_craft" &&
+    isJammedByEnemyEw(ship.pos[0], ship.pos[1], ship.team, navContext ?? navigationContext(aliveShips))
+      ? 0.8
+      : 1;
+  const maxTurnRate = ship.turnRate * thrustMultiplier * ewTurnMult;
   const angleDiff = normalizeAngle(targetHeading - ship.heading);
   let turnStep: number;
   const currentRate = ship.angularVelocity ?? 0;
@@ -1003,7 +1081,8 @@ export function updateShipNavigation(
   if (thrusterVelocity)
     desiredSpeed = thrusterVelocity[0] * forwardX + thrusterVelocity[1] * forwardY;
   desiredSpeed = Math.max(desiredSpeed, -ship.maxSpeed * 0.35);
-  const lateralDamping = ship.hullClass === "strike_craft" ? 2.5 : 5.0;
+  const lateralDamping =
+    ship.hullClass === "scout" ? 10.0 : ship.hullClass === "strike_craft" ? 2.5 : 5.0;
   const newLateralSpeed = thrusterVelocity
     ? currentLateralSpeed +
       clamp(
@@ -1012,7 +1091,9 @@ export function updateShipNavigation(
         110 * thrustMultiplier * dt,
       )
     : currentLateralSpeed * Math.max(0, 1 - dt * lateralDamping);
-  const forwardAccel = (ship.hullClass === "strike_craft" ? 240.0 : 110.0) * thrustMultiplier;
+  const forwardAccel =
+    (ship.hullClass === "scout" ? 280.0 : ship.hullClass === "strike_craft" ? 240.0 : 110.0) *
+    thrustMultiplier;
   const speedError = desiredSpeed - currentForwardSpeed;
   const forwardStep = clamp(speedError, -forwardAccel * dt, forwardAccel * dt);
   const newForwardSpeed = currentForwardSpeed + forwardStep;
@@ -1069,7 +1150,16 @@ export function updateShipNavigation(
       }
     }
   }
-  if (
+  if (ship.hullClass === "scout") {
+    const controlledVelocity = clampLateralVelocity(
+      ship,
+      [controlledX, controlledY],
+      0.25,
+      "engage",
+    );
+    controlledX = controlledVelocity[0];
+    controlledY = controlledVelocity[1];
+  } else if (
     rangePhase &&
     !evadingOrdnance &&
     !maintainingStandoff &&

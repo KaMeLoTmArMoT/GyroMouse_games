@@ -29,11 +29,14 @@ function shipMass(hull: ShipState["hullClass"]): number {
     case "cruiser":
       return 30;
     case "missile_frigate":
+    case "ew_frigate":
       return 15;
     case "tender":
       return 20;
     case "corvette":
       return 8;
+    case "scout":
+      return 3;
     default:
       return 1;
   }

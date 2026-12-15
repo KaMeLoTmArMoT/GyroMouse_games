@@ -842,3 +842,119 @@ export function fleetReturnVelocity(ship: ShipState, ships: ShipState[]): Vector
   );
   return limitVelocity(formationVelocity(ship, anchor, station), ship.maxSpeed);
 }
+
+/**
+ * Wide perimeter flank orbit & friendly-scout dispersion.
+ * Orbits enemy cluster at ~780u standoff (within 700-850u), spreads away from
+ * friendly scouts, and stays inside safeRadius * 0.85.
+ */
+export function scoutVelocity(
+  ship: ShipState,
+  target: ShipState | undefined,
+  ships: ShipState[],
+  safeRadius: number,
+  clusterPos?: Vector2,
+): Vector2 {
+  const doctrine = SHIP_DOCTRINES.scout.flight;
+  const standoff = doctrine.kind === "recon" ? doctrine.standoffDistance : 780;
+  const context = navigationContext(ships);
+
+  let centerX = 0;
+  let centerY = 0;
+  let hasCenter = false;
+
+  if (clusterPos) {
+    centerX = clusterPos[0];
+    centerY = clusterPos[1];
+    hasCenter = true;
+  } else {
+    const enemies = context?.teamEnemies.get(ship.team) ?? ships;
+    let sumX = 0;
+    let sumY = 0;
+    let enemyCount = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (!isCombatAlive(e) || e.team === ship.team) continue;
+      sumX += e.pos[0];
+      sumY += e.pos[1];
+      enemyCount++;
+    }
+    if (enemyCount > 0) {
+      centerX = sumX / enemyCount;
+      centerY = sumY / enemyCount;
+      hasCenter = true;
+    } else if (target && isCombatAlive(target)) {
+      centerX = target.pos[0];
+      centerY = target.pos[1];
+      hasCenter = true;
+    }
+  }
+
+  // Spread away from friendly scouts to cover separate perimeter sectors.
+  let dispX = 0;
+  let dispY = 0;
+  const allies = context?.teams.get(ship.team) ?? ships;
+  const dispersionRadius = 520;
+  for (let i = 0; i < allies.length; i++) {
+    const peer = allies[i];
+    if (!isCombatAlive(peer) || peer.team !== ship.team || peer.id === ship.id || peer.hullClass !== "scout")
+      continue;
+    const dx = ship.pos[0] - peer.pos[0];
+    const dy = ship.pos[1] - peer.pos[1];
+    const distSq = dx * dx + dy * dy;
+    if (distSq < dispersionRadius * dispersionRadius && distSq > 1e-6) {
+      const dist = Math.sqrt(distSq);
+      const strength = (1 - dist / dispersionRadius) * ship.maxSpeed * 0.75;
+      dispX += (dx / dist) * strength;
+      dispY += (dy / dist) * strength;
+    }
+  }
+
+  const chirality = (shipPhaseHash(ship.id) & 1) === 0 ? 1 : -1;
+  let vx = 0;
+  let vy = 0;
+
+  if (hasCenter) {
+    const dx = ship.pos[0] - centerX;
+    const dy = ship.pos[1] - centerY;
+    const dist = Math.hypot(dx, dy);
+    const outX = dist > 1e-6 ? dx / dist : chirality;
+    const outY = dist > 1e-6 ? dy / dist : 0;
+    const tanX = -outY * chirality;
+    const tanY = outX * chirality;
+    const radialWeight = clamp((standoff - dist) / 220, -1, 1);
+    const tangentSpeed = ship.maxSpeed * 0.85;
+    const radialSpeed = ship.maxSpeed * 0.65 * radialWeight;
+    vx = tanX * tangentSpeed + outX * radialSpeed + dispX;
+    vy = tanY * tangentSpeed + outY * radialSpeed + dispY;
+  } else {
+    // No enemy contacts: patrol an outer ring inside safeRadius * 0.85.
+    const posDist = Math.hypot(ship.pos[0], ship.pos[1]);
+    const patrolRadius = safeRadius * 0.65;
+    const outX = posDist > 1e-6 ? ship.pos[0] / posDist : chirality;
+    const outY = posDist > 1e-6 ? ship.pos[1] / posDist : 0;
+    const tanX = -outY * chirality;
+    const tanY = outX * chirality;
+    const radialWeight = clamp((patrolRadius - posDist) / 250, -1, 1);
+    vx = tanX * ship.maxSpeed * 0.75 + outX * ship.maxSpeed * 0.5 * radialWeight + dispX;
+    vy = tanY * ship.maxSpeed * 0.75 + outY * ship.maxSpeed * 0.5 * radialWeight + dispY;
+  }
+
+  // Keep scout inside safeRadius * 0.85 perimeter.
+  const perimeterLimit = safeRadius * 0.85;
+  const posDist = Math.hypot(ship.pos[0], ship.pos[1]);
+  if (posDist > perimeterLimit * 0.9 && posDist > 1e-6) {
+    const inX = -ship.pos[0] / posDist;
+    const inY = -ship.pos[1] / posDist;
+    const boundaryT = clamp((posDist - perimeterLimit * 0.9) / (perimeterLimit * 0.1), 0, 1.5);
+    const outwardDot = -(vx * inX + vy * inY);
+    if (outwardDot > 0) {
+      vx += inX * outwardDot * clamp(boundaryT, 0, 1);
+      vy += inY * outwardDot * clamp(boundaryT, 0, 1);
+    }
+    vx += inX * ship.maxSpeed * 0.65 * boundaryT;
+    vy += inY * ship.maxSpeed * 0.65 * boundaryT;
+  }
+
+  return limitVelocity([vx, vy], ship.maxSpeed);
+}

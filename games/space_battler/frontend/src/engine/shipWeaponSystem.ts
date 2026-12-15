@@ -81,6 +81,7 @@ export class ShipWeaponSystem {
     dt: number,
     ship: ShipState,
     targetPos: Vector2 | null,
+    ewJammed = false,
   ): boolean {
     if (!targetPos) return false;
     const rotatedOffset = rotatePoint(turret.offset, ship.heading);
@@ -88,7 +89,7 @@ export class ShipWeaponSystem {
     const toTarget = vecSub(targetPos, turretWorldPos);
     const desiredWorldAngle = Math.atan2(toTarget[1], toTarget[0]);
     const desiredLocal = normalizeAngle(desiredWorldAngle - ship.heading);
-    slewTurret(turret, desiredLocal, dt);
+    slewTurret(turret, desiredLocal, ewJammed ? dt * 0.8 : dt);
     const isInArc = inMountArc(ship, turret, targetPos);
     const alignTolerance = turret.isSpinalGimbal ? 0.08 : 0.15;
     const isAligned =
@@ -102,6 +103,7 @@ export class ShipWeaponSystem {
     targetPos: Vector2,
     targetShip: ShipState | null,
     targetMissile: ProjectileState | null = null,
+    ewJammed = false,
   ): void {
     const context = this.context;
     const spawnPos = mountPosition(ship, turret);
@@ -174,8 +176,12 @@ export class ShipWeaponSystem {
         ? (([5, -5, 30, -30][tubeIndex] ?? 0) * Math.PI) / 180
         : 0;
     const flakSpread = turret.weapon.flak ? Math.sin(this.projectileCounter * 12.9898) * 0.035 : 0;
+    const ewSpread =
+      ewJammed && ship.hullClass === "strike_craft"
+        ? Math.sin(this.projectileCounter * 12.9898) * 0.08
+        : 0;
     const velocity = vecScale(
-      rotatePoint(toTarget, launchSpread + flakSpread),
+      rotatePoint(toTarget, launchSpread + flakSpread + ewSpread),
       turret.weapon.projectileSpeed,
     );
     const lifetime = projectileLifetime(turret.weapon);

@@ -104,8 +104,10 @@ export const WORKER_HULL_CLASSES = [
   "dreadnought",
   "cruiser",
   "missile_frigate",
+  "ew_frigate",
   "tender",
   "corvette",
+  "scout",
   "strike_craft",
 ] as const;
 const HULL_INDEX: Record<HullClass, number> = {
@@ -114,9 +116,11 @@ const HULL_INDEX: Record<HullClass, number> = {
   dreadnought: 2,
   cruiser: 3,
   missile_frigate: 4,
-  tender: 5,
-  corvette: 6,
-  strike_craft: 7,
+  ew_frigate: 5,
+  tender: 6,
+  corvette: 7,
+  scout: 8,
+  strike_craft: 9,
 };
 export const WORKER_WEAPON_TYPES = [
   "beam_laser",

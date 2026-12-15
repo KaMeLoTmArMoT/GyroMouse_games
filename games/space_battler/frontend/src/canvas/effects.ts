@@ -21,6 +21,10 @@ const NOZZLE_TABLE: Record<HullClass, { blue: readonly Vector2[]; red: readonly 
     blue: [[-0.82, -0.25], [-0.82, 0.25]],
     red: [[-0.82, -0.25], [-0.82, 0.25]],
   },
+  ew_frigate: {
+    blue: [[-0.82, -0.25], [-0.82, 0.25]],
+    red: [[-0.82, -0.25], [-0.82, 0.25]],
+  },
   tender: {
     blue: [[-0.82, -0.25], [-0.82, 0.25]],
     red: [[-0.82, -0.25], [-0.82, 0.25]],
@@ -28,6 +32,10 @@ const NOZZLE_TABLE: Record<HullClass, { blue: readonly Vector2[]; red: readonly 
   strike_craft: {
     blue: [[-0.59, -0.32], [-0.59, 0.32]],
     red: [[-0.43, -0.27], [-0.43, 0.27]],
+  },
+  scout: {
+    blue: [[-0.86, -0.16], [-0.86, 0.16]],
+    red: [[-0.78, -0.18], [-0.78, 0.18]],
   },
   corvette: {
     blue: [[-0.65, -0.32], [-0.65, 0.32]],
@@ -171,8 +179,10 @@ function compactInPlace<T>(items: T[], keep: (item: T) => boolean, freePool?: T[
 
 const EXPLOSION_PROFILES = {
   strike_craft: { particles: 10, shards: 2, duration: 0.4, cores: 1 },
+  scout: { particles: 16, shards: 4, duration: 0.55, cores: 1 },
   corvette: { particles: 25, shards: 6, duration: 0.7, cores: 1 },
   missile_frigate: { particles: 35, shards: 8, duration: 0.9, cores: 2 },
+  ew_frigate: { particles: 35, shards: 8, duration: 0.9, cores: 2 },
   tender: { particles: 35, shards: 8, duration: 0.9, cores: 2 },
   cruiser: { particles: 60, shards: 14, duration: 1.4, cores: 3 },
   battleship: { particles: 80, shards: 30, duration: 1.8, cores: 3 },

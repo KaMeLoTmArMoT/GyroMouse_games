@@ -8,8 +8,10 @@ const CLASS_NAMES: Record<HullClass, string> = {
   battleship: "Battleship",
   cruiser: "Cruiser",
   missile_frigate: "Missile Frigate",
+  ew_frigate: "EW Frigate",
   tender: "Tender",
   corvette: "Corvette",
+  scout: "Scout",
   strike_craft: "Strike Craft",
 };
 

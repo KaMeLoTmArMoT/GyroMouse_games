@@ -2,6 +2,11 @@ import type { ProjectileState, ShipState, Vector2, WeaponDefinition } from "../t
 import { ARENA_RADIUS } from "./arenaBoundary";
 import { circleContactFraction, type MapObstacle, mapObstacleHitFraction } from "./battleMaps";
 import { guidedObstacleAvoidanceAngle, sweptHit } from "./fireControl";
+import {
+  EW_JAM_RADIUS_SQ,
+  isJammedByEnemyEw,
+  navigationContext,
+} from "./navigationContext";
 import { clamp, normalizeAngle, vecAdd, vecScale, vecSub } from "./math2d";
 import { activeShieldRadius, shieldEnvelopeRadius } from "./shieldGeometry";
 import { isHeavyTorpedo, pointDefenseMode } from "./shipProfiles";
@@ -220,6 +225,16 @@ export class ProjectileEngine {
     tick?: number,
   ): void {
     const shipCount = aliveShips.length;
+    const navCtx = navigationContext(aliveShips);
+    let fallbackEw: ShipState[] | undefined;
+    if (!navCtx) {
+      for (let i = 0; i < shipCount; i++) {
+        const s = aliveShips[i];
+        if (s.hullClass === "ew_frigate" && s.isAlive && !s.isDocked && !s.isDebris) {
+          (fallbackEw ??= []).push(s);
+        }
+      }
+    }
     const hotLoops = this.hotLoops;
     hotLoops.ensureCapacity(shipCount);
     const shipSweeps = hotLoops.shipSweeps;
@@ -281,7 +296,22 @@ export class ProjectileEngine {
             }
           }
         }
-        if (!target) {
+        let jammed = false;
+        if (navCtx) {
+          jammed = isJammedByEnemyEw(p.pos[0], p.pos[1], p.ownerTeam, navCtx);
+        } else if (fallbackEw) {
+          for (let e = 0; e < fallbackEw.length; e++) {
+            const j = fallbackEw[e];
+            if (j.team === p.ownerTeam) continue;
+            const jdx = p.pos[0] - j.pos[0];
+            const jdy = p.pos[1] - j.pos[1];
+            if (jdx * jdx + jdy * jdy <= EW_JAM_RADIUS_SQ) {
+              jammed = true;
+              break;
+            }
+          }
+        }
+        if (!target && !jammed) {
           target = this.reacquireMissileTarget(
             p,
             currentAngle,
@@ -299,7 +329,7 @@ export class ProjectileEngine {
           const desiredAngle =
             toTarget && distance > 10 ? Math.atan2(toTarget[1], toTarget[0]) : currentAngle;
           const heavy = isHeavyTorpedo(p);
-          const turnRate = heavy ? 0.8 : 2.5;
+          const turnRate = (heavy ? 0.8 : 2.5) * (jammed ? 0.7 : 1);
           const avoidance = mapObstacles
             ? guidedObstacleAvoidanceAngle(
                 p.pos,

@@ -15,7 +15,7 @@ import {
   vecDot,
   vecSub,
 } from "./math2d";
-import { navigationContext } from "./navigationContext";
+import { isJammedByEnemyEw, navigationContext } from "./navigationContext";
 import {
   isHeavyTorpedo,
   pointDefenseMode,
@@ -262,6 +262,8 @@ function missileCapacity(target: ShipState): number {
   switch (target.hullClass) {
     case "strike_craft":
       return 2;
+    case "scout":
+      return 3;
     case "corvette":
       return 6;
     case "cruiser":
@@ -955,7 +957,13 @@ export function acquireMountTarget(
     cosHalf = Math.cos(halfArc);
     cosHalfSq = cosHalf * cosHalf;
   }
-  const trackingSpeed = Math.max(0.01, turret.trackingSpeed);
+  const navCtx = navigationContext(ships);
+  const ewTrackingMult =
+    ship.hullClass === "strike_craft" &&
+    isJammedByEnemyEw(ship.pos[0], ship.pos[1], ship.team, navCtx)
+      ? 0.8
+      : 1;
+  const trackingSpeed = Math.max(0.01, turret.trackingSpeed * ewTrackingMult);
   const guided = weapon.weaponType === "missile";
   const turnRadius = weapon.projectileSpeed / (projectileMaxHp(weapon) >= 120 ? 0.8 : 2.5);
   const launchSpread =
@@ -997,8 +1005,6 @@ export function acquireMountTarget(
     weapon.projectileSpeed > 0 &&
     (ship.hullClass !== "strike_craft" || guided || weapon.range >= 600);
   const currentTick = tick ?? 0;
-
-  const navCtx = navigationContext(ships);
   if (
     ship.hullClass === "strike_craft" &&
     !guided &&

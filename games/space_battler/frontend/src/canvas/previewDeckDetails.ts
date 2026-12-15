@@ -147,6 +147,7 @@ export function previewDeckDetails(ship: ShipState): DeckDetail[] {
       );
       break;
     case "missile_frigate":
+    case "ew_frigate":
       add(
         [
           [0.44, -0.07],
@@ -167,6 +168,29 @@ export function previewDeckDetails(ship: ShipState): DeckDetail[] {
           [0.25, 0.3],
           [0.12, 0.34],
           [-0.46, 0.36],
+        ],
+        0.025,
+      );
+      break;
+    case "scout":
+      add(
+        [
+          [0.2, -0.06],
+          [0.65, -0.03],
+          [0.82, 0],
+          [0.65, 0.03],
+          [0.2, 0.06],
+          [0.1, 0],
+        ],
+        0.035,
+        true,
+      );
+      paired(
+        [
+          [-0.55, 0.18],
+          [0.05, 0.11],
+          [0.15, 0.15],
+          [-0.45, 0.26],
         ],
         0.025,
       );

@@ -6,8 +6,10 @@ const FLEET_POWER: Record<HullClass, number> = {
   carrier: 70,
   cruiser: 40,
   tender: 30,
+  ew_frigate: 25,
   missile_frigate: 25,
   corvette: 15,
+  scout: 8,
   strike_craft: 4,
 };
 

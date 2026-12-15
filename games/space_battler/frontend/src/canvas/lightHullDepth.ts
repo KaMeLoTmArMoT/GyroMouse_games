@@ -3,8 +3,10 @@ import type { ShipState, Vector2 } from "../types/combat";
 export function isLightHull(ship: ShipState): boolean {
   return (
     ship.hullClass === "strike_craft" ||
+    ship.hullClass === "scout" ||
     ship.hullClass === "corvette" ||
-    ship.hullClass === "missile_frigate"
+    ship.hullClass === "missile_frigate" ||
+    ship.hullClass === "ew_frigate"
   );
 }
 
@@ -27,6 +29,23 @@ export function traceLightHull(ctx: CanvasRenderingContext2D, ship: ShipState): 
     ctx.lineTo(-s * 0.85, 0);
     ctx.lineTo(-s * 0.5, s * 0.2);
     ctx.lineTo(-s * 0.7, s * 0.55);
+  } else if (ship.hullClass === "scout" && alien) {
+    // Sleek recon needle/dart with swept sensor fins.
+    ctx.moveTo(s * 1.32, 0);
+    ctx.quadraticCurveTo(s * 0.35, -s * 0.22, -s * 0.88, -s * 0.42);
+    ctx.quadraticCurveTo(-s * 0.55, -s * 0.15, -s * 0.72, 0);
+    ctx.quadraticCurveTo(-s * 0.55, s * 0.15, -s * 0.88, s * 0.42);
+    ctx.quadraticCurveTo(s * 0.35, s * 0.22, s * 1.32, 0);
+  } else if (ship.hullClass === "scout") {
+    // Sharp Terran recon needle/dart hull.
+    ctx.moveTo(s * 1.35, 0);
+    ctx.lineTo(s * 0.28, -s * 0.18);
+    ctx.lineTo(-s * 0.78, -s * 0.44);
+    ctx.lineTo(-s * 0.92, -s * 0.22);
+    ctx.lineTo(-s * 0.74, 0);
+    ctx.lineTo(-s * 0.92, s * 0.22);
+    ctx.lineTo(-s * 0.78, s * 0.44);
+    ctx.lineTo(s * 0.28, s * 0.18);
   } else if (ship.hullClass === "corvette" && alien) {
     ctx.moveTo(s * 1.15, 0);
     ctx.quadraticCurveTo(s * 0.25, -s * 0.7916, -s * 0.75, -s * 0.548);

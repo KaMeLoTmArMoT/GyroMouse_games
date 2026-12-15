@@ -30,6 +30,7 @@ export {
   fleetReturnVelocity,
   orbitVelocity,
   rescueRouteRisk,
+  scoutVelocity,
   supportVelocity,
   tenderRescueTarget,
   withinPursuitTheater,

@@ -111,9 +111,11 @@ export const HULL_SIZE_ORDER: Record<HullClass, number> = {
   battleship: 2,
   cruiser: 3,
   tender: 4,
-  missile_frigate: 5,
-  corvette: 6,
-  strike_craft: 7,
+  ew_frigate: 5,
+  missile_frigate: 6,
+  corvette: 7,
+  scout: 8,
+  strike_craft: 9,
 };
 
 export const HULL_SPECS = Object.fromEntries(
@@ -206,8 +208,10 @@ export function computeFleetCounts(slots: FleetSlot[], selectedGroup: number) {
       dreadnought: { total: 0, group: 0 },
       cruiser: { total: 0, group: 0 },
       missile_frigate: { total: 0, group: 0 },
+      ew_frigate: { total: 0, group: 0 },
       tender: { total: 0, group: 0 },
       corvette: { total: 0, group: 0 },
+      scout: { total: 0, group: 0 },
       strike_craft: { total: 0, group: 0 },
     },
   );

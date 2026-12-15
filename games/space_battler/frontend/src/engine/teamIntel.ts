@@ -1,6 +1,6 @@
 import type { HullClass, IntelView, ProjectileState, ShipState, Vector2, WeaponDefinition } from "../types/combat";
 import { type MapObstacle, mapObstacleHitFraction } from "./battleMaps";
-import type { NavigationContext } from "./navigationContext";
+import { isInAlliedEwAura, isJammedByEnemyEw, type NavigationContext } from "./navigationContext";
 import { isCapitalShip } from "./shieldGeometry";
 import { MAX_WORKER_SHIPS } from "./simulationWorkerProtocol";
 
@@ -78,6 +78,12 @@ export interface SensorProfile {
 const COS_45_DEG = Math.SQRT1_2;
 
 export const SENSOR_PROFILES: Record<HullClass, SensorProfile> = {
+  scout: {
+    radarRadius: 1150,
+    opticsRadius: 680,
+    opticsCosHalfAngle: COS_45_DEG,
+    signature: 0.65,
+  },
   strike_craft: {
     radarRadius: 550,
     opticsRadius: 850,
@@ -95,6 +101,12 @@ export const SENSOR_PROFILES: Record<HullClass, SensorProfile> = {
     opticsRadius: 1250,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 1.2,
+  },
+  ew_frigate: {
+    radarRadius: 900,
+    opticsRadius: 520,
+    opticsCosHalfAngle: COS_45_DEG,
+    signature: 1.0,
   },
   tender: {
     radarRadius: 800,
@@ -192,6 +204,8 @@ function markSpotted(store: TeamIntelStore, slot: number, enemy: ShipState, tick
   store.lastSeenTick[slot] = tick;
 }
 
+const EW_GHOST_OFFSET = 120;
+
 function canDetect(
   observer: ShipState,
   hx: number,
@@ -199,13 +213,22 @@ function canDetect(
   profile: SensorProfile,
   enemy: ShipState,
   mapObstacles: readonly MapObstacle[],
+  navContext?: NavigationContext,
 ): boolean {
   const sig = SENSOR_PROFILES[enemy.hullClass].signature;
   const dx = enemy.pos[0] - observer.pos[0];
   const dy = enemy.pos[1] - observer.pos[1];
   const distSq = dx * dx + dy * dy;
 
-  const radarR = profile.radarRadius * sig;
+  const radarMultiplier = isJammedByEnemyEw(
+    observer.pos[0],
+    observer.pos[1],
+    observer.team,
+    navContext,
+  )
+    ? 0.55
+    : 1;
+  const radarR = profile.radarRadius * radarMultiplier * sig;
   if (distSq > radarR * radarR) {
     const opticsR = profile.opticsRadius * sig;
     if (distSq > opticsR * opticsR) return false;
@@ -240,6 +263,11 @@ export class TeamIntel {
   private readonly clusterValid = new Uint8Array(2);
   private readonly clusterX = new Float64Array(2);
   private readonly clusterY = new Float64Array(2);
+  private lastNavContext?: NavigationContext;
+
+  setNavContext(navContext?: NavigationContext): void {
+    this.lastNavContext = navContext;
+  }
 
   clear(): void {
     clearTeamStore(this.teams[0]);
@@ -248,6 +276,7 @@ export class TeamIntel {
     this.clusterBucket.fill(-1);
     this.clusterSector.fill(-1);
     this.clusterValid.fill(0);
+    this.lastNavContext = undefined;
   }
 
   update(
@@ -257,6 +286,7 @@ export class TeamIntel {
     navContext: NavigationContext,
     mapObstacles: readonly MapObstacle[],
   ): void {
+    this.lastNavContext = navContext;
     this.knownEnemyCounts[0] = 0;
     this.knownEnemyCounts[1] = 0;
     // Pass 1: O(N) TTL decay and ghost dead-reckoning over alive ships.
@@ -317,7 +347,7 @@ export class TeamIntel {
         if (store.status[enemySlot] === INTEL_SPOTTED && tick - store.lastSeenTick[enemySlot] <= 2) {
           continue;
         }
-        if (canDetect(ship, hx, hy, profile, enemy, mapObstacles)) {
+        if (canDetect(ship, hx, hy, profile, enemy, mapObstacles, navContext)) {
           if (store.status[enemySlot] === INTEL_UNSEEN) this.knownEnemyCounts[observerTeam]++;
           markSpotted(store, enemySlot, enemy, tick);
         }
@@ -333,7 +363,7 @@ export class TeamIntel {
         if (store.status[capSlot] === INTEL_SPOTTED && tick - store.lastSeenTick[capSlot] <= 2) {
           continue;
         }
-        if (canDetect(ship, hx, hy, profile, capital, mapObstacles)) {
+        if (canDetect(ship, hx, hy, profile, capital, mapObstacles, navContext)) {
           if (store.status[capSlot] === INTEL_UNSEEN) this.knownEnemyCounts[observerTeam]++;
           markSpotted(store, capSlot, capital, tick);
         }
@@ -449,8 +479,16 @@ export class TeamIntel {
     if (prevStatus === INTEL_SPOTTED) return;
     if (prevStatus === INTEL_UNSEEN) this.knownEnemyCounts[observerTeam]++;
     store.status[slot] = INTEL_GHOST;
-    store.lastX[slot] = ship.pos[0];
-    store.lastY[slot] = ship.pos[1];
+    let ghostX = ship.pos[0];
+    let ghostY = ship.pos[1];
+    if (isInAlliedEwAura(ship, this.lastNavContext)) {
+      let h = ((slot + 1) * 2654435761) ^ (tick * 2246822519);
+      h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+      ghostX += (((h & 0xffff) / 0xffff) * 2 - 1) * EW_GHOST_OFFSET;
+      ghostY += ((((h >>> 16) & 0xffff) / 0xffff) * 2 - 1) * EW_GHOST_OFFSET;
+    }
+    store.lastX[slot] = ghostX;
+    store.lastY[slot] = ghostY;
     store.lastVx[slot] = ship.velocity[0];
     store.lastVy[slot] = ship.velocity[1];
     store.lastHeading[slot] = ship.heading;

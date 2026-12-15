@@ -4,6 +4,7 @@ import type { MapObstacle } from "../engine/battleMaps";
 import { spaceAudio } from "../engine/audioEngine";
 import { activeArenaRadius } from "../engine/flightControl";
 import { HARMONIC_RANGE } from "../engine/harmonicShieldSystem";
+import { EW_JAM_RADIUS } from "../engine/navigationContext";
 import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import type { ClientCombatSimulation } from "../engine/simulation";
 import {
@@ -240,6 +241,18 @@ export function renderTacticalFrame(
     if (ship.isDocked) continue;
     if (shipIntelStatus(ship, intelView, fogOfWarEnabled) === INTEL_SPOTTED) {
       visibleShipsScratch.push(ship);
+      if (ship.isAlive && !ship.isDebris && ship.hullClass === "ew_frigate") {
+        const isSelected = selectedShipId === ship.id;
+        ctx.save();
+        ctx.strokeStyle = ship.team === 0 ? "#818cf8" : "#a78bfa";
+        ctx.globalAlpha = isSelected ? 0.34 : 0.14;
+        ctx.lineWidth = isSelected ? 1.8 : 1.1;
+        ctx.setLineDash([10, 8]);
+        ctx.beginPath();
+        ctx.arc(ship.pos[0], ship.pos[1], EW_JAM_RADIUS, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
   }
 

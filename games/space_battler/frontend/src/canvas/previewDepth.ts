@@ -15,6 +15,8 @@ export function sternEdge(ship: ShipState, y: number): number {
   switch (ship.hullClass) {
     case "strike_craft":
       return alien ? -0.35 - (0.3 * side) / 0.3505 : -0.5 - (0.2 * (side - 0.2)) / 0.35;
+    case "scout":
+      return alien ? -0.72 - (0.16 * side) / 0.42 : -0.74 - (0.18 * side) / 0.22;
     case "corvette": {
       if (!alien)
         return side < 0.32 ? -0.75 - (0.2 * side) / 0.32 : -0.95 + (0.45 * (side - 0.32)) / 0.26;
@@ -22,6 +24,7 @@ export function sternEdge(ship: ShipState, y: number): number {
       return -0.75 + 0.6 * t * (1 - t);
     }
     case "missile_frigate":
+    case "ew_frigate":
       return alien
         ? side < 0.15
           ? -0.65 - (0.27 * side) / 0.15
@@ -67,6 +70,7 @@ export function previewBridge(ship: ShipState): { x: number; y: number; height: 
   if (ship.hullClass === "carrier")
     return { x: -ship.size * 0.55, y: ship.size * 0.34, height: ship.size * 0.18 };
   if (ship.hullClass === "corvette") return { x: ship.size * 0.44, y: 0, height: ship.size * 0.06 };
+  if (ship.hullClass === "scout") return { x: ship.size * 0.25, y: 0, height: ship.size * 0.05 };
   return isHeavyHull(ship)
     ? {
         x: -ship.size * (ship.hullClass === "dreadnought" ? 0.78 : 0.48),

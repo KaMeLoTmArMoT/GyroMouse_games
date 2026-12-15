@@ -48,6 +48,7 @@ export type FlightDoctrine =
   | SkirmishFlightDoctrine
   | { kind: "escort"; retreat: RetreatThresholds }
   | { kind: "support"; desiredDistance: number; retreat: RetreatThresholds }
+  | { kind: "recon"; standoffDistance: number; lateralSpeedRatio: number }
   | { kind: "fighter" };
 
 export interface ShipDoctrine {
@@ -184,6 +185,17 @@ export const SHIP_DOCTRINES: Record<HullClass, ShipDoctrine> = {
       { name: "Re-arm & Acquire", trigger: "Reload < 1s" },
     ],
   },
+  ew_frigate: {
+    flight: { kind: "support", desiredDistance: 360, retreat: { hullRatio: 0.35 } },
+    standoff: "320–420u rear fleet escort",
+    targetPriority: "Incoming missiles and strike craft within flak range",
+    states: [
+      { name: "EW Escort Orbit (360u Rear Station)" },
+      { name: "Active Jamming Aura (600u)", trigger: "Enemy radar, missiles, or strike craft inside 600u" },
+      { name: "Defensive Retreat", trigger: "No live allied anchor or hull below 35%" },
+    ],
+    note: "Projects a non-stacking 600u EW jamming aura that degrades enemy radar (-45%), scrambles missile guidance (-30% turn, no datalink), and disrupts strike craft.",
+  },
   tender: {
     flight: { kind: "support", desiredDistance: 425, retreat: { hullRatio: 0.35 } },
     standoff: "350–500u allied support tether",
@@ -212,6 +224,16 @@ export const SHIP_DOCTRINES: Record<HullClass, ShipDoctrine> = {
       },
     ],
     note: "The current loadout uses dual flak turrets; there is no separate autocannon mount. The screen extends again as shields recover.",
+  },
+  scout: {
+    flight: { kind: "recon", standoffDistance: 780, lateralSpeedRatio: 0.25 },
+    standoff: "700–850u perimeter flank orbit",
+    targetPriority: "Enemy scouts and strike craft; maintains wide sensor standoff",
+    states: [
+      { name: "Perimeter Flank Orbit (700–850u)" },
+      { name: "Scout Dispersion (Spread from Friendly Scouts)" },
+      { name: "Light Skirmish (Pulse Laser)", trigger: "Enemy scout or fighter within 360u" },
+    ],
   },
   strike_craft: {
     flight: { kind: "fighter" },

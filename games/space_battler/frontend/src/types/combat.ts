@@ -9,8 +9,10 @@ export type HullClass =
   | "dreadnought"
   | "cruiser"
   | "missile_frigate"
+  | "ew_frigate"
   | "tender"
   | "corvette"
+  | "scout"
   | "strike_craft";
 export type TargetPriority = "capitals" | "screen_and_defend" | "strike_craft" | "nearest";
 export type EngagementStance = "max_range" | "optimal_range" | "brawl";

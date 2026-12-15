@@ -17,10 +17,17 @@ import {
   limitVelocity,
   obstacleFlankingVelocity,
   rescueRouteRisk,
+  scoutVelocity,
   supportVelocity,
   tenderRescueTarget,
 } from "../src/engine/flightControl";
 import { clamp, vecAdd, vecDistance, vecDot, vecScale, vecSub } from "../src/engine/math2d";
+import {
+  blendMediumSquadVelocity,
+  MediumSquadState,
+  mediumSquadSlotOffset,
+  partitionMediumSquadSizes,
+} from "../src/engine/mediumSquadSystem";
 import {
   NavigationContext,
   NavigationNeighborhoodCache,
@@ -896,5 +903,149 @@ describe("fighter wings of 7 and phase-adaptive formations", () => {
     expect(wingSlotOffset(2, "egress")).toEqual([-40, 150]);
     expect(wingSlotOffset(-2, "egress")).toEqual([-40, -150]);
     expect(wingSlotOffset(0, "egress")).toEqual([-0, 20]);
+  });
+});
+
+describe("medium squads (9+ corvettes and missile frigates)", () => {
+  it("partitions 9+ ships into balanced 2-4 ship squads favoring size 3", () => {
+    expect(partitionMediumSquadSizes(9)).toEqual([3, 3, 3]);
+    expect(partitionMediumSquadSizes(10)).toEqual([4, 3, 3]);
+    expect(partitionMediumSquadSizes(11)).toEqual([4, 4, 3]);
+    expect(partitionMediumSquadSizes(12)).toEqual([3, 3, 3, 3]);
+    expect(mediumSquadSlotOffset("corvette", 1)).toEqual([-50, -75]);
+    expect(mediumSquadSlotOffset("corvette", 2)).toEqual([-50, 75]);
+    expect(mediumSquadSlotOffset("missile_frigate", 1)).toEqual([-65, -95]);
+    expect(mediumSquadSlotOffset("missile_frigate", 2)).toEqual([-65, 95]);
+  });
+
+  it("forms squads only at 9+ ships and only disbands/regroups when a squad leader dies", () => {
+    const state = new MediumSquadState();
+    const eight = Array.from({ length: 8 }, (_, i) =>
+      wave9Ship("corvette", `c${String(i).padStart(2, "0")}`, -400, 0),
+    );
+    state.update(eight);
+    expect(state.getSquads()).toHaveLength(0);
+
+    const ten = Array.from({ length: 10 }, (_, i) =>
+      wave9Ship("corvette", `c${String(i).padStart(2, "0")}`, -400, 0),
+    );
+    state.update(ten);
+    expect(state.getSquads().map((s) => s.members.length)).toEqual([4, 3, 3]);
+    const squad0 = state.getSquads()[0];
+    const squad1 = state.getSquads()[1];
+    const squad2 = state.getSquads()[2];
+
+    // Wingman death in squad0 must NOT disband or regroup any squad.
+    ten[1].isAlive = false;
+    state.update(ten.filter((s) => s.isAlive));
+    expect(state.getSquads()).toHaveLength(3);
+    expect(state.getSquads()[0]).toBe(squad0);
+    expect(state.getSquads()[0].members.map((m) => m.id)).toEqual(["c00", "c02", "c03"]);
+    expect(state.getSquads()[1]).toBe(squad1);
+    expect(state.getSquads()[2]).toBe(squad2);
+
+    // Leader death in squad0 disbands squad0 and regroups its 2 survivors; squad1 & squad2 stay intact.
+    ten[0].isAlive = false;
+    state.update(ten.filter((s) => s.isAlive));
+    // Total alive is now 8 (< 9), so survivors become solo while squad1 & squad2 remain intact.
+    expect(state.getSquads()).toHaveLength(2);
+    expect(state.get(ten[2])).toBeUndefined();
+    expect(state.get(ten[3])).toBeUndefined();
+    expect(state.getSquads()).toContain(squad1);
+    expect(state.getSquads()).toContain(squad2);
+  });
+
+  it("regroups disbanded survivors into a new squad when bucket remains >= 9", () => {
+    const state = new MediumSquadState();
+    const twelve = Array.from({ length: 12 }, (_, i) =>
+      wave9Ship("missile_frigate", `f${String(i).padStart(2, "0")}`, -400, 1),
+    );
+    state.update(twelve);
+    expect(state.getSquads().map((s) => s.members.length)).toEqual([3, 3, 3, 3]);
+
+    // Leader of first squad dies -> 11 alive (>= 9), 2 survivors regroup into a 2-ship squad.
+    twelve[0].isAlive = false;
+    state.update(twelve.filter((s) => s.isAlive));
+    expect(state.getSquads().map((s) => s.members.length)).toEqual([3, 3, 3, 2]);
+    expect(state.get(twelve[1])?.leader).toBe(twelve[1]);
+    expect(state.get(twelve[2])?.leader).toBe(twelve[1]);
+  });
+
+  it("shares leader target and blends flank pull while yielding to separation", () => {
+    const squad = Array.from({ length: 9 }, (_, i) =>
+      wave9Ship("corvette", `c${String(i).padStart(2, "0")}`, -400, 0),
+    );
+    const enemyA = wave9Ship("battleship", "enemy_a", 600, 0);
+    const enemyB = wave9Ship("battleship", "enemy_b", 600, 200);
+    const all = [...squad, enemyA, enemyB];
+    const cache = new NavigationNeighborhoodCache();
+    const ctx = prepareNavigationContext(all, cache);
+
+    squad[0].navigationTargetId = enemyB.id;
+    const wingmanTarget = findNavigationTarget(squad[1], wave9Order, all, undefined, null, ctx);
+    expect(wingmanTarget).toBe(enemyB);
+
+    // Wingman far from slot gets pulled toward leader's flank; high separation suppresses pull.
+    squad[0].pos = [0, 0];
+    squad[0].heading = 0;
+    squad[1].pos = [0, 0];
+    const base: Vector2 = [squad[1].maxSpeed, 0];
+    const pulled = blendMediumSquadVelocity(squad[1], base, [0, 0], ctx.mediumSquads, ctx.byId);
+    expect(pulled[1]).toBeLessThan(0);
+    const yielded = blendMediumSquadVelocity(
+      squad[1],
+      base,
+      [0, squad[1].maxSpeed],
+      ctx.mediumSquads,
+      ctx.byId,
+    );
+    expect(yielded).toEqual(base);
+  });
+});
+
+describe("scout recon navigation", () => {
+  it("clamps scout lateral drift tightly to 0.25 * maxSpeed", () => {
+    const scout = wave9Ship("scout", "sc_drift", 0, 0);
+    scout.heading = 0;
+    // Inject strong sideways velocity
+    scout.velocity = [40, scout.maxSpeed];
+    const enemy = wave9Ship("cruiser", "enemy_c", 780, 1);
+    const context = new ClientCombatSimulation();
+    updateShipNavigation(scout, enemy, [scout, enemy], 1 / 60, context, () => ({
+      heading: 0,
+      speed: 0,
+    }));
+    const rightX = -Math.sin(scout.heading);
+    const rightY = Math.cos(scout.heading);
+    const lateralSpeed = Math.abs(scout.velocity[0] * rightX + scout.velocity[1] * rightY);
+    expect(lateralSpeed).toBeLessThanOrEqual(scout.maxSpeed * 0.25 + 1e-6);
+  });
+
+  it("orbits enemy cluster at wide standoff, spreads from friendly scouts, and respects safeRadius * 0.85", () => {
+    const scoutA = wave9Ship("scout", "sc_a", -400, 0);
+    scoutA.pos = [0, 780];
+    const scoutB = wave9Ship("scout", "sc_b", -400, 0);
+    scoutB.pos = [40, 780];
+    const enemy = wave9Ship("battleship", "en_bb", 0, 1);
+    enemy.pos = [0, 0];
+    const all = [scoutA, scoutB, enemy];
+    const safeRadius = 2000;
+
+    // Friendly scouts close together should push apart
+    const sepVelA = scoutVelocity(scoutA, enemy, all, safeRadius);
+    const sepVelB = scoutVelocity(scoutB, enemy, all, safeRadius);
+    expect(sepVelA[0]).toBeLessThan(sepVelB[0]);
+
+    // When far from safeRadius * 0.85, scout steers inward
+    const outerScout = wave9Ship("scout", "sc_outer", 0, 0);
+    outerScout.pos = [safeRadius * 0.88, 0];
+    const outerVel = scoutVelocity(outerScout, enemy, [outerScout, enemy], safeRadius);
+    expect(outerVel[0]).toBeLessThan(0);
+
+    // At 780u standoff, velocity is predominantly tangential
+    const soloScout = wave9Ship("scout", "sc_solo", 0, 0);
+    soloScout.pos = [780, 0];
+    const soloVel = scoutVelocity(soloScout, enemy, [soloScout, enemy], safeRadius);
+    expect(Math.abs(soloVel[1])).toBeGreaterThan(Math.abs(soloVel[0]) * 2);
   });
 });

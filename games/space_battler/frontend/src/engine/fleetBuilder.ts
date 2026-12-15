@@ -172,8 +172,10 @@ export function buildFleetFromSlots(
     dreadnought: 0,
     cruiser: 0,
     missile_frigate: 0,
+    ew_frigate: 0,
     tender: 0,
     corvette: 0,
+    scout: 0,
     strike_craft: 0,
   };
   const direction = team === 0 ? 1 : -1;
@@ -282,9 +284,11 @@ function buildGroup(
   const battleships = slots.filter((s) => s.hullClass === "battleship");
   const dreadnoughts = slots.filter((s) => s.hullClass === "dreadnought");
   const frigates = slots.filter((s) => s.hullClass === "missile_frigate");
+  const ewFrigates = slots.filter((s) => s.hullClass === "ew_frigate");
   const tenders = slots.filter((s) => s.hullClass === "tender");
   const cruisers = slots.filter((s) => s.hullClass === "cruiser");
   const corvettes = slots.filter((s) => s.hullClass === "corvette");
+  const scouts = slots.filter((s) => s.hullClass === "scout");
   const fighters = slots.filter((s) => s.hullClass === "strike_craft");
   const anchorIds = [
     ...carriers.map((_, i) => `${prefix}_car_${counts.carrier + i}`),
@@ -331,7 +335,10 @@ function buildGroup(
       hullCurrent: profile.hullMax,
       cost: profile.cost,
       isAlive: true,
-      ...(slot.carrierAnchorId || slot.hullClass === "corvette" || slot.hullClass === "tender"
+      ...(slot.carrierAnchorId ||
+      slot.hullClass === "corvette" ||
+      slot.hullClass === "tender" ||
+      slot.hullClass === "ew_frigate"
         ? {
             flagshipId:
               slot.carrierAnchorId ??
@@ -375,6 +382,12 @@ function buildGroup(
     addShip(slot, idx, "td", `Оберіг TD-${counts.tender + idx + 1}`, [
       (heading === 0 ? -1 : 1) * 425,
       (idx - (tenders.length - 1) / 2) * 120,
+    ]);
+  });
+  ewFrigates.forEach((slot, idx) => {
+    addShip(slot, idx, "ew", `Aegis EW-${counts.ew_frigate + idx + 1}`, [
+      (heading === 0 ? -1 : 1) * 340,
+      (idx - (ewFrigates.length - 1) / 2) * 140,
     ]);
   });
   const escortPosition = (
@@ -425,6 +438,12 @@ function buildGroup(
       escortPosition(idx, corvettes.length, 95, 90, 90),
     );
   });
+  scouts.forEach((slot, idx) => {
+    addShip(slot, idx, "sc", `Pathfinder SC-${counts.scout + idx + 1}`, [
+      forward * 140,
+      (idx - (scouts.length - 1) / 2) * 140,
+    ]);
+  });
   // Flights of eight form separate chevrons, arranged in staggered rows.
   const flightCount = Math.ceil(fighters.length / 8);
   fighters.forEach((slot, idx) => {
@@ -441,6 +460,7 @@ function buildGroup(
   counts.carrier += carriers.length;
   counts.dreadnought += dreadnoughts.length;
   counts.missile_frigate += frigates.length;
+  counts.ew_frigate += ewFrigates.length;
   counts.tender += tenders.length;
   counts.cruiser += cruisers.length;
   counts.corvette += corvettes.length;

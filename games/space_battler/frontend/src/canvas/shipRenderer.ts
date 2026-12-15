@@ -620,21 +620,25 @@ function drawHullDamage(ctx: CanvasRenderingContext2D, ship: ShipState, decals: 
       ship.team === 0
         ? {
             strike_craft: 0.53,
+            scout: 0.42,
             corvette: 0.5,
             cruiser: -0.53,
             battleship: -0.36,
             dreadnought: -0.15,
             missile_frigate: 0.55,
+            ew_frigate: 0.45,
             tender: 0.5,
             carrier: -0.15,
           }[ship.hullClass]
         : {
             strike_craft: 0.57,
+            scout: 0.4,
             corvette: 0.3,
             cruiser: 0.25,
             battleship: -0.16,
             dreadnought: -0.15,
             missile_frigate: 0.55,
+            ew_frigate: 0.45,
             tender: 0.3,
             carrier: -0.15,
           }[ship.hullClass];
@@ -995,7 +999,12 @@ function drawFactionHull(
     renderCarrierHull(ctx, ship, primaryColor, hullDarkColor, previewTime, staticOnly, rasterScale);
     return;
   }
-  if (ship.hullClass === "dreadnought" || ship.hullClass === "missile_frigate") {
+  if (
+    ship.hullClass === "dreadnought" ||
+    ship.hullClass === "missile_frigate" ||
+    ship.hullClass === "ew_frigate" ||
+    ship.hullClass === "scout"
+  ) {
     drawNewHull(ctx, ship, !isBlue, previewTime);
     return;
   }
@@ -1136,6 +1145,32 @@ function drawNewHull(
     ctx.fillStyle = plate;
     ctx.fillRect(-s * 0.14, -s * 0.11, s * 0.17, s * 0.22);
     ctx.fillStyle = accent;
+    if (ship.hullClass === "ew_frigate") {
+      // Dorsal EW parabolic dish + cross-dipole antenna array
+      const ewGlow = alien ? "#c084fc" : "#818cf8";
+      ctx.save();
+      ctx.strokeStyle = ewGlow;
+      ctx.fillStyle = dark;
+      ctx.lineWidth = Math.max(0.8, s * 0.02);
+      ctx.beginPath();
+      ctx.arc(s * 0.1, 0, s * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(s * 0.1, 0, s * 0.11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(s * 0.1 - s * 0.24, -s * 0.24);
+      ctx.lineTo(s * 0.1 + s * 0.24, s * 0.24);
+      ctx.moveTo(s * 0.1 - s * 0.24, s * 0.24);
+      ctx.lineTo(s * 0.1 + s * 0.24, -s * 0.24);
+      ctx.stroke();
+      ctx.fillStyle = ewGlow;
+      ctx.beginPath();
+      ctx.arc(s * 0.1, 0, Math.max(1.5, s * 0.045), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.fillRect(s * 0.005, -s * 0.075, s * 0.025, s * 0.15);
   } else {
     ctx.strokeStyle = accent;
@@ -1147,6 +1182,32 @@ function drawNewHull(
     ctx.lineTo(s * 0.25, s * 0.08);
     ctx.stroke();
     ctx.fillStyle = accent;
+    if (ship.hullClass === "ew_frigate") {
+      // Dorsal EW parabolic dish + cross-dipole antenna array
+      const ewGlow = alien ? "#c084fc" : "#818cf8";
+      ctx.save();
+      ctx.strokeStyle = ewGlow;
+      ctx.fillStyle = dark;
+      ctx.lineWidth = Math.max(0.8, s * 0.02);
+      ctx.beginPath();
+      ctx.arc(s * 0.1, 0, s * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(s * 0.1, 0, s * 0.11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(s * 0.1 - s * 0.24, -s * 0.24);
+      ctx.lineTo(s * 0.1 + s * 0.24, s * 0.24);
+      ctx.moveTo(s * 0.1 - s * 0.24, s * 0.24);
+      ctx.lineTo(s * 0.1 + s * 0.24, -s * 0.24);
+      ctx.stroke();
+      ctx.fillStyle = ewGlow;
+      ctx.beginPath();
+      ctx.arc(s * 0.1, 0, Math.max(1.5, s * 0.045), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.beginPath();
     ctx.arc(s * 0.16, -s * 0.13, Math.max(1, s * 0.035), 0, Math.PI * 2);
     ctx.fill();
@@ -1159,6 +1220,32 @@ function drawNewHull(
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = accent;
+    if (ship.hullClass === "ew_frigate") {
+      // Dorsal EW parabolic dish + cross-dipole antenna array
+      const ewGlow = alien ? "#c084fc" : "#818cf8";
+      ctx.save();
+      ctx.strokeStyle = ewGlow;
+      ctx.fillStyle = dark;
+      ctx.lineWidth = Math.max(0.8, s * 0.02);
+      ctx.beginPath();
+      ctx.arc(s * 0.1, 0, s * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(s * 0.1, 0, s * 0.11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(s * 0.1 - s * 0.24, -s * 0.24);
+      ctx.lineTo(s * 0.1 + s * 0.24, s * 0.24);
+      ctx.moveTo(s * 0.1 - s * 0.24, s * 0.24);
+      ctx.lineTo(s * 0.1 + s * 0.24, -s * 0.24);
+      ctx.stroke();
+      ctx.fillStyle = ewGlow;
+      ctx.beginPath();
+      ctx.arc(s * 0.1, 0, Math.max(1.5, s * 0.045), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.beginPath();
     ctx.ellipse(s * x, s * y, s * 0.045, s * 0.025, 0, 0, Math.PI * 2);
     ctx.fill();
