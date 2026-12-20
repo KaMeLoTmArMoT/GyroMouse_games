@@ -86,28 +86,35 @@ export function runLayerA(): FixtureMetrics {
     shieldDelay: {},
     shieldRegen: {},
   };
+  const dpsByWeapon = new Map<string, number>();
   for (const hull of HULLS.filter((hull) => hull !== "corvette")) {
     const equipped = HULL_PROFILES[hull].turrets;
     for (let index = 0; index < equipped.length; index++) {
       // Point defense has separate interception and damage rules, not direct-gun DPS.
       if (equipped[index].weapon.weaponType === "point_defense") continue;
+      const weapon = equipped[index].weapon;
+      const weaponKey = JSON.stringify(weapon);
       const shooter = fixtureShip(hull);
       // Gun fixtures bypass fighter mission-phase gating while keeping the equipped weapon intact.
       shooter.hullClass = "cruiser";
       const mount = shooter.turrets[index];
-      shooter.turrets = [mount];
-      mount.baseArc = [-Math.PI, Math.PI];
-      mount.currentLocalAngle = mount.cooldownTimer = 0;
-      const target = fixtureShip("battleship", 1, Math.min(400, mount.weapon.range * 0.5));
-      target.turrets = [];
-      target.shieldCurrent = target.armorCurrent = 0;
-      target.hullCurrent = target.hullMax = 1e7;
-      const sim = simulation([shooter, target]);
-      advance(sim, 10); // Fill the projectile pipeline before measuring sustained DPS.
-      const before = target.hullCurrent;
-      advance(sim, 120);
-      metrics.gunDps[mount.id] = (before - target.hullCurrent) / 120;
-      const weapon = equipped[index].weapon;
+      let measuredDps = dpsByWeapon.get(weaponKey);
+      if (measuredDps === undefined) {
+        shooter.turrets = [mount];
+        mount.baseArc = [-Math.PI, Math.PI];
+        mount.currentLocalAngle = mount.cooldownTimer = 0;
+        const target = fixtureShip("battleship", 1, Math.min(400, mount.weapon.range * 0.5));
+        target.turrets = [];
+        target.shieldCurrent = target.armorCurrent = 0;
+        target.hullCurrent = target.hullMax = 1e7;
+        const sim = simulation([shooter, target]);
+        advance(sim, 10); // Fill the projectile pipeline before measuring sustained DPS.
+        const before = target.hullCurrent;
+        advance(sim, 120);
+        measuredDps = (before - target.hullCurrent) / 120;
+        dpsByWeapon.set(weaponKey, measuredDps);
+      }
+      metrics.gunDps[mount.id] = measuredDps;
       const cycle = weapon.cooldown + (weapon.weaponType === "beam_laser" ? 1.2 : 0);
       const expected = (weapon.damage * weapon.hullMultiplier) / cycle;
       if (Math.abs(metrics.gunDps[mount.id] - expected) > expected * 0.03)

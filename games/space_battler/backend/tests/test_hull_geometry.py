@@ -7,7 +7,7 @@ import pytest
 
 from src.balance.hull_geometry import (
     HULL_CLASSES,
-    RENDERER_PATH,
+    SHIELD_GEOMETRY_PATH,
     SHIELD_RADIUS,
     TEAMS,
     compute_hull_metrics,
@@ -65,12 +65,16 @@ def test_all_hulls_contained_within_shield_bubble(team, hull_class):
 
 
 def test_shield_radius_and_engine_nozzles_match_renderer():
-    source = RENDERER_PATH.read_text(encoding="utf-8")
-    radius = re.search(r"const shieldBubbleRadius = ship.size \* ([\d.]+);", source)
+    source = SHIELD_GEOMETRY_PATH.read_text(encoding="utf-8")
+    radius = re.search(
+        r"isCapitalShip\(ship\)\s*\?\s*([\d.]+)\s*\*\s*\(ship\.havenRadiusMultiplier\s*\?\?\s*1\)\s*:\s*([\d.]+)",
+        source,
+    )
     assert radius is not None
-    assert float(radius[1]) == SHIELD_RADIUS
-    # Rectangular engine nozzles are drawn separately from the filled hull.
-    rectangles = re.findall(r"ctx.fillRect\(([^)]+)\)", renderer_hull_function("terran"))
+    assert float(radius[2]) == SHIELD_RADIUS
+    assert float(radius[1]) >= SHIELD_RADIUS
+    # Rectangular engine nozzles are drawn separately from the filled battleship hull.
+    rectangles = re.findall(r"ctx\.fillRect\(([^)]+)\)", renderer_hull_function("terran"))
     assert len(rectangles) == 2
     for arguments in rectangles:
         x, y, width, height = [normalized_coordinate(arg) for arg in arguments.split(",")]
