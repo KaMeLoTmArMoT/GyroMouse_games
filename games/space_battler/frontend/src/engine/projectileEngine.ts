@@ -232,7 +232,8 @@ export class ProjectileEngine {
       for (let i = 0; i < shipCount; i++) {
         const s = aliveShips[i];
         if (s.hullClass === "ew_frigate" && s.isAlive && !s.isDocked && !s.isDebris) {
-          (fallbackEw ??= []).push(s);
+          if (!fallbackEw) fallbackEw = [];
+          fallbackEw.push(s);
         }
       }
     }

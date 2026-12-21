@@ -671,16 +671,20 @@ describe("ship sprite cache", () => {
     expect(halfCtx.imageSmoothingEnabled).toBe(true);
     expect(halfCtx.imageSmoothingQuality).toBe("high");
     const halfDrawCall = halfCalls.get("drawImage")?.mock.calls[0];
-    expect(halfDrawCall?.[0]).toBeInstanceOf(Canvas);
-    expect((halfDrawCall?.[0] as Canvas).width).toBe(Math.round(Math.ceil((ship.size * 1.6 + 4) * 2 * 3) * 0.5));
+    const halfImage = halfDrawCall?.[0];
+    expect(halfImage).toBeInstanceOf(Canvas);
+    if (!(halfImage instanceof Canvas)) throw new Error("Expected Canvas drawImage target");
+    expect(halfImage.width).toBe(Math.round(Math.ceil((ship.size * 1.6 + 4) * 2 * 3) * 0.5));
 
     const { ctx: quarterCtx, calls: quarterCalls } = context();
     expect(() => renderShip(quarterCtx, ship, false, [], 0, Math.PI / 2, 0.1, 0.1)).not.toThrow();
     expect(quarterCtx.imageSmoothingEnabled).toBe(true);
     expect(quarterCtx.imageSmoothingQuality).toBe("high");
     const quarterDrawCall = quarterCalls.get("drawImage")?.mock.calls[0];
-    expect(quarterDrawCall?.[0]).toBeInstanceOf(Canvas);
-    expect((quarterDrawCall?.[0] as Canvas).width).toBe(
+    const quarterImage = quarterDrawCall?.[0];
+    expect(quarterImage).toBeInstanceOf(Canvas);
+    if (!(quarterImage instanceof Canvas)) throw new Error("Expected Canvas drawImage target");
+    expect(quarterImage.width).toBe(
       Math.round(Math.round(Math.ceil((ship.size * 1.6 + 4) * 2 * 3) * 0.5) * 0.5),
     );
   });

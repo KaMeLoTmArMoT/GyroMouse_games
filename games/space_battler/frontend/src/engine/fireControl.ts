@@ -981,7 +981,8 @@ export function acquireMountTarget(
   if (missileIndex?.projectiles !== projectiles) missileIndex = undefined;
   let reservedPayloadByTarget: Map<string, MissilePayload> | undefined;
   if (guided) {
-    const index = (missileIndex ??= indexMissiles(ships, projectiles, ship.team));
+    if (!missileIndex) missileIndex = indexMissiles(ships, projectiles, ship.team);
+    const index = missileIndex;
     let reservations = index.reservations.get(missileLocks);
     if (!reservations) {
       reservations = { count: 0, byTarget: new Map() };
@@ -1145,16 +1146,11 @@ export function acquireMountTarget(
       if (distSq > rangeSq) continue;
       if (!inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq))
         continue;
-      if (
-        guided &&
-        !canAllocateGuidedMissile(
-          enemy,
-          weapon,
-          (missileIndex ??= indexMissiles(ships, projectiles, ship.team)),
-          reservedPayloadByTarget,
-        )
-      )
-        continue;
+      if (guided) {
+        if (!missileIndex) missileIndex = indexMissiles(ships, projectiles, ship.team);
+        if (!canAllocateGuidedMissile(enemy, weapon, missileIndex, reservedPayloadByTarget))
+          continue;
+      }
       const isEnemyStrikeCraft = (f & FC_FLAG_STRIKE_CRAFT) !== 0;
       if (
         shipIsStrikeCraft &&
@@ -1174,7 +1170,8 @@ export function acquireMountTarget(
         if (defense === "rotary") {
           if ((f & FC_FLAG_FIGHTER_ATTACK) !== 0) priority = 2;
           else {
-            const fleet = (defendedShips ??= getDefendedFleet(ships, ship));
+            if (!defendedShips) defendedShips = getDefendedFleet(ships, ship);
+            const fleet = defendedShips;
             for (let d = 0; d < fleet.length; d++) {
               const defended = fleet[d];
               if (
@@ -1265,16 +1262,11 @@ export function acquireMountTarget(
       if (dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle > rangeSq) continue;
       if (!inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq))
         continue;
-      if (
-        guided &&
-        !canAllocateGuidedMissile(
-          enemy,
-          weapon,
-          (missileIndex ??= indexMissiles(ships, projectiles, ship.team)),
-          reservedPayloadByTarget,
-        )
-      )
-        continue;
+      if (guided) {
+        if (!missileIndex) missileIndex = indexMissiles(ships, projectiles, ship.team);
+        if (!canAllocateGuidedMissile(enemy, weapon, missileIndex, reservedPayloadByTarget))
+          continue;
+      }
       if (
         ship.hullClass === "strike_craft" &&
         enemy.hullClass !== "strike_craft" &&
@@ -1329,7 +1321,8 @@ export function acquireMountTarget(
   const defensiveBeam =
     ship.hullClass === "battleship" && weapon.weaponType === "beam_laser" && !state.hasShip;
   if (weapon.weaponType === "point_defense" || defensiveBeam) {
-    const index = (missileIndex ??= indexMissiles(ships, projectiles, ship.team));
+    if (!missileIndex) missileIndex = indexMissiles(ships, projectiles, ship.team);
+    const index = missileIndex;
     const enemyMissiles = index.enemyMissilesByTeam.get(ship.team);
     if (enemyMissiles && enemyMissiles.length > 0) {
       const grid = getEnemyMissileGrid(index, ship.team, enemyMissiles);
@@ -1365,11 +1358,8 @@ export function acquireMountTarget(
               if (dxM * dxM + dyM * dyM > rangeSq) continue;
               if (!inMountArcVector(dxM, dyM, circular, midCos, midSin, cosHalf, cosHalfSq))
                 continue;
-              const scored = scoreMissileThreat(
-                missile,
-                (defendedShips ??= getDefendedFleet(ships, ship)),
-                defense,
-              );
+              if (!defendedShips) defendedShips = getDefendedFleet(ships, ship);
+              const scored = scoreMissileThreat(missile, defendedShips, defense);
               if (!scored) continue;
               evaluateAcquireScalar(
                 state,
@@ -1420,11 +1410,8 @@ export function acquireMountTarget(
           const dyM = my - muzzleY;
           if (dxM * dxM + dyM * dyM > rangeSq) continue;
           if (!inMountArcVector(dxM, dyM, circular, midCos, midSin, cosHalf, cosHalfSq)) continue;
-          const scored = scoreMissileThreat(
-            missile,
-            (defendedShips ??= getDefendedFleet(ships, ship)),
-            defense,
-          );
+          if (!defendedShips) defendedShips = getDefendedFleet(ships, ship);
+          const scored = scoreMissileThreat(missile, defendedShips, defense);
           if (!scored) continue;
           evaluateAcquireScalar(
             state,

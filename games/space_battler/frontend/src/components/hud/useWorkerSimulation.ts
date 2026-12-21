@@ -14,6 +14,10 @@ export function useWorkerSimulation(
 ) {
   const [workerClient, setWorkerClient] = useState<SimulationWorkerClient>();
   const workerPresenter = useRef<SimulationPresenter | null>(null);
+  const onTickRef = useRef(onTick);
+  onTickRef.current = onTick;
+  const intelEnabledRef = useRef(intelEnabled);
+  intelEnabledRef.current = intelEnabled;
 
   useLayoutEffect(() => {
     const client = new SimulationWorkerClient({
@@ -23,7 +27,7 @@ export function useWorkerSimulation(
       fleets: [],
       ships: sim.ships,
       orders: [...sim.orders.values()],
-      intelEnabled,
+      intelEnabled: intelEnabledRef.current,
     });
     const presenter = new SimulationPresenter(sim, client);
     workerPresenter.current = presenter;
@@ -32,7 +36,7 @@ export function useWorkerSimulation(
       () => {
         if (workerPresenter.current !== presenter) return;
         presenter.frame(performance.now(), 0, 0);
-        onTick();
+        onTickRef.current();
       },
       (error: Error) => {
         if (workerPresenter.current === presenter) console.error(error);
