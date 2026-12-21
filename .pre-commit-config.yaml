@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/KaMeLoTmArMoT/stampver
-    rev: v0.2.2
+    rev: v0.2.3
     hooks:
       - id: stampver-check
   - repo: https://github.com/kucherenko/jscpd
