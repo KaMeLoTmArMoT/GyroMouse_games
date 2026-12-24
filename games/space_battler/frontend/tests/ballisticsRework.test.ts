@@ -215,9 +215,10 @@ describe("Wave 2B ballistics rework", () => {
       expect(detonations).toHaveLength(1);
       expect(detonations[0].radius).toBe(40);
       expect(detonations[0].pos[0]).toBeCloseTo(234, 1);
-      // Bystander at distance 20 inside radius 40 receives 50 * (1 - 20/40) = 25.
+      // Bystander (size=6) at center distance 20 inside radius 40 has surfaceDist = 14,
+      // so it receives 50 * (1 - 14/40) = 32.5.
       const bystanderHit = hits.find((h) => h.shipId === "bystander");
-      expect(bystanderHit?.damage).toBeCloseTo(25, 4);
+      expect(bystanderHit?.damage).toBeCloseTo(32.5, 4);
       expect(engine.projectiles).toHaveLength(0);
     });
 
@@ -284,13 +285,15 @@ describe("Wave 2B ballistics rework", () => {
         expect(byId.get("edge")).toBeUndefined();
         expect(byId.get("outside")).toBeUndefined();
 
-        // Exact math check on the shared helper at dist = 0, 50, 100, 150.
+        // Exact math check on the shared helper using surface distance (size=4):
+        // center (d=0 -> sd=0 -> 100), mid (d=50 -> sd=46 -> 54),
+        // edge (d=100 -> sd=96 -> 4), outside (d=150 -> sd=146 -> 0).
         hits.length = 0;
         engine.applyAoeExplosion([100, 0], 100, 100, shot.weapon, 0, "shooter", undefined, ships);
         const exact = new Map(hits.map((h) => [h.shipId, h.damage]));
         expect(exact.get("center")).toBeCloseTo(100, 6);
-        expect(exact.get("mid")).toBeCloseTo(50, 6);
-        expect(exact.get("edge")).toBeUndefined();
+        expect(exact.get("mid")).toBeCloseTo(54, 6);
+        expect(exact.get("edge")).toBeCloseTo(4, 6);
         expect(exact.get("outside")).toBeUndefined();
       }
     });

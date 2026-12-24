@@ -284,7 +284,7 @@ export function createHumanBroadsideGiant(
     pos: [pos[0], pos[1]],
     velocity: [0, 0],
     heading,
-    maxSpeed: 42,
+    maxSpeed: 46,
     turnRate: 0.16,
     size: 400,
     shieldMax: 24000,

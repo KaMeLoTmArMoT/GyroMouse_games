@@ -44,6 +44,7 @@ function isTorpedoBomber(ship: ShipState): boolean {
 }
 const WING_SIZE = 7;
 export const WING_WAVE_DELAY = 0.5;
+const PARALLEL_WINGS_PER_WAVE = 3;
 const WING_RELAUNCH_DELAY = 0.25;
 const WING_RALLY_TOLERANCE = 65;
 const SAFE_RALLY_STAGGER = 4;
@@ -154,6 +155,7 @@ interface FighterWing {
 interface WingGroupScratch {
   count: number;
   lastLaunch: number;
+  launchesInWave: number;
   target: ShipState | undefined;
   targetSet: boolean;
 }
@@ -291,11 +293,13 @@ export class FighterMissionSystem {
       entry = this.wingGroupPool.pop() ?? {
         count: 0,
         lastLaunch: -Infinity,
+        launchesInWave: 0,
         target: undefined,
         targetSet: false,
       };
       entry.count = 0;
       entry.lastLaunch = -Infinity;
+      entry.launchesInWave = 0;
       entry.target = undefined;
       entry.targetSet = false;
       teamMap.set(groupId, entry);
@@ -369,7 +373,9 @@ export class FighterMissionSystem {
           membersScratch: [],
           phase: "staging",
           phaseStarted: this.context.timeElapsed,
-          launchAt: this.context.timeElapsed + i * WING_WAVE_DELAY,
+          launchAt:
+            this.context.timeElapsed +
+            Math.floor(i / PARALLEL_WINGS_PER_WAVE) * WING_WAVE_DELAY,
           targetId: null,
           heading: members[0].heading,
           rally: [...members[0].pos],
@@ -488,8 +494,13 @@ export class FighterMissionSystem {
       const groupState = this.getWingGroupScratch(wing.team, wing.groupId);
       this.wingGroupIndexScratch[w] = groupState.count++;
       this.wingGroupByWingScratch[w] = groupState;
-      if (wing.lastLaunchAt !== undefined && wing.lastLaunchAt > groupState.lastLaunch) {
-        groupState.lastLaunch = wing.lastLaunchAt;
+      if (wing.lastLaunchAt !== undefined) {
+        if (wing.lastLaunchAt > groupState.lastLaunch) {
+          groupState.lastLaunch = wing.lastLaunchAt;
+          groupState.launchesInWave = 1;
+        } else if (wing.lastLaunchAt === groupState.lastLaunch) {
+          groupState.launchesInWave++;
+        }
       }
     }
     const { timeElapsed, orders } = this.context;
@@ -565,7 +576,9 @@ export class FighterMissionSystem {
         wing.phase = "staging";
         wing.phaseStarted = timeElapsed;
         wing.launchAt =
-          target?.hullClass === "scout" ? timeElapsed : timeElapsed + groupIndex * WING_WAVE_DELAY;
+          target?.hullClass === "scout"
+            ? timeElapsed
+            : timeElapsed + Math.floor(groupIndex / PARALLEL_WINGS_PER_WAVE) * WING_WAVE_DELAY;
         wing.assembledAt = undefined;
         wing.engagementStarted = undefined;
         if (!target) continue;
@@ -732,8 +745,12 @@ export class FighterMissionSystem {
             this.setPhase(ship, "egress");
         }
       }
-      // Keep later passes staggered even when independent echelons rejoin together.
+      // Launch up to PARALLEL_WINGS_PER_WAVE wings per tier while keeping waves staggered.
       const lastGroupLaunch = groupState.lastLaunch;
+      const groupReadyAt =
+        groupState.launchesInWave < PARALLEL_WINGS_PER_WAVE
+          ? lastGroupLaunch
+          : lastGroupLaunch + WING_WAVE_DELAY;
       if (
         phase === "staging" &&
         healthy.length > 0 &&
@@ -742,12 +759,18 @@ export class FighterMissionSystem {
             rallyAhead ||
             assembled ||
             timeElapsed - (wing.assembledAt ?? wing.phaseStarted) >= 2.5) &&
-            timeElapsed + 1e-9 >= Math.max(wing.launchAt, lastGroupLaunch + WING_WAVE_DELAY)))
+            timeElapsed + 1e-9 >= Math.max(wing.launchAt, groupReadyAt)))
       ) {
         phase = "attack";
         wing.hasLaunched = true;
         wing.lastLaunchAt = timeElapsed;
-        if (timeElapsed > lastGroupLaunch) groupState.lastLaunch = timeElapsed;
+        if (timeElapsed + 1e-9 >= lastGroupLaunch + WING_WAVE_DELAY) {
+          groupState.lastLaunch = timeElapsed;
+          groupState.launchesInWave = 1;
+        } else {
+          if (timeElapsed > lastGroupLaunch) groupState.lastLaunch = timeElapsed;
+          groupState.launchesInWave++;
+        }
       } else if (phase === "attack") {
         let allEgress = true;
         for (let i = 0; i < healthy.length; i++) {

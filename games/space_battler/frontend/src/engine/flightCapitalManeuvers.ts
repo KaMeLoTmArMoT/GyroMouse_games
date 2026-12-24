@@ -800,18 +800,37 @@ export function capitalIntent(
         : boundary * ship.maxSpeed * 0.6 * side;
   const lateralBias = broadsideGiant ? rawLateralBias * 0.5 : rawLateralBias;
   const reverseAlongHull = noseSniperGiant && distance < radius;
+  const curvedFlank = broadsideGiant && closing && distance > standoffThreshold * 0.9;
+  let flankHeading: number | undefined;
+  let flankDir: Vector2 | undefined;
+  if (curvedFlank) {
+    const farOffset = (36 * Math.PI) / 180;
+    const nearOffset = Math.min(doctrine.broadside.arcOffset, (60 * Math.PI) / 180);
+    const nearBlend = clamp(
+      (standoffThreshold * 1.5 - distance) / Math.max(1, standoffThreshold * 0.5),
+      0,
+      1,
+    );
+    const smoothBlend = nearBlend * nearBlend * (3 - 2 * nearBlend);
+    const approachArcOffset = farOffset + (nearOffset - farOffset) * smoothBlend;
+    flankHeading = normalizeAngle(Math.atan2(dy, dx) - side * approachArcOffset);
+    flankDir = [Math.cos(flankHeading), Math.sin(flankHeading)];
+  }
   const approach = StandoffApproachBlock(ship, target, radius, lateralBias, {
     ...doctrine.approach,
-    reverseSpeedRatio: noseSniperGiant ? 0.7 : doctrine.approach.reverseSpeedRatio,
+    reverseSpeedRatio: noseSniperGiant ? 0.58 : doctrine.approach.reverseSpeedRatio,
     standoffThreshold,
     aimBearing,
     reverseScale: doctrine.boundaryRetreatDamping ? 1 - boundary : 1,
     radialBias: line && !noseSniperGiant ? ship.maxSpeed * 0.2 * Math.sin(phase) : 0,
-    direction: reverseAlongHull ? [Math.cos(ship.heading), Math.sin(ship.heading)] : undefined,
+    direction: reverseAlongHull
+      ? [Math.cos(ship.heading), Math.sin(ship.heading)]
+      : flankDir,
     dx,
     dy,
     distance,
   });
+  if (flankHeading !== undefined) approach.heading = flankHeading;
   const weaving =
     !noseSniperGiant &&
     !approach.closing &&

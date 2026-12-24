@@ -535,12 +535,12 @@ export function TacticalCanvas({
         aria-label="Weapon range legend"
         onMouseDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        className="absolute bottom-3 right-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 max-w-[220px] rounded-lg border border-zinc-800/90 bg-zinc-950/85 backdrop-blur-sm shadow-lg px-2.5 py-2 text-[10px] font-mono text-zinc-300 pointer-events-auto"
+        className="absolute bottom-3 right-3 flex flex-col gap-1.5 rounded-lg border border-zinc-800/90 bg-zinc-950/85 backdrop-blur-sm shadow-lg px-3 py-2.5 text-[15px] leading-tight font-mono text-zinc-300 pointer-events-auto"
       >
         {RANGE_LEGEND_ITEMS.map((item) => (
-          <span key={item.label} className="inline-flex items-center gap-1 whitespace-nowrap">
+          <span key={item.label} className="inline-flex items-center gap-2 whitespace-nowrap">
             <span
-              className="h-1.5 w-1.5 rounded-full shrink-0"
+              className="h-2.5 w-2.5 rounded-full shrink-0"
               style={{ backgroundColor: item.color }}
             />
             {item.label}

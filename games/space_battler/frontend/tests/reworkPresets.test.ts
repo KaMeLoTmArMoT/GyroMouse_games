@@ -19,6 +19,7 @@ const FIXED_STEP = 1 / 60;
 const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; team1: number }> = {
   giant_vs_giant: { total: 2, team0: 1, team1: 1 },
   giant_vs_100_mosquitoes: { total: 101, team0: 1, team1: 100 },
+  giant_vs_200_mosquitoes: { total: 201, team0: 1, team1: 200 },
   giant_vs_20_bombers: { total: 21, team0: 1, team1: 20 },
 };
 
@@ -37,10 +38,11 @@ function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number
 }
 
 describe("rework presets", () => {
-  it("exposes all 3 expected preset ids", () => {
+  it("exposes all 4 expected preset ids", () => {
     expect(REWORK_PRESETS).toEqual([
       "giant_vs_giant",
       "giant_vs_100_mosquitoes",
+      "giant_vs_200_mosquitoes",
       "giant_vs_20_bombers",
     ]);
   });

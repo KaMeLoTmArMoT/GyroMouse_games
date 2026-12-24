@@ -4,7 +4,12 @@ import { circleContactFraction, type MapObstacle, mapObstacleHitFraction } from 
 import { guidedObstacleAvoidanceAngle, sweptHit } from "./fireControl";
 import { clamp, normalizeAngle, vecAdd, vecScale, vecSub } from "./math2d";
 import { EW_JAM_RADIUS_SQ, isJammedByEnemyEw, navigationContext } from "./navigationContext";
-import { activeShieldRadius, hullEllipseAxes, shieldEnvelopeRadius } from "./shieldGeometry";
+import {
+  activeShieldRadius,
+  directionalSurfaceRadius,
+  hullEllipseAxes,
+  shieldEnvelopeRadius,
+} from "./shieldGeometry";
 import { isHeavyTorpedo, pointDefenseMode } from "./shipProfiles";
 import { SPATIAL_CELL_SIZE } from "./spatialGridConstants";
 import type { TeamIntel } from "./teamIntel";
@@ -978,7 +983,6 @@ export class ProjectileEngine {
     if (radius <= 0 || damage <= 0 || aliveShips.length === 0) return;
     const cx = center[0];
     const cy = center[1];
-    const radiusSq = radius * radius;
     if (shipSweeps) {
       this.ensureGrid(aliveShips, shipSweeps);
       const queryRadius = radius + this.maxShipExtent;
@@ -1007,11 +1011,14 @@ export class ProjectileEngine {
           bits ^= lsb;
           const ship = aliveShips[i];
           if (!ship.isAlive || ship.isDebris || ship.team === ownerTeam) continue;
-          const dx = ship.pos[0] - cx;
-          const dy = ship.pos[1] - cy;
-          const distSq = dx * dx + dy * dy;
-          if (distSq >= radiusSq) continue;
-          const falloff = clamp(1 - Math.sqrt(distSq) / radius, 0, 1);
+          const dx = cx - ship.pos[0];
+          const dy = cy - ship.pos[1];
+          const surfaceRadius = directionalSurfaceRadius(ship, dx, dy);
+          const bound = surfaceRadius + radius;
+          if (dx > bound || dx < -bound || dy > bound || dy < -bound) continue;
+          const surfaceDist = Math.max(0, Math.hypot(dx, dy) - surfaceRadius);
+          if (surfaceDist >= radius) continue;
+          const falloff = clamp(1 - surfaceDist / radius, 0, 1);
           if (falloff <= 0) continue;
           const parentId = ship.havenParentId;
           this.context.applyShipDamage(
@@ -1031,11 +1038,14 @@ export class ProjectileEngine {
     for (let i = 0; i < aliveShips.length; i++) {
       const ship = aliveShips[i];
       if (!ship.isAlive || ship.isDebris || ship.team === ownerTeam) continue;
-      const dx = ship.pos[0] - cx;
-      const dy = ship.pos[1] - cy;
-      const distSq = dx * dx + dy * dy;
-      if (distSq >= radiusSq) continue;
-      const falloff = clamp(1 - Math.sqrt(distSq) / radius, 0, 1);
+      const dx = cx - ship.pos[0];
+      const dy = cy - ship.pos[1];
+      const surfaceRadius = directionalSurfaceRadius(ship, dx, dy);
+      const bound = surfaceRadius + radius;
+      if (dx > bound || dx < -bound || dy > bound || dy < -bound) continue;
+      const surfaceDist = Math.max(0, Math.hypot(dx, dy) - surfaceRadius);
+      if (surfaceDist >= radius) continue;
+      const falloff = clamp(1 - surfaceDist / radius, 0, 1);
       if (falloff <= 0) continue;
       this.context.applyShipDamage(
         ship,

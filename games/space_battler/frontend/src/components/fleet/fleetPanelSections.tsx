@@ -606,6 +606,7 @@ export function renderFleetBuilderFooter({
   const REWORK_PRESET_LABELS: Record<ReworkPresetId, string> = {
     giant_vs_giant: "Giant vs Giant (7000u)",
     giant_vs_100_mosquitoes: "Giant vs 100 Mosquitoes (7000u)",
+    giant_vs_200_mosquitoes: "Giant vs 200 Mosquitoes (7000u)",
     giant_vs_20_bombers: "Giant vs 20 Torpedo Bombers (7000u)",
   };
   const selectedRework = REWORK_PRESETS.find((id) => `rework:${id}` === enemyPresetId);

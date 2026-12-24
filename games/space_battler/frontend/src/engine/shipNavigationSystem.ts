@@ -1191,7 +1191,7 @@ export function updateShipNavigation(
   const currentLateralSpeed = ship.velocity[0] * rightX + ship.velocity[1] * rightY;
   if (thrusterVelocity)
     desiredSpeed = thrusterVelocity[0] * forwardX + thrusterVelocity[1] * forwardY;
-  const maxReverseRatio = ship.hullModel === "alien_monolith_giant" ? 0.7 : 0.35;
+  const maxReverseRatio = ship.hullModel === "alien_monolith_giant" ? 0.58 : 0.35;
   desiredSpeed = Math.max(desiredSpeed, -ship.maxSpeed * maxReverseRatio);
   const lateralDamping =
     ship.hullClass === "scout" ? 10.0 : ship.hullClass === "strike_craft" ? 2.5 : 5.0;

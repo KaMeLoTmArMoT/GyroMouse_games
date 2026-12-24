@@ -9,6 +9,7 @@ import {
 export const REWORK_PRESETS = [
   "giant_vs_giant",
   "giant_vs_100_mosquitoes",
+  "giant_vs_200_mosquitoes",
   "giant_vs_20_bombers",
 ] as const;
 
@@ -48,6 +49,31 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
         const phaseOffset = rng() * Math.PI * 2;
         for (let i = 0; i < ringCount && spawned < count; i++) {
           const angle = phaseOffset + (i / ringCount) * Math.PI * 2 + (rng() - 0.5) * 0.08;
+          const radius = baseRadius + (rng() - 0.5) * 140;
+          const x = Math.cos(angle) * radius;
+          const y = Math.sin(angle) * radius;
+          const heading = Math.atan2(-y, -x);
+          const piloted = i % 2 === 0;
+          ships.push(createMosquito(1, [x, y], heading, `mosquito_${spawned}`, piloted));
+          spawned++;
+        }
+      }
+
+      return ships;
+    }
+
+    case "giant_vs_200_mosquitoes": {
+      const ships: ShipState[] = [createHumanBroadsideGiant(0, [0, 0], 0, "human_giant_0")];
+      const count = 200;
+      const rings = [25, 40, 60, 75];
+      let spawned = 0;
+
+      for (let r = 0; r < rings.length && spawned < count; r++) {
+        const ringCount = rings[r];
+        const baseRadius = 1500 + r * 420;
+        const phaseOffset = rng() * Math.PI * 2;
+        for (let i = 0; i < ringCount && spawned < count; i++) {
+          const angle = phaseOffset + (i / ringCount) * Math.PI * 2 + (rng() - 0.5) * 0.06;
           const radius = baseRadius + (rng() - 0.5) * 140;
           const x = Math.cos(angle) * radius;
           const y = Math.sin(angle) * radius;
