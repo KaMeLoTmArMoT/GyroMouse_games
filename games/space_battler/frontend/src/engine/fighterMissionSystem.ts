@@ -30,7 +30,7 @@ import {
   prepareNavigationContext,
   shipPhaseHash,
 } from "./navigationContext";
-import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
+import { directionalSurfaceRadius, isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { fighterShieldWaypoint, fighterTacticalTick, findNavigationTarget } from "./shipNavigationSystem";
 import { flakThreatRadius } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
@@ -706,22 +706,29 @@ export class FighterMissionSystem {
         if (wing.engagementStarted === undefined) {
           for (let i = 0; i < healthy.length; i++) {
             const ship = healthy[i];
-            if (
-              Math.hypot(ship.pos[0] - target.pos[0], ship.pos[1] - target.pos[1]) <=
-              engagementTriggerDist
-            ) {
+            const dx = ship.pos[0] - target.pos[0];
+            const dy = ship.pos[1] - target.pos[1];
+            const centerDist = Math.hypot(dx, dy);
+            const surfaceDist = bomberWing
+              ? centerDist
+              : Math.max(0, centerDist - directionalSurfaceRadius(target, dx, dy));
+            if (surfaceDist <= engagementTriggerDist) {
               wing.engagementStarted = timeElapsed;
               break;
             }
           }
         }
-        const targetEnvelope = bomberWing ? 1500 : shieldEnvelopeRadius(target) + 75;
+        const targetEnvelope = bomberWing ? 1500 : 75;
+        const minClearance = bomberWing ? target.size + 30 : 30;
         const engagementElapsed = timeElapsed - (wing.engagementStarted ?? timeElapsed);
         for (let i = 0; i < healthy.length; i++) {
           const ship = healthy[i];
           const dx = ship.pos[0] - target.pos[0];
           const dy = ship.pos[1] - target.pos[1];
-          const distance = Math.hypot(dx, dy);
+          const centerDist = Math.hypot(dx, dy);
+          const distance = bomberWing
+            ? centerDist
+            : Math.max(0, centerDist - directionalSurfaceRadius(target, dx, dy));
           let gunReady = false;
           for (let t = 0; t < ship.turrets.length; t++) {
             if (ship.turrets[t].cooldownTimer <= 0) {
@@ -732,7 +739,7 @@ export class FighterMissionSystem {
           if (
             target.hullClass !== "scout" &&
             ((ship.lastMissionShotTime ?? -Infinity) >= wing.phaseStarted ||
-              distance < target.size + 30 ||
+              distance < minClearance ||
               (!gunReady && (distance <= targetEnvelope || engagementElapsed >= 6)) ||
               (ship.maxSpeed > 0 &&
                 (this.flakByShip.get(ship)?.length ?? 0) > 0 &&
@@ -795,13 +802,13 @@ export class FighterMissionSystem {
         if (phase === "attack")
           for (let i = 0; i < healthy.length; i++) {
             const ship = healthy[i];
-            this.setPhase(
-              ship,
-              Math.hypot(ship.pos[0] - target.pos[0], ship.pos[1] - target.pos[1]) <
-                target.size + 30
-                ? "egress"
-                : "attack",
-            );
+            const dx = ship.pos[0] - target.pos[0];
+            const dy = ship.pos[1] - target.pos[1];
+            const centerDist = Math.hypot(dx, dy);
+            const tooClose = bomberWing
+              ? centerDist < target.size + 30
+              : Math.max(0, centerDist - directionalSurfaceRadius(target, dx, dy)) < 30;
+            this.setPhase(ship, tooClose ? "egress" : "attack");
           }
       }
       for (let i = 0; i < members.length; i++) {
@@ -904,7 +911,12 @@ export class FighterMissionSystem {
     const bomber = isTorpedoBomber(ship);
     const shipX = ship.pos[0];
     const shipY = ship.pos[1];
-    const targetDistance = Math.hypot(shipX - target.pos[0], shipY - target.pos[1]);
+    const targetDx = shipX - target.pos[0];
+    const targetDy = shipY - target.pos[1];
+    const targetCenterDist = Math.hypot(targetDx, targetDy);
+    const targetDistance = bomber
+      ? targetCenterDist
+      : Math.max(0, targetCenterDist - directionalSurfaceRadius(target, targetDx, targetDy));
     let gunReady = false;
     let liningUp = false;
     for (let i = 0; i < ship.turrets.length; i++) {
@@ -958,7 +970,9 @@ export class FighterMissionSystem {
       case "rejoin":
         break;
       case "attack": {
-        const standoff = bomber ? BOMBER_STANDOFF : shieldEnvelopeRadius(target) + 95;
+        const standoff = bomber
+          ? BOMBER_STANDOFF
+          : directionalSurfaceRadius(target, targetDx, targetDy) + 95;
         const toRallyX = rallySlotX - shipX;
         const toRallyY = rallySlotY - shipY;
         const acquiringCorridor =

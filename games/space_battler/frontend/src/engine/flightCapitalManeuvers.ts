@@ -800,14 +800,18 @@ export function capitalIntent(
         : boundary * ship.maxSpeed * 0.6 * side;
   const lateralBias = broadsideGiant ? rawLateralBias * 0.5 : rawLateralBias;
   const reverseAlongHull = noseSniperGiant && distance < radius;
-  const curvedFlank = broadsideGiant && closing && distance > standoffThreshold * 0.9;
+  const curvedFlank =
+    broadsideGiant &&
+    closing &&
+    distance > standoffThreshold * 0.9 &&
+    distance < standoffThreshold * 1.1;
   let flankHeading: number | undefined;
   let flankDir: Vector2 | undefined;
   if (curvedFlank) {
-    const farOffset = (36 * Math.PI) / 180;
+    const farOffset = 0;
     const nearOffset = Math.min(doctrine.broadside.arcOffset, (60 * Math.PI) / 180);
     const nearBlend = clamp(
-      (standoffThreshold * 1.5 - distance) / Math.max(1, standoffThreshold * 0.5),
+      (standoffThreshold * 1.1 - distance) / Math.max(1, standoffThreshold * 0.2),
       0,
       1,
     );

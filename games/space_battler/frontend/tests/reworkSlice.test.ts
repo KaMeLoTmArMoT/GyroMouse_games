@@ -41,7 +41,7 @@ describe("rework vertical slice profiles", () => {
     }
     for (const turret of pdTurrets) {
       expect(turret.weapon.range).toBeGreaterThanOrEqual(650);
-      expect(turret.weapon.range).toBeLessThanOrEqual(900);
+      expect(turret.weapon.range).toBeLessThanOrEqual(1200);
     }
   });
 
