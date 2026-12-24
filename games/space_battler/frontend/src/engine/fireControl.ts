@@ -932,6 +932,7 @@ export function acquireMountTarget(
   mapObstacles?: readonly MapObstacle[],
   teamIntel?: TeamIntel,
   tick?: number,
+  softTargetLoads?: Map<string, number>,
 ): FireSolution | null {
   const cosH = Math.cos(ship.heading);
   const sinH = Math.sin(ship.heading);
@@ -972,6 +973,9 @@ export function acquireMountTarget(
       : 0;
   turret.sideTargetId = undefined;
   const defense = pointDefenseMode(weapon);
+  const softTargetPenalty = weapon.weaponType === "point_defense" ? 10 : 8;
+  const applySoftLoadPenalty =
+    softTargetLoads !== undefined && softTargetLoads.size > 0 && ship.turrets.length >= 6;
   let defendedShips: ShipState[] | undefined;
   const state = resetAcquireEvalState();
   const primaryId = primary?.id;
@@ -1163,6 +1167,10 @@ export function acquireMountTarget(
       if (isSpinalOrMissile && (f & FC_FLAG_CAPITAL) !== 0) role += 3;
       if (isPdOrFighter && isEnemyStrikeCraft) role += 3;
       role += damagedPriority[i];
+      if (applySoftLoadPenalty && isEnemyStrikeCraft) {
+        const load = softTargetLoads.get(enemy.id) ?? 0;
+        if (load > 0) role -= load * softTargetPenalty;
+      }
       if (notPointDefense) role += capitalFinishPriority(ship, enemy, ships);
       let priority = isGhost ? -1 : 0;
       if (!isGhost && isEnemyStrikeCraft) {
@@ -1285,6 +1293,11 @@ export function acquireMountTarget(
         defense,
         resolveDefended,
       );
+      let role = scored.role;
+      if (applySoftLoadPenalty && enemy.hullClass === "strike_craft") {
+        const load = softTargetLoads.get(enemy.id) ?? 0;
+        if (load > 0) role -= load * softTargetPenalty;
+      }
       evaluateAcquireScalar(
         state,
         muzzle,
@@ -1308,7 +1321,7 @@ export function acquireMountTarget(
         primaryId,
         enemy,
         "ship",
-        scored.role,
+        role,
         isGhost ? -1 : scored.priority,
         tx,
         ty,

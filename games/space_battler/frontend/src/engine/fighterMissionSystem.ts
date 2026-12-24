@@ -36,7 +36,12 @@ import { flakThreatRadius } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
 
 const FIGHTER_STANDOFF = 520;
+const BOMBER_STANDOFF = 1650;
 const FIGHTER_CLEARANCE = 45;
+
+function isTorpedoBomber(ship: ShipState): boolean {
+  return ship.hullModel === "torpedo_bomber";
+}
 const WING_SIZE = 7;
 export const WING_WAVE_DELAY = 1.7;
 const WING_RELAUNCH_DELAY = 0.25;
@@ -592,6 +597,8 @@ export class FighterMissionSystem {
         (navigation.tick + shipPhaseHash(leader.id)) % SAFE_RALLY_STAGGER === 0;
       const wingCos = Math.cos(wing.heading);
       const wingSin = Math.sin(wing.heading);
+      const bomberWing = isTorpedoBomber(leader);
+      const wingStandoff = bomberWing ? BOMBER_STANDOFF : FIGHTER_STANDOFF;
       if (
         navigation.persistentCache &&
         cachedRally &&
@@ -601,7 +608,7 @@ export class FighterMissionSystem {
         cachedRally.target === target &&
         isCombatAlive(target) &&
         cachedRally.heading === wing.heading &&
-        cachedRally.standoff === FIGHTER_STANDOFF &&
+        cachedRally.standoff === wingStandoff &&
         cachedRally.memberCount === members.length
       ) {
         wing.rally[0] = target.pos[0] + -wingCos * cachedRally.distance;
@@ -612,7 +619,7 @@ export class FighterMissionSystem {
           wing.heading,
           members,
           aliveShips,
-          FIGHTER_STANDOFF,
+          wingStandoff,
         );
         if (navigation.persistentCache) {
           navigation.cache.safeRallyCache.set(rallyKey, {
@@ -620,7 +627,7 @@ export class FighterMissionSystem {
             fleetSignature: navigation.fleetSignature,
             target,
             heading: wing.heading,
-            standoff: FIGHTER_STANDOFF,
+            standoff: wingStandoff,
             memberCount: members.length,
             distance: Math.hypot(target.pos[0] - wing.rally[0], target.pos[1] - wing.rally[1]),
           });
@@ -682,16 +689,20 @@ export class FighterMissionSystem {
       let phase = wing.phase;
       // Each pilot breaks independently; a spent leader must not cancel a wingmate's shot.
       if (phase === "attack") {
+        const engagementTriggerDist = bomberWing ? 1900 : 600;
         if (wing.engagementStarted === undefined) {
           for (let i = 0; i < healthy.length; i++) {
             const ship = healthy[i];
-            if (Math.hypot(ship.pos[0] - target.pos[0], ship.pos[1] - target.pos[1]) <= 600) {
+            if (
+              Math.hypot(ship.pos[0] - target.pos[0], ship.pos[1] - target.pos[1]) <=
+              engagementTriggerDist
+            ) {
               wing.engagementStarted = timeElapsed;
               break;
             }
           }
         }
-        const targetEnvelope = shieldEnvelopeRadius(target) + 75;
+        const targetEnvelope = bomberWing ? 1500 : shieldEnvelopeRadius(target) + 75;
         const engagementElapsed = timeElapsed - (wing.engagementStarted ?? timeElapsed);
         for (let i = 0; i < healthy.length; i++) {
           const ship = healthy[i];
@@ -867,6 +878,7 @@ export class FighterMissionSystem {
         (ship.safeHavenTimer ?? 0) - (previous ? timeElapsed - previous.evaluatedAt : dt);
     }
     const isDamaged = this.needsCover(ship);
+    const bomber = isTorpedoBomber(ship);
     const shipX = ship.pos[0];
     const shipY = ship.pos[1];
     const targetDistance = Math.hypot(shipX - target.pos[0], shipY - target.pos[1]);
@@ -923,7 +935,7 @@ export class FighterMissionSystem {
       case "rejoin":
         break;
       case "attack": {
-        const standoff = shieldEnvelopeRadius(target) + 95;
+        const standoff = bomber ? BOMBER_STANDOFF : shieldEnvelopeRadius(target) + 95;
         const toRallyX = rallySlotX - shipX;
         const toRallyY = rallySlotY - shipY;
         const acquiringCorridor =
@@ -932,6 +944,18 @@ export class FighterMissionSystem {
         if (acquiringCorridor) {
           intentTargetX = rallySlotX;
           intentTargetY = rallySlotY;
+        } else if (bomber) {
+          const peelSign = wing.index % 2 === 0 ? 1 : -1;
+          const relX = shipX - target.pos[0];
+          const relY = shipY - target.pos[1];
+          const angle =
+            (Math.abs(relX) > 1e-6 || Math.abs(relY) > 1e-6
+              ? Math.atan2(relY, relX)
+              : wing.heading + Math.PI) +
+            peelSign * 0.28;
+          const orbitRadius = BOMBER_STANDOFF + slot * 28;
+          intentTargetX = target.pos[0] + Math.cos(angle) * orbitRadius;
+          intentTargetY = target.pos[1] + Math.sin(angle) * orbitRadius;
         } else if (isCapitalShip(target) || target.hullClass === "corvette") {
           const wp = fighterShieldWaypoint(ship, target, wing.index % 2 === 0 ? 1 : -1, true);
           intentTargetX = wp[0];
@@ -1147,6 +1171,7 @@ export class FighterMissionSystem {
       if (obstacleCount === MAX_OBSTACLES && distSq >= maxObstacleDistSq) continue;
       const capital = isCapitalShip(obstacle);
       const missionTarget =
+        !bomber &&
         liningUp &&
         (obstacle.id === target.id ||
           (phase === "intercept" && obstacle.id === ship.dogfightTargetId));

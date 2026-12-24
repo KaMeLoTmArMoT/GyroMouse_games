@@ -157,6 +157,7 @@ export class ClientCombatSimulation {
   private readonly pendingShotPool: PendingShot[] = [];
   private readonly missileLocks: Array<{ targetId: string; weapon: TurretMountState["weapon"] }> =
     [];
+  private readonly softTargetLoads = new Map<string, number>();
   private readonly repulsorSteps = new Map<string, number>();
   private readonly shipByIdMap = new Map<string, ShipState>();
   private neighborhoodCache = new NavigationNeighborhoodCache();
@@ -706,6 +707,9 @@ export class ClientCombatSimulation {
     const navCtx = navigationContext(aliveShips);
     for (const ship of aliveShips) {
       if (!ship.isAlive) continue;
+      const trackSoftTargets = ship.turrets.length >= 6;
+      const softTargetLoads = trackSoftTargets ? this.softTargetLoads : undefined;
+      if (softTargetLoads) softTargetLoads.clear();
       const ewJammed =
         ship.hullClass === "strike_craft" &&
         isJammedByEnemyEw(ship.pos[0], ship.pos[1], ship.team, navCtx);
@@ -730,7 +734,16 @@ export class ClientCombatSimulation {
           this.mapObstacles,
           this.intelEnabled ? this.teamIntel : undefined,
           this.tickCount,
+          softTargetLoads,
         );
+        if (
+          softTargetLoads &&
+          solution?.kind === "ship" &&
+          (solution.target as ShipState).hullClass === "strike_craft"
+        ) {
+          const targetId = solution.target.id;
+          softTargetLoads.set(targetId, (softTargetLoads.get(targetId) ?? 0) + 1);
+        }
         turret.currentTargetId = solution?.target.id ?? null;
         turret.currentTargetKind = solution?.kind;
         const trackingTarget = navigationTargets.get(ship.id);
