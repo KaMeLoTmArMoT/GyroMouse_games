@@ -630,7 +630,8 @@ describe("separation spatial broadphase", () => {
       return peer;
     });
     const boundaryIndices = [31, 32, 63, 64, 255, 256, 299];
-    for (const index of boundaryIndices) ships[index].pos = [index % 2 ? -250 : 250, 0];
+    // Keep boundary indices within the same SPATIAL_CELL_SIZE (512) bucket as ships[0] at [0, 0].
+    for (const index of boundaryIndices) ships[index].pos = [index % 2 ? -150 : 150, 0];
     const grid = prepareNavigationContext(ships, cache).separationGrid;
     grid.query(ships[0]);
     const indices: number[] = [];

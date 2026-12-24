@@ -223,8 +223,8 @@ describe("fleet spawn formations", () => {
         wingSize: 0,
       }));
     const carrierArena = computeDynamicArenaRadius(carrierSlots("blue"), carrierSlots("red"));
-    expect(carrierArena).toBeGreaterThanOrEqual(2300);
-    expect(carrierArena).toBeLessThanOrEqual(2500);
+    expect(carrierArena).toBeGreaterThanOrEqual(DEFAULT_ARENA_RADIUS);
+    expect(carrierArena).toBeLessThanOrEqual(Math.ceil((DEFAULT_ARENA_RADIUS * 1.35) / 50) * 50);
 
     const swarmSlots: FleetSlot[] = Array.from({ length: 500 }, (_, i) => ({
       id: `sc-${i}`,

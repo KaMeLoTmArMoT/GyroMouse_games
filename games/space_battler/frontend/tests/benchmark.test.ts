@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ARENA_HARD_PULL_RADIUS } from "../src/engine/arenaBoundary";
 import { CombatTelemetry } from "../src/engine/combatTelemetry";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
 import { assembleScenario, SCENARIOS } from "../src/engine/scenarios";
@@ -126,10 +127,11 @@ describe("headless benchmark", () => {
     expect(observer.batteries[battery.id].longestReadyTrackingSeconds).toBe(1);
     observer.onShot(1, ship, battery);
     expect(observer.batteries[battery.id].shots).toBe(1);
-    ship.pos = [2300, 0];
+    const outsideHardPull = ARENA_HARD_PULL_RADIUS + 100;
+    ship.pos = [outsideHardPull, 0];
     observer.onTick(1, 0.5, ships, []);
     observer.onTick(1.5, 0.5, ships, []);
-    expect(observer.maxRadius).toBe(2300);
+    expect(observer.maxRadius).toBe(outsideHardPull);
     expect(observer.hardPullEntries).toBe(1);
     expect(observer.shipSecondsOutsideHardPull).toBe(1);
   });

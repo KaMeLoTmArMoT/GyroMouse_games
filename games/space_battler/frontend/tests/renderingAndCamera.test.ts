@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { traceHeavyHull } from "../src/canvas/capitalHullDepth";
-import { VisualEffectsManager } from "../src/canvas/effects";
-import { engineNozzles, hasFighterHazard } from "../src/canvas/effects";
+import { engineNozzles, hasFighterHazard, VisualEffectsManager } from "../src/canvas/effects";
 import { drawPreviewDeckDetail, previewDeckDetails } from "../src/canvas/previewDeckDetails";
 import * as previewDepth from "../src/canvas/previewDepth";
 import { previewDepthFactor } from "../src/canvas/previewDepth";
@@ -13,6 +12,7 @@ import {
   pitchVerticalScale,
   screenToWorldPoint,
 } from "../src/canvas/TacticalCanvas";
+import { renderTacticalFrame } from "../src/canvas/tacticalFrameRenderer";
 import {
   computeCameraWorldBounds,
   MINIMAP_SIZE,
@@ -24,7 +24,6 @@ import {
   worldToMinimapPoint,
 } from "../src/canvas/tacticalMinimap";
 import * as turretRenderer from "../src/canvas/turretRenderer";
-import { renderTacticalFrame } from "../src/canvas/tacticalFrameRenderer";
 import { discVisible, segmentVisible, worldViewport } from "../src/canvas/viewport";
 import { inspectorFeatures } from "../src/components/inspectorFeatures";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
@@ -677,7 +676,7 @@ describe("ship sprite cache", () => {
     expect(halfImage.width).toBe(Math.round(Math.ceil((ship.size * 1.6 + 4) * 2 * 3) * 0.5));
 
     const { ctx: quarterCtx, calls: quarterCalls } = context();
-    expect(() => renderShip(quarterCtx, ship, false, [], 0, Math.PI / 2, 0.1, 0.1)).not.toThrow();
+    expect(() => renderShip(quarterCtx, ship, false, [], 0, Math.PI / 2, 0.1, 0.2)).not.toThrow();
     expect(quarterCtx.imageSmoothingEnabled).toBe(true);
     expect(quarterCtx.imageSmoothingQuality).toBe("high");
     const quarterDrawCall = quarterCalls.get("drawImage")?.mock.calls[0];
@@ -687,6 +686,11 @@ describe("ship sprite cache", () => {
     expect(quarterImage.width).toBe(
       Math.round(Math.round(Math.ceil((ship.size * 1.6 + 4) * 2 * 3) * 0.5) * 0.5),
     );
+
+    const { ctx: iconCtx, calls: iconCalls } = context();
+    expect(() => renderShip(iconCtx, ship, false, [], 0, Math.PI / 2, 0.1, 0.1)).not.toThrow();
+    expect(iconCalls.get("drawImage")).toBeUndefined();
+    expect(iconCalls.get("fill")).toHaveBeenCalled();
   });
 });
 
@@ -930,7 +934,9 @@ describe("tactical minimap", () => {
 describe("selected ship vision zones", () => {
   const frameContext = () => {
     const { ctx, calls } = context();
-    (ctx as unknown as { measureText: () => { width: number } }).measureText = () => ({ width: 40 });
+    (ctx as unknown as { measureText: () => { width: number } }).measureText = () => ({
+      width: 40,
+    });
     return { ctx, calls };
   };
 
@@ -993,12 +999,7 @@ describe("selected ship vision zones", () => {
   it("skips vision zones when selected ship is unseen or debris", () => {
     vi.stubGlobal("window", { devicePixelRatio: 1 });
     const sim = new ClientCombatSimulation();
-    const [ship] = buildFleetFromSlots(
-      [{ id: "r1", hullClass: "cruiser", groupId: 1 }],
-      1,
-      0,
-      0,
-    );
+    const [ship] = buildFleetFromSlots([{ id: "r1", hullClass: "cruiser", groupId: 1 }], 1, 0, 0);
     sim.addShip(ship);
     ship.intelBlueStatus = 0; // INTEL_UNSEEN
     const profile = SENSOR_PROFILES.cruiser;

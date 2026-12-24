@@ -1,4 +1,10 @@
 import { describe, expect, it } from "vitest";
+import {
+  activeArenaRadius,
+  applyArenaRadiation,
+  BATTLE_ROYALE_SHRINK_DELAY_S,
+  radiationIntensity,
+} from "../src/engine/arenaBoundary";
 import { createMapObstacles } from "../src/engine/battleMaps";
 import { mountPosition } from "../src/engine/fireControl";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
@@ -9,12 +15,6 @@ import {
   imminentSkirmishThreat,
   skirmishFleetVelocity,
 } from "../src/engine/flightBehaviors";
-import {
-  activeArenaRadius,
-  applyArenaRadiation,
-  BATTLE_ROYALE_SHRINK_DELAY_S,
-  radiationIntensity,
-} from "../src/engine/arenaBoundary";
 import {
   ARENA_HARD_PULL_RADIUS,
   ARENA_RADIUS,
@@ -467,11 +467,11 @@ describe("predictive arena steering", () => {
       const craft = ship(hull);
       craft.velocity = [craft.maxSpeed, 0];
       const desired: Vector2 = [craft.maxSpeed, 0];
-      craft.pos = [ARENA_RADIUS - 600, 0];
+      craft.pos = [ARENA_RADIUS * 0.7, 0];
       expect(arenaVelocity(craft, desired)).toEqual(desired);
-      craft.pos = [ARENA_RADIUS - 400, 0];
+      craft.pos = [ARENA_RADIUS * 0.79, 0];
       const early = arenaVelocity(craft, desired);
-      craft.pos = [ARENA_RADIUS - 100, 0];
+      craft.pos = [ARENA_RADIUS * 0.95, 0];
       const near = arenaVelocity(craft, desired);
       expect(early[0]).toBeLessThan(desired[0]);
       expect(early[1]).toBeGreaterThan(0);

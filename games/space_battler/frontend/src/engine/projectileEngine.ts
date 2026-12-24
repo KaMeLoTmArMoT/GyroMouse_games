@@ -2,18 +2,14 @@ import type { ProjectileState, ShipState, Vector2, WeaponDefinition } from "../t
 import { ARENA_RADIUS } from "./arenaBoundary";
 import { circleContactFraction, type MapObstacle, mapObstacleHitFraction } from "./battleMaps";
 import { guidedObstacleAvoidanceAngle, sweptHit } from "./fireControl";
-import {
-  EW_JAM_RADIUS_SQ,
-  isJammedByEnemyEw,
-  navigationContext,
-} from "./navigationContext";
 import { clamp, normalizeAngle, vecAdd, vecScale, vecSub } from "./math2d";
+import { EW_JAM_RADIUS_SQ, isJammedByEnemyEw, navigationContext } from "./navigationContext";
 import { activeShieldRadius, shieldEnvelopeRadius } from "./shieldGeometry";
 import { isHeavyTorpedo, pointDefenseMode } from "./shipProfiles";
+import { SPATIAL_CELL_SIZE } from "./spatialGridConstants";
 import type { TeamIntel } from "./teamIntel";
 import { WasmHotLoops } from "./wasmHotLoops";
 
-const GRID_CELL_SIZE = 256;
 const COS_30 = Math.cos(Math.PI / 6);
 const SIN_30 = 0.5;
 const MISSILE_SEEKER_RANGE = 450;
@@ -28,6 +24,42 @@ function missileIdHash(id: string): number {
 }
 
 export type FlakBurstCallback = (pos: Vector2, radius: number, ownerTeam: number) => void;
+
+export type BallisticKind = "railgun" | "ap" | "he" | "torpedo";
+
+export interface BallisticMeta {
+  kind: BallisticKind;
+  penBudget?: number;
+  thinCost?: number;
+  armingThreshold?: number;
+  unarmedPierces?: number;
+  fuseDelay?: number;
+  fuseArmed?: boolean;
+  fuseRemaining?: number;
+  aoeRadius?: number;
+  aoeDamage?: number;
+  piercedIds?: Set<string>;
+}
+
+const DEFAULT_ARMING_THRESHOLD = 14;
+const DEFAULT_RAILGUN_PEN_BUDGET = 1.0;
+const DEFAULT_RAILGUN_THIN_COST = 0.35;
+const DEFAULT_AP_THIN_COST = 0.175;
+const DEFAULT_AP_FUSE_DELAY = 0.12;
+const ballisticMetaMap = new WeakMap<ProjectileState, BallisticMeta>();
+
+export function setBallisticMeta(projectile: ProjectileState, meta: BallisticMeta): BallisticMeta {
+  const stored: BallisticMeta = { ...meta };
+  if ((stored.kind === "railgun" || stored.kind === "ap") && !stored.piercedIds) {
+    stored.piercedIds = new Set();
+  }
+  ballisticMetaMap.set(projectile, stored);
+  return stored;
+}
+
+export function getBallisticMeta(projectile: ProjectileState): BallisticMeta | undefined {
+  return ballisticMetaMap.get(projectile);
+}
 
 interface ProjectileContext {
   // Shared damage resolution owns shield havens, layer accounting, telemetry and impact VFX.
@@ -78,7 +110,7 @@ export class ProjectileEngine {
   private gridCell(coord: number): number {
     return Math.max(
       0,
-      Math.min(this.gridWidth - 1, Math.floor((coord + this.gridOrigin) / GRID_CELL_SIZE)),
+      Math.min(this.gridWidth - 1, Math.floor((coord + this.gridOrigin) / SPATIAL_CELL_SIZE)),
     );
   }
 
@@ -87,7 +119,7 @@ export class ProjectileEngine {
     this.gridBuilt = true;
     const shipCount = aliveShips.length;
     const origin = ARENA_RADIUS;
-    const width = Math.max(1, Math.ceil((2 * origin) / GRID_CELL_SIZE));
+    const width = Math.max(1, Math.ceil((2 * origin) / SPATIAL_CELL_SIZE));
     if (width !== this.gridWidth) {
       this.gridWidth = width;
       this.gridHeads = new Int32Array(width * width);
@@ -150,7 +182,7 @@ export class ProjectileEngine {
 
     for (let r = 0; r <= maxRing; r++) {
       if (r > 0 && closest < Infinity) {
-        const minRingDist = (r - 1) * GRID_CELL_SIZE;
+        const minRingDist = (r - 1) * SPATIAL_CELL_SIZE;
         if (minRingDist * minRingDist > closest) break;
       }
 
@@ -162,16 +194,16 @@ export class ProjectileEngine {
       for (let y = yStart; y <= yEnd; y++) {
         const onYEdge = y === cy - r || y === cy + r;
         const rowOffset = y * width;
-        const cellMinY = y === 0 ? -Infinity : y * GRID_CELL_SIZE - origin;
-        const cellMaxY = y === width - 1 ? Infinity : (y + 1) * GRID_CELL_SIZE - origin;
+        const cellMinY = y === 0 ? -Infinity : y * SPATIAL_CELL_SIZE - origin;
+        const cellMaxY = y === width - 1 ? Infinity : (y + 1) * SPATIAL_CELL_SIZE - origin;
 
         for (let x = xStart; x <= xEnd; x++) {
           if (r > 0 && !onYEdge && x !== cx - r && x !== cx + r) continue;
           const head = this.gridHeads[rowOffset + x];
           if (head === -1) continue;
 
-          const cellMinX = x === 0 ? -Infinity : x * GRID_CELL_SIZE - origin;
-          const cellMaxX = x === width - 1 ? Infinity : (x + 1) * GRID_CELL_SIZE - origin;
+          const cellMinX = x === 0 ? -Infinity : x * SPATIAL_CELL_SIZE - origin;
+          const cellMaxX = x === width - 1 ? Infinity : (x + 1) * SPATIAL_CELL_SIZE - origin;
 
           // Distance prune against current best target.
           if (closest < Infinity) {
@@ -201,7 +233,8 @@ export class ProjectileEngine {
             const angle = normalizeAngle(Math.atan2(dy, dx) - currentAngle);
             if (Math.abs(angle) <= Math.PI / 6) {
               if (
-                (!mapObstacles?.length || mapObstacleHitFraction(mapObstacles, p.pos, candidate.pos) >= 1) &&
+                (!mapObstacles?.length ||
+                  mapObstacleHitFraction(mapObstacles, p.pos, candidate.pos) >= 1) &&
                 (distance < closest || idx < bestIndex)
               ) {
                 target = candidate;
@@ -358,6 +391,158 @@ export class ProjectileEngine {
 
       const start = starts.get(p.id) ?? p.pos;
       const end = vecAdd(start, vecScale(p.velocity, step));
+      const meta = ballisticMetaMap.get(p);
+
+      // Armed fuse countdown (AP after 2nd thin target or thick target, or delayed HE/torpedo).
+      if (meta?.fuseArmed) {
+        const remaining = (meta.fuseRemaining ?? 0) - step;
+        const fuseT = step > 0 ? clamp((meta.fuseRemaining ?? 0) / step, 0, 1) : 0;
+        p.lifetime = Math.max(0, p.lifetime - dt);
+        if (remaining <= 1e-9) {
+          p.pos = vecAdd(start, vecScale(vecSub(end, start), fuseT));
+          this.detonateBlast(p, meta, aliveShips, shipSweeps);
+          p.hp = 0;
+          p.lifetime = 0;
+        } else {
+          meta.fuseRemaining = remaining;
+          p.pos = end;
+          if (p.lifetime > 1e-9) active.push(p);
+        }
+        continue;
+      }
+
+      // Railgun / AP piercing path (strictly 2D, skips already-pierced ship IDs).
+      if (meta && (meta.kind === "railgun" || meta.kind === "ap")) {
+        const fraction = step / dt;
+        let obstacleT = Infinity;
+        if (mapObstacles) {
+          for (const obstacle of mapObstacles) {
+            const t = circleContactFraction(
+              start[0] - obstacle.previousPos[0],
+              start[1] - obstacle.previousPos[1],
+              end[0] - start[0] - (obstacle.pos[0] - obstacle.previousPos[0]) * fraction,
+              end[1] - start[1] - (obstacle.pos[1] - obstacle.previousPos[1]) * fraction,
+              obstacle.radius,
+            );
+            if (t < obstacleT && Number.isFinite(t)) obstacleT = t;
+          }
+        }
+        const hits = this.collectPiercingHits(
+          start,
+          end,
+          fraction,
+          p.ownerTeam,
+          meta,
+          aliveShips,
+          shipSweeps,
+        );
+        const armingThreshold = meta.armingThreshold ?? DEFAULT_ARMING_THRESHOLD;
+        const thinCost =
+          meta.thinCost ??
+          (meta.kind === "railgun" ? DEFAULT_RAILGUN_THIN_COST : DEFAULT_AP_THIN_COST);
+        let penBudget = meta.penBudget ?? DEFAULT_RAILGUN_PEN_BUDGET;
+        let terminated = false;
+        let armedThisTick = false;
+
+        if (!meta.piercedIds) meta.piercedIds = new Set();
+
+        for (let h = 0; h < hits.length; h++) {
+          const hit = hits[h];
+          if (hit.t > obstacleT) break;
+          const ship = aliveShips[hit.index];
+          meta.piercedIds.add(ship.id);
+          const hitPos = vecAdd(start, vecScale(vecSub(end, start), Math.min(hit.t, 1)));
+          const parentId = ship.havenParentId;
+          this.context.applyShipDamage(
+            ship,
+            p.damage,
+            p.weapon,
+            p.ownerTeam,
+            p.ownerId,
+            p.ownerMountId,
+            hitPos,
+          );
+          this.refreshDamagedShip(hit.index, aliveShips, parentId);
+
+          const isThin = ship.size <= armingThreshold;
+          if (meta.kind === "railgun") {
+            if (isThin) {
+              penBudget = Math.max(0, penBudget - thinCost);
+              if (penBudget <= 1e-9) {
+                penBudget = 0;
+                p.pos = hitPos;
+                terminated = true;
+                break;
+              }
+            } else {
+              // Thick target consumes remaining penetration budget and stops projectile.
+              penBudget = 0;
+              p.pos = hitPos;
+              terminated = true;
+              break;
+            }
+          } else {
+            // AP projectile: unarmedPierces ignores 1st thin target, arms on 2nd or any thick target.
+            if (isThin) {
+              const pierces = (meta.unarmedPierces ?? 0) + 1;
+              meta.unarmedPierces = pierces;
+              penBudget = Math.max(0, penBudget - thinCost);
+              if (pierces >= 2) {
+                const fuseDelay = meta.fuseDelay ?? DEFAULT_AP_FUSE_DELAY;
+                const postHitStep = step * (1 - Math.min(hit.t, 1));
+                meta.fuseArmed = true;
+                if (fuseDelay <= postHitStep + 1e-9) {
+                  const detT = Math.min(1, hit.t + (step > 0 ? fuseDelay / step : 0));
+                  p.pos = vecAdd(start, vecScale(vecSub(end, start), detT));
+                  this.detonateBlast(p, meta, aliveShips, shipSweeps);
+                  terminated = true;
+                } else {
+                  meta.fuseRemaining = fuseDelay - postHitStep;
+                  armedThisTick = true;
+                }
+                break;
+              }
+              if (penBudget <= 1e-9) {
+                penBudget = 0;
+                p.pos = hitPos;
+                terminated = true;
+                break;
+              }
+            } else {
+              // Thick target arms AP fuse immediately.
+              const fuseDelay = meta.fuseDelay ?? DEFAULT_AP_FUSE_DELAY;
+              const postHitStep = step * (1 - Math.min(hit.t, 1));
+              meta.fuseArmed = true;
+              if (fuseDelay <= postHitStep + 1e-9) {
+                const detT = Math.min(1, hit.t + (step > 0 ? fuseDelay / step : 0));
+                p.pos = vecAdd(start, vecScale(vecSub(end, start), detT));
+                this.detonateBlast(p, meta, aliveShips, shipSweeps);
+                terminated = true;
+              } else {
+                meta.fuseRemaining = fuseDelay - postHitStep;
+                armedThisTick = true;
+              }
+              break;
+            }
+          }
+        }
+
+        meta.penBudget = penBudget;
+        p.lifetime = Math.max(0, p.lifetime - dt);
+        if (terminated) {
+          p.hp = 0;
+          p.lifetime = 0;
+        } else if (!armedThisTick && Number.isFinite(obstacleT) && obstacleT <= 1) {
+          p.pos = vecAdd(start, vecScale(vecSub(end, start), obstacleT));
+          p.hp = 0;
+          p.lifetime = 0;
+        } else {
+          p.pos = end;
+          if (p.lifetime > 1e-9) active.push(p);
+        }
+        continue;
+      }
+
       const flak = p.weapon.flak;
       const fraction = step / dt;
       const victimIndex = hotLoops.findProjectileShipHitWasm(
@@ -420,18 +605,31 @@ export class ProjectileEngine {
         this.damageProjectile(intercepted, 15, p.ownerTeam, "rotary PD");
         p.hp = 0;
       } else if (victim) {
-        const parentId = victim.havenParentId;
-        this.context.applyShipDamage(
-          victim,
-          p.damage,
-          p.weapon,
-          p.ownerTeam,
-          p.ownerId,
-          p.ownerMountId,
-          p.pos,
-        );
-        this.refreshDamagedShip(victimIndex, aliveShips, parentId);
-        p.hp = 0;
+        if (meta && (meta.kind === "he" || meta.kind === "torpedo")) {
+          const fuseDelay = meta.fuseDelay ?? 0;
+          if (fuseDelay > 1e-9) {
+            meta.fuseArmed = true;
+            meta.fuseRemaining = fuseDelay;
+            if (p.lifetime > 1e-9) active.push(p);
+          } else {
+            this.detonateBlast(p, meta, aliveShips, shipSweeps);
+            p.hp = 0;
+            p.lifetime = 0;
+          }
+        } else {
+          const parentId = victim.havenParentId;
+          this.context.applyShipDamage(
+            victim,
+            p.damage,
+            p.weapon,
+            p.ownerTeam,
+            p.ownerId,
+            p.ownerMountId,
+            p.pos,
+          );
+          this.refreshDamagedShip(victimIndex, aliveShips, parentId);
+          p.hp = 0;
+        }
       } else if (p.lifetime > 1e-9) {
         active.push(p);
       }
@@ -575,6 +773,186 @@ export class ProjectileEngine {
 
     this.context.onDetonate([...flak.pos], profile.blastRadius, flak.ownerTeam);
     this.context.onFlakAudio(flak);
+  }
+
+  private collectPiercingHits(
+    start: Vector2,
+    end: Vector2,
+    fraction: number,
+    ownerTeam: number,
+    meta: BallisticMeta,
+    aliveShips: ShipState[],
+    shipSweeps: Float64Array,
+  ): Array<{ index: number; t: number }> {
+    const hits: Array<{ index: number; t: number }> = [];
+    if (aliveShips.length === 0) return hits;
+    this.ensureGrid(aliveShips, shipSweeps);
+    const minSegX = Math.min(start[0], end[0]);
+    const maxSegX = Math.max(start[0], end[0]);
+    const minSegY = Math.min(start[1], end[1]);
+    const maxSegY = Math.max(start[1], end[1]);
+    const pad = this.maxShipExtent;
+    const minX = this.gridCell(minSegX - pad);
+    const maxX = this.gridCell(maxSegX + pad);
+    const minY = this.gridCell(minSegY - pad);
+    const maxY = this.gridCell(maxSegY + pad);
+    const candidates = this.gridCandidates;
+    const wordCount = this.gridWordCount;
+    candidates.fill(0, 0, wordCount);
+    const width = this.gridWidth;
+    for (let y = minY; y <= maxY; y++) {
+      const rowOffset = y * width;
+      for (let x = minX; x <= maxX; x++) {
+        for (let idx = this.gridHeads[rowOffset + x]; idx !== -1; idx = this.gridNext[idx]) {
+          candidates[idx >>> 5] |= 1 << (idx & 31);
+        }
+      }
+    }
+    const piercedIds = meta.piercedIds;
+    const sx = start[0];
+    const sy = start[1];
+    const ex = end[0];
+    const ey = end[1];
+    for (let word = 0; word < wordCount; word++) {
+      let bits = candidates[word];
+      const base = word << 5;
+      while (bits !== 0) {
+        const lsb = bits & -bits;
+        const i = base + (31 - Math.clz32(lsb));
+        bits ^= lsb;
+        const ship = aliveShips[i];
+        if (!ship.isAlive || ship.isDebris || ship.team === ownerTeam) continue;
+        if (piercedIds?.has(ship.id)) continue;
+        const offset = i * 5;
+        const ox = shipSweeps[offset];
+        const oy = shipSweeps[offset + 1];
+        const x0 = sx - ox;
+        const y0 = sy - oy;
+        const x1 = ex - (ox + shipSweeps[offset + 2] * fraction);
+        const y1 = ey - (oy + shipSweeps[offset + 3] * fraction);
+        const radius = shipSweeps[offset + 4];
+        if (
+          (x0 > radius && x1 > radius) ||
+          (x0 < -radius && x1 < -radius) ||
+          (y0 > radius && y1 > radius) ||
+          (y0 < -radius && y1 < -radius)
+        ) {
+          continue;
+        }
+        const t = sweptHit([x0, y0], [x1, y1], radius);
+        if (t !== null) hits.push({ index: i, t });
+      }
+    }
+    if (hits.length > 1) hits.sort((a, b) => a.t - b.t || a.index - b.index);
+    return hits;
+  }
+
+  private detonateBlast(
+    p: ProjectileState,
+    meta: BallisticMeta,
+    aliveShips: ShipState[],
+    shipSweeps: Float64Array,
+  ): void {
+    const radius = meta.aoeRadius ?? 0;
+    const damage = meta.aoeDamage ?? p.damage;
+    this.applyAoeExplosion(
+      p.pos,
+      radius,
+      damage,
+      p.weapon,
+      p.ownerTeam,
+      p.ownerId,
+      p.ownerMountId,
+      aliveShips,
+      shipSweeps,
+    );
+    this.context.onDetonate([...p.pos], radius, p.ownerTeam);
+  }
+
+  /** Shared 2D linear-falloff AoE blast used by HE, torpedo, and armed AP rounds. */
+  applyAoeExplosion(
+    center: Vector2,
+    radius: number,
+    damage: number,
+    weapon: WeaponDefinition,
+    ownerTeam: number,
+    ownerId: string,
+    ownerMountId: string | undefined,
+    aliveShips: ShipState[],
+    shipSweeps?: Float64Array,
+  ): void {
+    if (radius <= 0 || damage <= 0 || aliveShips.length === 0) return;
+    const cx = center[0];
+    const cy = center[1];
+    const radiusSq = radius * radius;
+    if (shipSweeps) {
+      this.ensureGrid(aliveShips, shipSweeps);
+      const queryRadius = radius + this.maxShipExtent;
+      const minX = this.gridCell(cx - queryRadius);
+      const maxX = this.gridCell(cx + queryRadius);
+      const minY = this.gridCell(cy - queryRadius);
+      const maxY = this.gridCell(cy + queryRadius);
+      const candidates = this.gridCandidates;
+      const wordCount = this.gridWordCount;
+      candidates.fill(0, 0, wordCount);
+      const width = this.gridWidth;
+      for (let y = minY; y <= maxY; y++) {
+        const rowOffset = y * width;
+        for (let x = minX; x <= maxX; x++) {
+          for (let idx = this.gridHeads[rowOffset + x]; idx !== -1; idx = this.gridNext[idx]) {
+            candidates[idx >>> 5] |= 1 << (idx & 31);
+          }
+        }
+      }
+      for (let word = 0; word < wordCount; word++) {
+        let bits = candidates[word];
+        const base = word << 5;
+        while (bits !== 0) {
+          const lsb = bits & -bits;
+          const i = base + (31 - Math.clz32(lsb));
+          bits ^= lsb;
+          const ship = aliveShips[i];
+          if (!ship.isAlive || ship.isDebris || ship.team === ownerTeam) continue;
+          const dx = ship.pos[0] - cx;
+          const dy = ship.pos[1] - cy;
+          const distSq = dx * dx + dy * dy;
+          if (distSq >= radiusSq) continue;
+          const falloff = clamp(1 - Math.sqrt(distSq) / radius, 0, 1);
+          if (falloff <= 0) continue;
+          const parentId = ship.havenParentId;
+          this.context.applyShipDamage(
+            ship,
+            damage * falloff,
+            weapon,
+            ownerTeam,
+            ownerId,
+            ownerMountId,
+            center,
+          );
+          this.refreshDamagedShip(i, aliveShips, parentId);
+        }
+      }
+      return;
+    }
+    for (let i = 0; i < aliveShips.length; i++) {
+      const ship = aliveShips[i];
+      if (!ship.isAlive || ship.isDebris || ship.team === ownerTeam) continue;
+      const dx = ship.pos[0] - cx;
+      const dy = ship.pos[1] - cy;
+      const distSq = dx * dx + dy * dy;
+      if (distSq >= radiusSq) continue;
+      const falloff = clamp(1 - Math.sqrt(distSq) / radius, 0, 1);
+      if (falloff <= 0) continue;
+      this.context.applyShipDamage(
+        ship,
+        damage * falloff,
+        weapon,
+        ownerTeam,
+        ownerId,
+        ownerMountId,
+        center,
+      );
+    }
   }
 
   damageProjectile(

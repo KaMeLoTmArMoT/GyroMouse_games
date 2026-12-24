@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_ARENA_RADIUS } from "../src/engine/arenaBoundary";
+import {
+  assembleReworkPreset,
+  assembleReworkStressScenario,
+  REWORK_PRESETS,
+  type ReworkPresetId,
+} from "../src/engine/reworkPresets";
+import { ClientCombatSimulation } from "../src/engine/simulation";
+import {
+  createSimulationSnapshotBuffer,
+  MAX_WORKER_MOUNTS,
+  packSimulationSnapshot,
+  SIMULATION_SNAPSHOT_BYTE_LENGTH,
+} from "../src/engine/simulationWorkerProtocol";
+import { TurretPool } from "../src/engine/turretPool";
+
+const FIXED_STEP = 1 / 60;
+const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; team1: number }> = {
+  giant_vs_giant: { total: 2, team0: 1, team1: 1 },
+  giant_vs_100_mosquitoes: { total: 101, team0: 1, team1: 100 },
+  giant_vs_20_bombers: { total: 21, team0: 1, team1: 20 },
+};
+
+function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number): Uint8Array {
+  const sim = new ClientCombatSimulation("empty_void");
+  for (const ship of assembleReworkPreset(preset, seed)) {
+    expect(sim.addShip(ship)).toBe(true);
+  }
+  for (let i = 0; i < ticks; i++) {
+    sim.update(FIXED_STEP);
+  }
+  const buffer = createSimulationSnapshotBuffer();
+  const { byteLength } = packSimulationSnapshot(sim, buffer);
+  expect(byteLength).toBe(SIMULATION_SNAPSHOT_BYTE_LENGTH);
+  return new Uint8Array(buffer);
+}
+
+describe("rework presets", () => {
+  it("exposes all 3 expected preset ids", () => {
+    expect(REWORK_PRESETS).toEqual([
+      "giant_vs_giant",
+      "giant_vs_100_mosquitoes",
+      "giant_vs_20_bombers",
+    ]);
+  });
+
+  for (const preset of REWORK_PRESETS) {
+    it(`${preset}: spawns exact counts, fits arena & TurretPool, and is deterministic`, () => {
+      const ships = assembleReworkPreset(preset, 42);
+      const expected = EXPECTED_COUNTS[preset];
+
+      expect(ships).toHaveLength(expected.total);
+      expect(ships.filter((s) => s.team === 0)).toHaveLength(expected.team0);
+      expect(ships.filter((s) => s.team === 1)).toHaveLength(expected.team1);
+
+      const pool = new TurretPool(MAX_WORKER_MOUNTS);
+      for (const ship of ships) {
+        const dist = Math.hypot(ship.pos[0], ship.pos[1]);
+        expect(dist + ship.size).toBeLessThan(DEFAULT_ARENA_RADIUS);
+        const start = pool.allocate(ship.turrets.length);
+        expect(start).not.toBeNull();
+      }
+      expect(pool.activeCount).toBeLessThanOrEqual(MAX_WORKER_MOUNTS);
+
+      const runA = runTicksAndSnapshot(preset, 42, 60);
+      const runB = runTicksAndSnapshot(preset, 42, 60);
+      expect(Buffer.from(runA).equals(Buffer.from(runB))).toBe(true);
+    });
+  }
+
+  it("giant_vs_giant separates giants by ~3800u", () => {
+    const [human, alien] = assembleReworkPreset("giant_vs_giant", 42);
+    const dist = Math.hypot(alien.pos[0] - human.pos[0], alien.pos[1] - human.pos[1]);
+    expect(dist).toBeCloseTo(3800, 5);
+  });
+
+  it("giant_vs_100_mosquitoes includes both piloted and drone mosquitoes", () => {
+    const ships = assembleReworkPreset("giant_vs_100_mosquitoes", 42);
+    const mosquitoes = ships.slice(1);
+    const piloted = mosquitoes.filter((s) => Number.isFinite(s.maxLateralG)).length;
+    const drones = mosquitoes.filter((s) => !Number.isFinite(s.maxLateralG)).length;
+    expect(piloted).toBeGreaterThan(0);
+    expect(drones).toBeGreaterThan(0);
+    expect(piloted + drones).toBe(100);
+  });
+
+  it("assembleReworkStressScenario spawns 4 giants + 250 mosquitoes = 474 turrets inside arena", () => {
+    const ships = assembleReworkStressScenario(42);
+    expect(ships).toHaveLength(254);
+
+    const pool = new TurretPool(MAX_WORKER_MOUNTS);
+    for (const ship of ships) {
+      const dist = Math.hypot(ship.pos[0], ship.pos[1]);
+      expect(dist + ship.size).toBeLessThan(DEFAULT_ARENA_RADIUS);
+      expect(pool.allocate(ship.turrets.length)).not.toBeNull();
+    }
+    expect(pool.activeCount).toBe(474);
+  });
+});

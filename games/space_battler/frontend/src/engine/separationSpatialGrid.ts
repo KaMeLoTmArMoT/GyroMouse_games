@@ -2,9 +2,7 @@ import type { ShipState } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { flakThreatRadius } from "./shipProfiles";
-
-// Index geometry only; this does not change any physical clearance or arena bound.
-const CELL_SIZE = 256;
+import { SPATIAL_CELL_SIZE } from "./spatialGridConstants";
 
 export const GRID_FLAG_ALIVE = 1 << 0;
 export const GRID_FLAG_CAPITAL = 1 << 1;
@@ -51,7 +49,7 @@ export class SeparationSpatialGrid {
 
   rebuild(ships: ShipState[]): void {
     this.ships = ships;
-    const width = Math.max(1, Math.ceil((2 * ARENA_RADIUS) / CELL_SIZE));
+    const width = Math.max(1, Math.ceil((2 * ARENA_RADIUS) / SPATIAL_CELL_SIZE));
     if (width !== this.width) {
       this.width = width;
       this.heads = new Int32Array(width * width);
@@ -166,12 +164,7 @@ export class SeparationSpatialGrid {
         ? 0
         : ship.hullClass === "strike_craft"
           ? envelope + this.maxEnvelope + 30
-          : Math.max(
-              420,
-              220,
-              ship.size + this.maxSize + 90,
-              envelope + this.maxEnvelope + 30,
-            );
+          : Math.max(420, 220, ship.size + this.maxSize + 90, envelope + this.maxEnvelope + 30);
     const closing =
       Math.abs(ship.velocity[0]) +
       this.maxVelocityX +
@@ -214,13 +207,13 @@ export class SeparationSpatialGrid {
           // Edge buckets extend to infinity because insertion clamps arena overflow.
           const dx = Math.max(
             0,
-            x === 0 ? 0 : x * CELL_SIZE - this.origin - ship.pos[0],
-            x === this.width - 1 ? 0 : ship.pos[0] - ((x + 1) * CELL_SIZE - this.origin),
+            x === 0 ? 0 : x * SPATIAL_CELL_SIZE - this.origin - ship.pos[0],
+            x === this.width - 1 ? 0 : ship.pos[0] - ((x + 1) * SPATIAL_CELL_SIZE - this.origin),
           );
           const dy = Math.max(
             0,
-            y === 0 ? 0 : y * CELL_SIZE - this.origin - ship.pos[1],
-            y === this.width - 1 ? 0 : ship.pos[1] - ((y + 1) * CELL_SIZE - this.origin),
+            y === 0 ? 0 : y * SPATIAL_CELL_SIZE - this.origin - ship.pos[1],
+            y === this.width - 1 ? 0 : ship.pos[1] - ((y + 1) * SPATIAL_CELL_SIZE - this.origin),
           );
           if (dx * dx + dy * dy > paddedRadius * paddedRadius) continue;
         }
@@ -293,6 +286,9 @@ export class SeparationSpatialGrid {
   private cell(position: number): number {
     // Clamping both insertion and query is monotonic, hence conservative even for
     // hulls far outside the arena: overflow shares the corresponding edge bucket.
-    return Math.max(0, Math.min(this.width - 1, Math.floor((position + this.origin) / CELL_SIZE)));
+    return Math.max(
+      0,
+      Math.min(this.width - 1, Math.floor((position + this.origin) / SPATIAL_CELL_SIZE)),
+    );
   }
 }

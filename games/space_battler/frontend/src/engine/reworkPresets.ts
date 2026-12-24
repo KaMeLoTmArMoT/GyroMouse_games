@@ -1,0 +1,111 @@
+import type { ShipState } from "../types/combat";
+import {
+  createAlienNoseSniperGiant,
+  createHumanBroadsideGiant,
+  createMosquito,
+  createTorpedoBomber,
+} from "./reworkProfiles";
+
+export const REWORK_PRESETS = [
+  "giant_vs_giant",
+  "giant_vs_100_mosquitoes",
+  "giant_vs_20_bombers",
+] as const;
+
+export type ReworkPresetId = (typeof REWORK_PRESETS)[number];
+
+/** Small deterministic Mulberry32 PRNG returning values in [0, 1). */
+function createRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipState[] {
+  const rng = createRng(seed);
+
+  switch (preset) {
+    case "giant_vs_giant": {
+      return [
+        createHumanBroadsideGiant(0, [-1900, 0], 0, "human_giant_0"),
+        createAlienNoseSniperGiant(1, [1900, 0], Math.PI, "alien_giant_0"),
+      ];
+    }
+
+    case "giant_vs_100_mosquitoes": {
+      const ships: ShipState[] = [createHumanBroadsideGiant(0, [0, 0], 0, "human_giant_0")];
+      const count = 100;
+      const rings = [20, 30, 50];
+      let spawned = 0;
+
+      for (let r = 0; r < rings.length && spawned < count; r++) {
+        const ringCount = rings[r];
+        const baseRadius = 1500 + r * 420;
+        const phaseOffset = rng() * Math.PI * 2;
+        for (let i = 0; i < ringCount && spawned < count; i++) {
+          const angle = phaseOffset + (i / ringCount) * Math.PI * 2 + (rng() - 0.5) * 0.08;
+          const radius = baseRadius + (rng() - 0.5) * 140;
+          const x = Math.cos(angle) * radius;
+          const y = Math.sin(angle) * radius;
+          const heading = Math.atan2(-y, -x);
+          const piloted = i % 2 === 0;
+          ships.push(createMosquito(1, [x, y], heading, `mosquito_${spawned}`, piloted));
+          spawned++;
+        }
+      }
+
+      return ships;
+    }
+
+    case "giant_vs_20_bombers": {
+      const ships: ShipState[] = [createHumanBroadsideGiant(0, [-1400, 0], 0, "human_giant_0")];
+      const count = 20;
+      const arcSpan = Math.PI * 0.72;
+      const baseRadius = 2400;
+
+      for (let i = 0; i < count; i++) {
+        const t = i / (count - 1);
+        const angle = -arcSpan * 0.5 + t * arcSpan + (rng() - 0.5) * 0.04;
+        const radius = baseRadius + (rng() - 0.5) * 180;
+        const x = -1400 + Math.cos(angle) * radius;
+        const y = Math.sin(angle) * radius;
+        const heading = Math.atan2(-y, -1400 - x);
+        ships.push(createTorpedoBomber(1, [x, y], heading, `bomber_${i}`));
+      }
+
+      return ships;
+    }
+  }
+}
+
+/** 4 Giants (2 Human + 2 Alien = 224 turrets) + 250 mosquitoes (250 turrets) = 474 turrets. */
+export function assembleReworkStressScenario(seed = 42): ShipState[] {
+  const rng = createRng(seed);
+  const ships: ShipState[] = [
+    createHumanBroadsideGiant(0, [-2400, -700], 0, "stress_human_0"),
+    createHumanBroadsideGiant(0, [-2400, 700], 0, "stress_human_1"),
+    createAlienNoseSniperGiant(1, [2400, -700], Math.PI, "stress_alien_0"),
+    createAlienNoseSniperGiant(1, [2400, 700], Math.PI, "stress_alien_1"),
+  ];
+
+  const perTeam = 125;
+  for (let team = 0; team < 2; team++) {
+    const centerX = team === 0 ? -1500 : 1500;
+    const facingDir = team === 0 ? 1 : -1;
+    for (let i = 0; i < perTeam; i++) {
+      const col = i % 5;
+      const row = Math.floor(i / 5);
+      const x = centerX + facingDir * (col * 160 + (rng() - 0.5) * 60);
+      const y = (row - 12) * 180 + (rng() - 0.5) * 60;
+      const heading = team === 0 ? 0 : Math.PI;
+      const piloted = i % 2 === 0;
+      ships.push(createMosquito(team, [x, y], heading, `stress_mosq_${team}_${i}`, piloted));
+    }
+  }
+
+  return ships;
+}

@@ -20,15 +20,18 @@ export type IntelView = "god" | "blue" | "red";
 export type WingPhase = "staging" | "attack" | "egress" | "rejoin";
 export type FighterPhase = WingPhase | "intercept" | "recover";
 export type HavenState = "none" | "seeking" | "approaching" | "tethered" | "releasing";
+export type ArmorSectorIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type SubsystemKey = "reactor" | "crew" | "mainEngines" | "thrusters" | "shieldDeflectors";
+
+export interface SubsystemState {
+  health: number; // 0..1
+  repairCap: number; // 0..1 dynamic repair ceiling
+}
 
 export type Vector2 = [number, number];
 
 export type CombatAudioCue =
-  | "torpedo_launch"
-  | "flak_burst"
-  | "laser_intercept"
-  | "fighter_egress"
-  | "warp_ingress";
+  "torpedo_launch" | "flak_burst" | "laser_intercept" | "fighter_egress" | "warp_ingress";
 
 export interface CombatAudioEvent {
   type: CombatAudioCue;
@@ -52,6 +55,7 @@ export interface WeaponDefinition {
   shieldMultiplier: number;
   armorMultiplier: number;
   hullMultiplier: number;
+  baseCritChance?: number;
   cost: number;
   flak?: { lifetime: number; triggerRadius: number; blastRadius: number; missileDamage: number };
 }
@@ -96,11 +100,21 @@ export interface ShipState {
   armorMax: number;
   armorCurrent: number;
   armorRating: number;
+  armorSectorCount?: 1 | 8;
+  noseThreshold?: number;
+  sternThreshold?: number;
+  armorSectors?: [number, number, number, number, number, number, number, number];
+  armorSectorsMax?: [number, number, number, number, number, number, number, number];
+  subsystems?: Record<SubsystemKey, SubsystemState>;
+  reactorDetonated?: boolean;
+  maxLateralG?: number;
 
   hullMax: number;
   hullCurrent: number;
 
   turrets: TurretMountState[];
+  turretStartIndex?: number;
+  turretCount?: number;
   cost: number;
   isAlive: boolean;
   shipSlot?: number;

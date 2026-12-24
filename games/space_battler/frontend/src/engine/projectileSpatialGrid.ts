@@ -1,7 +1,6 @@
 import type { ProjectileState } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
-
-const CELL_SIZE = 256;
+import { SPATIAL_CELL_SIZE } from "./spatialGridConstants";
 
 /** Reusable flat-TypedArray spatial index for active railgun/missile projectiles. */
 export class ProjectileSpatialGrid {
@@ -29,7 +28,7 @@ export class ProjectileSpatialGrid {
     if (this.built && this.projectiles === projectiles) return;
     this.built = true;
     this.projectiles = projectiles;
-    const width = Math.max(1, Math.ceil((2 * ARENA_RADIUS) / CELL_SIZE));
+    const width = Math.max(1, Math.ceil((2 * ARENA_RADIUS) / SPATIAL_CELL_SIZE));
     if (width !== this.width) {
       this.width = width;
       this.heads = new Int32Array(width * width);
@@ -103,6 +102,9 @@ export class ProjectileSpatialGrid {
   }
 
   private cell(position: number): number {
-    return Math.max(0, Math.min(this.width - 1, Math.floor((position + this.origin) / CELL_SIZE)));
+    return Math.max(
+      0,
+      Math.min(this.width - 1, Math.floor((position + this.origin) / SPATIAL_CELL_SIZE)),
+    );
   }
 }

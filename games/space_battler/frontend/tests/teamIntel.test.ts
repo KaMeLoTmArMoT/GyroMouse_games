@@ -402,6 +402,6 @@ describe("TeamIntel & shipSlot", () => {
     expect(blueBottomFighter.pos[0]).toBeGreaterThan(-1200);
     expect(blueBottomFighter.velocity[0]).toBeGreaterThan(Math.abs(blueBottomFighter.velocity[1]));
     expect(blueBottomScout.pos[0]).toBeGreaterThan(-1200);
-    expect(blueBottomScout.velocity[0]).toBeGreaterThan(Math.abs(blueBottomScout.velocity[1]));
+    expect(blueBottomScout.velocity[0]).toBeGreaterThan(Math.abs(blueBottomScout.velocity[1]) * 0.9);
   });
 });

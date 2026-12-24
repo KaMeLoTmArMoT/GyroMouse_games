@@ -37,8 +37,8 @@ import { compareById, normalizeAngle, vecAdd, vecAddScaledInto, vecScale } from 
 import {
   isJammedByEnemyEw,
   type NavigationContext,
-  navigationContext,
   NavigationNeighborhoodCache,
+  navigationContext,
   prepareNavigationContext,
 } from "./navigationContext";
 import { type FlakBurstCallback, ProjectileEngine } from "./projectileEngine";
@@ -49,6 +49,7 @@ import { isDecisiveHull } from "./shipProfiles";
 import { ShipWeaponSystem } from "./shipWeaponSystem";
 import { MAX_WORKER_SHIPS } from "./simulationWorkerProtocol";
 import { TeamIntel } from "./teamIntel";
+import { TurretPool } from "./turretPool";
 
 export type { ActiveBeam, BeamFireCallback } from "./beamLaserSystem";
 export { type FighterWingVisual, WING_WAVE_DELAY } from "./fighterMissionSystem";
@@ -72,6 +73,7 @@ export class ClientCombatSimulation {
   readonly selectedMap: BattleMapId;
   intelEnabled: boolean;
   readonly teamIntel = new TeamIntel();
+  readonly turretPool = new TurretPool();
   tickCount = 0;
   private nextShipSlot = 0;
   private readonly freeShipSlots: number[] = [];
@@ -293,7 +295,12 @@ export class ClientCombatSimulation {
     }
   }
 
-  addShip(ship: ShipState): void {
+  addShip(ship: ShipState): boolean {
+    const turretCount = ship.turrets.length;
+    const startIndex = this.turretPool.allocate(turretCount);
+    if (startIndex === null) return false;
+    ship.turretStartIndex = startIndex;
+    ship.turretCount = turretCount;
     ship.havenParentId ??= null;
     ship.havenSlotId ??= null;
     ship.havenState ??= "none";
@@ -302,6 +309,7 @@ export class ClientCombatSimulation {
     this.ships.push(ship);
     this.shipByIdMap.set(ship.id, ship);
     if (ship.isAlive) this.emitAudioEvent("warp_ingress", ship.pos, ship.team, ship.id);
+    return true;
   }
 
   getShipById(id: string): ShipState | undefined {
@@ -381,10 +389,16 @@ export class ClientCombatSimulation {
     this.nextShipSlot = 0;
     this.freeShipSlots.length = 0;
     this.teamIntel.clear();
+    this.turretPool.reset();
     this.shipByIdMap.clear();
     for (const ship of this.ships) {
       ship.shipSlot = undefined;
       this.allocateShipSlot(ship);
+      const startIndex = this.turretPool.allocate(ship.turrets.length);
+      if (startIndex !== null) {
+        ship.turretStartIndex = startIndex;
+        ship.turretCount = ship.turrets.length;
+      }
       this.shipByIdMap.set(ship.id, ship);
     }
     redeployFleetRemnants(this.ships, this.mapObstacles);
@@ -477,9 +491,17 @@ export class ClientCombatSimulation {
       this.observer?.onShieldRegen(ship, amount),
     );
     if (this.ships.length > beforeHangarCount) {
+      let writeHangar = beforeHangarCount;
       for (let i = beforeHangarCount; i < this.ships.length; i++) {
-        this.allocateShipSlot(this.ships[i]);
+        const launched = this.ships[i];
+        const startIndex = this.turretPool.allocate(launched.turrets.length);
+        if (startIndex === null) continue;
+        launched.turretStartIndex = startIndex;
+        launched.turretCount = launched.turrets.length;
+        this.allocateShipSlot(launched);
+        this.ships[writeHangar++] = launched;
       }
+      this.ships.length = writeHangar;
     }
     const combatShips = this.combatShipsBuffer;
     const wrecks = this.wrecksBuffer;
@@ -546,13 +568,7 @@ export class ClientCombatSimulation {
       this.ships,
     );
     if (this.intelEnabled) {
-      this.teamIntel.update(
-        this.tickCount,
-        FIXED_STEP,
-        aliveShips,
-        navContext,
-        this.mapObstacles,
-      );
+      this.teamIntel.update(this.tickCount, FIXED_STEP, aliveShips, navContext, this.mapObstacles);
     }
     this.fighterMissions.updateWings(aliveShips, navContext);
     return navContext;

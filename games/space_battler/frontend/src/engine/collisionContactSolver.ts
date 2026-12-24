@@ -12,12 +12,12 @@ import {
 import { havenHullClearance, sharesShieldHaven } from "./shieldHaven";
 import { HULL_PROFILES } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
+import { SPATIAL_CELL_SIZE } from "./spatialGridConstants";
 import { WasmHotLoops } from "./wasmHotLoops";
 
 const MAX_REPULSOR_STEP = 4;
 // Two soft-displacement budgets plus rounding slack; this only widens candidate discovery.
 const COLLISION_SCAN_MARGIN = 2 * MAX_REPULSOR_STEP + 1e-6;
-const COLLISION_CELL_SIZE = 256;
 
 function shipMass(hull: ShipState["hullClass"]): number {
   switch (hull) {
@@ -345,15 +345,12 @@ export class CollisionContactSolver {
   private gridCell(position: number): number {
     return Math.max(
       0,
-      Math.min(
-        this.gridWidth - 1,
-        Math.floor((position + this.gridOrigin) / COLLISION_CELL_SIZE),
-      ),
+      Math.min(this.gridWidth - 1, Math.floor((position + this.gridOrigin) / SPATIAL_CELL_SIZE)),
     );
   }
 
   private rebuildCollisionGrid(count: number, positions: Float64Array): void {
-    const width = Math.max(1, Math.ceil((2 * ARENA_RADIUS) / COLLISION_CELL_SIZE));
+    const width = Math.max(1, Math.ceil((2 * ARENA_RADIUS) / SPATIAL_CELL_SIZE));
     if (width !== this.gridWidth) {
       this.gridWidth = width;
       this.gridHeads = new Int32Array(width * width);

@@ -1477,7 +1477,8 @@ describe("tactical maneuvers", () => {
 
 describe("arena containment and matchup rebalance", () => {
   it("anticipates the hazard and requests ordinary inward thrust outside it", () => {
-    const cruiser = ship("cruiser", 0, [ARENA_RADIUS - 600, 0]);
+    // Strictly outside the 25% arenaAnticipation band (safeRadius - safeRadius * 0.25).
+    const cruiser = ship("cruiser", 0, [ARENA_RADIUS * 0.7, 0]);
     expect(arenaVelocity(cruiser, [50, 25])).toEqual([50, 25]);
     cruiser.pos[0] = ARENA_RADIUS;
     const anticipatory = arenaVelocity(cruiser, [50, 25]);
@@ -1984,7 +1985,11 @@ describe("fixed ticks and simultaneous combat", () => {
     const reversed = simulate(structuredClone(ships).reverse());
     advance(forward, 20);
     advance(reversed, 20);
-    expect(reversed.ships.reverse()).toEqual(forward.ships);
+    const stripPoolIndex = (s: (typeof forward.ships)[number]) => {
+      const { turretStartIndex: _, ...rest } = s;
+      return rest;
+    };
+    expect(reversed.ships.reverse().map(stripPoolIndex)).toEqual(forward.ships.map(stripPoolIndex));
     expect(forward.ships[0].shieldCurrent).toBeCloseTo(forward.ships[1].shieldCurrent);
   });
 

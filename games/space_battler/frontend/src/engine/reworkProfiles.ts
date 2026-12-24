@@ -1,0 +1,428 @@
+import type { ShipState, TurretMountState, Vector2, WeaponDefinition } from "../types/combat";
+import {
+  DEFAULT_NOSE_THRESHOLD,
+  DEFAULT_STERN_THRESHOLD,
+  initShipDamageModel,
+} from "./damageModel";
+
+export const ALIEN_SNIPER_NOSE_THRESHOLD = 0.55;
+// Nose weight 4.2 / (4.2 + 7 * 1) = 0.375 (37.5% of total armor in Nose sector).
+const ALIEN_SNIPER_SECTOR_WEIGHTS: readonly number[] = [4.2, 1, 1, 1, 1, 1, 1, 1];
+
+const HUMAN_BROADSIDE_RAILGUN: WeaponDefinition = {
+  weaponType: "railgun",
+  name: "Broadside Heavy Railgun",
+  damage: 240,
+  cooldown: 4.0,
+  range: 2250,
+  projectileSpeed: 2600,
+  trackingSpeed: 0.45,
+  shieldMultiplier: 1.0,
+  armorMultiplier: 1.35,
+  hullMultiplier: 1.25,
+  baseCritChance: 0.05,
+  cost: 420,
+};
+
+const HUMAN_FLAK_PD: WeaponDefinition = {
+  weaponType: "point_defense",
+  name: "Heavy Flak PD",
+  damage: 14,
+  cooldown: 0.32,
+  range: 750,
+  projectileSpeed: 1500,
+  trackingSpeed: 6.0,
+  shieldMultiplier: 0.35,
+  armorMultiplier: 0.45,
+  hullMultiplier: 0.45,
+  flak: { lifetime: 0.55, triggerRadius: 22, blastRadius: 48, missileDamage: 24 },
+  cost: 160,
+};
+
+const ALIEN_SPINAL_LASER: WeaponDefinition = {
+  weaponType: "beam_laser",
+  name: "Spinal Lance Laser",
+  damage: 320,
+  cooldown: 3.6,
+  range: 4200,
+  projectileSpeed: 0,
+  trackingSpeed: 0.65,
+  shieldMultiplier: 1.35,
+  armorMultiplier: 0.85,
+  hullMultiplier: 1.0,
+  baseCritChance: 0.05,
+  cost: 520,
+};
+
+const ALIEN_SECONDARY_PLASMA: WeaponDefinition = {
+  weaponType: "plasma",
+  name: "Heavy Plasma Battery",
+  damage: 130,
+  cooldown: 2.8,
+  range: 2400,
+  projectileSpeed: 1050,
+  trackingSpeed: 1.1,
+  shieldMultiplier: 0.9,
+  armorMultiplier: 1.5,
+  hullMultiplier: 1.15,
+  baseCritChance: 0.04,
+  cost: 280,
+};
+
+const ALIEN_LASER_PD: WeaponDefinition = {
+  weaponType: "point_defense",
+  name: "Precision Laser PD",
+  damage: 12,
+  cooldown: 0.25,
+  range: 750,
+  projectileSpeed: 0,
+  trackingSpeed: 7.0,
+  shieldMultiplier: 0.4,
+  armorMultiplier: 0.4,
+  hullMultiplier: 0.5,
+  cost: 150,
+};
+
+const MOSQUITO_PLASMA: WeaponDefinition = {
+  weaponType: "plasma",
+  name: "Light Pulse Blaster",
+  damage: 18,
+  cooldown: 1.2,
+  range: 550,
+  projectileSpeed: 1050,
+  trackingSpeed: 2.5,
+  shieldMultiplier: 1.0,
+  armorMultiplier: 0.8,
+  hullMultiplier: 1.0,
+  cost: 60,
+};
+
+const BOMBER_TORPEDO: WeaponDefinition = {
+  weaponType: "missile",
+  name: "Heavy Siege Torpedo",
+  damage: 360,
+  cooldown: 6.5,
+  range: 2600,
+  projectileSpeed: 550,
+  fuelDuration: 8,
+  projectileHp: 120,
+  trackingSpeed: 1.6,
+  shieldMultiplier: 1.0,
+  armorMultiplier: 1.8,
+  hullMultiplier: 1.8,
+  baseCritChance: 0.06,
+  cost: 380,
+};
+
+function makeTurret(
+  id: string,
+  offset: Vector2,
+  baseArc: [number, number],
+  currentLocalAngle: number,
+  weapon: WeaponDefinition,
+  barrelLength: number,
+  baseRadius: number,
+  cooldownTimer = 0,
+  isSpinalGimbal = false,
+): TurretMountState {
+  return {
+    id,
+    offset,
+    baseArc,
+    trackingSpeed: weapon.trackingSpeed,
+    weapon: { ...weapon, ...(weapon.flak ? { flak: { ...weapon.flak } } : {}) },
+    currentLocalAngle,
+    cooldownTimer,
+    currentTargetId: null,
+    barrelLength,
+    baseRadius,
+    ...(isSpinalGimbal ? { isSpinalGimbal: true } : {}),
+  };
+}
+
+function buildHumanBroadsideTurrets(shipId: string): TurretMountState[] {
+  const turrets: TurretMountState[] = [];
+  // 16 port + 16 starboard main railgun batteries = 32
+  for (let i = 0; i < 16; i++) {
+    const x = -225 + (i / 15) * 450;
+    const stagger = (i % 4) * 0.2;
+    turrets.push(
+      makeTurret(
+        `${shipId}_port_rail_${i}`,
+        [x, -120],
+        [-Math.PI * 0.78, -Math.PI * 0.22],
+        -Math.PI / 2,
+        HUMAN_BROADSIDE_RAILGUN,
+        24,
+        7,
+        stagger,
+      ),
+    );
+    turrets.push(
+      makeTurret(
+        `${shipId}_stbd_rail_${i}`,
+        [x, 120],
+        [Math.PI * 0.22, Math.PI * 0.78],
+        Math.PI / 2,
+        HUMAN_BROADSIDE_RAILGUN,
+        24,
+        7,
+        stagger + 0.1,
+      ),
+    );
+  }
+  // 32 perimeter flak point-defense turrets = 64 total
+  for (let i = 0; i < 32; i++) {
+    const angle = (i / 32) * Math.PI * 2;
+    turrets.push(
+      makeTurret(
+        `${shipId}_pd_${i}`,
+        [Math.cos(angle) * 290, Math.sin(angle) * 145],
+        [-Math.PI, Math.PI],
+        angle,
+        HUMAN_FLAK_PD,
+        8,
+        3.5,
+        (i % 8) * 0.04,
+      ),
+    );
+  }
+  return turrets;
+}
+
+function buildAlienSniperTurrets(shipId: string): TurretMountState[] {
+  const turrets: TurretMountState[] = [];
+  // 8 bow spinal lance lasers
+  for (let i = 0; i < 8; i++) {
+    const y = -56 + (i / 7) * 112;
+    turrets.push(
+      makeTurret(
+        `${shipId}_spinal_${i}`,
+        [310, y],
+        [-Math.PI / 18, Math.PI / 18],
+        0,
+        ALIEN_SPINAL_LASER,
+        36,
+        8,
+        (i % 4) * 0.25,
+        true,
+      ),
+    );
+  }
+  // 8 port + 8 starboard secondary plasma batteries = 16
+  for (let i = 0; i < 8; i++) {
+    const x = -160 + (i / 7) * 320;
+    const stagger = (i % 4) * 0.15;
+    turrets.push(
+      makeTurret(
+        `${shipId}_port_plasma_${i}`,
+        [x, -105],
+        [-Math.PI * 0.85, -Math.PI * 0.15],
+        -Math.PI / 2,
+        ALIEN_SECONDARY_PLASMA,
+        16,
+        5.5,
+        stagger,
+      ),
+    );
+    turrets.push(
+      makeTurret(
+        `${shipId}_stbd_plasma_${i}`,
+        [x, 105],
+        [Math.PI * 0.15, Math.PI * 0.85],
+        Math.PI / 2,
+        ALIEN_SECONDARY_PLASMA,
+        16,
+        5.5,
+        stagger + 0.08,
+      ),
+    );
+  }
+  // 24 perimeter laser PD turrets = 48 total
+  for (let i = 0; i < 24; i++) {
+    const angle = (i / 24) * Math.PI * 2;
+    turrets.push(
+      makeTurret(
+        `${shipId}_pd_${i}`,
+        [Math.cos(angle) * 280, Math.sin(angle) * 130],
+        [-Math.PI, Math.PI],
+        angle,
+        ALIEN_LASER_PD,
+        7,
+        3,
+        (i % 6) * 0.04,
+      ),
+    );
+  }
+  return turrets;
+}
+
+export function createHumanBroadsideGiant(
+  team: number,
+  pos: Vector2,
+  heading: number,
+  id: string,
+): ShipState {
+  const turrets = buildHumanBroadsideTurrets(id);
+  const ship: ShipState = {
+    id,
+    name: "Commonwealth Broadside Giant",
+    team,
+    groupId: 1,
+    hullClass: "dreadnought",
+    pos: [pos[0], pos[1]],
+    velocity: [0, 0],
+    heading,
+    maxSpeed: 28,
+    turnRate: 0.09,
+    size: 400,
+    shieldMax: 24000,
+    shieldCurrent: 24000,
+    shieldRegen: 220,
+    shieldDelayTimer: 0,
+    shieldRechargeDelay: 4.0,
+    armorMax: 48000,
+    armorCurrent: 48000,
+    armorRating: 120,
+    hullMax: 64000,
+    hullCurrent: 64000,
+    turrets,
+    turretStartIndex: 0,
+    turretCount: turrets.length,
+    cost: 18000,
+    isAlive: true,
+    broadsideSide: 1,
+  };
+  initShipDamageModel(ship, 8, DEFAULT_NOSE_THRESHOLD, DEFAULT_STERN_THRESHOLD);
+  return ship;
+}
+
+export function createAlienNoseSniperGiant(
+  team: number,
+  pos: Vector2,
+  heading: number,
+  id: string,
+): ShipState {
+  const turrets = buildAlienSniperTurrets(id);
+  const ship: ShipState = {
+    id,
+    name: "Alien Monolith Nose Sniper",
+    team,
+    groupId: 1,
+    hullClass: "battleship",
+    pos: [pos[0], pos[1]],
+    velocity: [0, 0],
+    heading,
+    maxSpeed: 26,
+    turnRate: 0.11,
+    size: 400,
+    shieldMax: 26000,
+    shieldCurrent: 26000,
+    shieldRegen: 260,
+    shieldDelayTimer: 0,
+    shieldRechargeDelay: 3.5,
+    armorMax: 48000,
+    armorCurrent: 48000,
+    armorRating: 115,
+    hullMax: 58000,
+    hullCurrent: 58000,
+    turrets,
+    turretStartIndex: 0,
+    turretCount: turrets.length,
+    cost: 18000,
+    isAlive: true,
+  };
+  initShipDamageModel(
+    ship,
+    8,
+    ALIEN_SNIPER_NOSE_THRESHOLD,
+    DEFAULT_STERN_THRESHOLD,
+    ALIEN_SNIPER_SECTOR_WEIGHTS,
+  );
+  return ship;
+}
+
+export function createMosquito(
+  team: number,
+  pos: Vector2,
+  heading: number,
+  id: string,
+  piloted = true,
+): ShipState {
+  const turrets = [
+    makeTurret(`${id}_gun`, [3, 0], [-Math.PI / 4, Math.PI / 4], 0, MOSQUITO_PLASMA, 4, 1.5),
+  ];
+  const ship: ShipState = {
+    id,
+    name: piloted ? "Mosquito Interceptor" : "Mosquito Drone",
+    team,
+    groupId: 2,
+    hullClass: "strike_craft",
+    pos: [pos[0], pos[1]],
+    velocity: [0, 0],
+    heading,
+    maxSpeed: 420,
+    turnRate: 5.2,
+    maxLateralG: piloted ? 1100 : Infinity,
+    size: 5,
+    shieldMax: 30,
+    shieldCurrent: 30,
+    shieldRegen: 5,
+    shieldDelayTimer: 0,
+    shieldRechargeDelay: 3.5,
+    armorMax: 20,
+    armorCurrent: 20,
+    armorRating: 5,
+    hullMax: 35,
+    hullCurrent: 35,
+    turrets,
+    turretStartIndex: 0,
+    turretCount: turrets.length,
+    cost: piloted ? 80 : 60,
+    isAlive: true,
+  };
+  initShipDamageModel(ship, 1);
+  return ship;
+}
+
+export function createTorpedoBomber(
+  team: number,
+  pos: Vector2,
+  heading: number,
+  id: string,
+): ShipState {
+  const turrets = [
+    makeTurret(`${id}_torp`, [6, 0], [-Math.PI / 6, Math.PI / 6], 0, BOMBER_TORPEDO, 7, 2.5),
+  ];
+  const ship: ShipState = {
+    id,
+    name: "Torpedo Bomber",
+    team,
+    groupId: 3,
+    hullClass: "strike_craft",
+    pos: [pos[0], pos[1]],
+    velocity: [0, 0],
+    heading,
+    maxSpeed: 290,
+    turnRate: 3.1,
+    maxLateralG: 800,
+    size: 11,
+    shieldMax: 55,
+    shieldCurrent: 55,
+    shieldRegen: 8,
+    shieldDelayTimer: 0,
+    shieldRechargeDelay: 4.0,
+    armorMax: 45,
+    armorCurrent: 45,
+    armorRating: 12,
+    hullMax: 75,
+    hullCurrent: 75,
+    turrets,
+    turretStartIndex: 0,
+    turretCount: turrets.length,
+    cost: 180,
+    isAlive: true,
+  };
+  initShipDamageModel(ship, 1);
+  return ship;
+}

@@ -6,8 +6,8 @@ import type { ShipState, TurretMountState, Vector2 } from "../types/combat";
 import { traceHeavyHull } from "./capitalHullDepth";
 import { damageState, engineNozzles, engineSpeed, hasFighterHazard } from "./effects";
 import { drawRadialGlow, shieldGlowSprite } from "./glowSprites";
-import { type DetailHullKey, drawHullDetailsFromSpec } from "./hullDetailSpecs";
 import { drawHullArmor } from "./hullArmor";
+import { type DetailHullKey, drawHullDetailsFromSpec } from "./hullDetailSpecs";
 import { traceLightHull } from "./lightHullDepth";
 import { deckDetailCenter, drawPreviewDeckDetail, previewDeckDetails } from "./previewDeckDetails";
 import {
@@ -368,6 +368,76 @@ export function renderShipPreview(
   }
 }
 
+const TACTICAL_ICON_PX = 5.5;
+const ARMOR_ARC_PX = 90;
+const ARMOR_SECTOR_STEP = Math.PI / 4;
+const ARMOR_SECTOR_HALF_SPAN = Math.PI / 8 - 0.04;
+
+function renderTacticalIcon(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  primaryColor: string,
+  cameraZoom: number,
+): void {
+  const safeZoom = Math.max(cameraZoom, 1e-4);
+  const r = Math.max(ship.size, 5 / safeZoom);
+  const speed = Math.hypot(ship.velocity[0], ship.velocity[1]);
+
+  ctx.save();
+  ctx.translate(ship.pos[0], ship.pos[1]);
+  ctx.rotate(ship.heading);
+
+  if (speed > Math.max(5, ship.maxSpeed * 0.1)) {
+    const trailLen = r * (0.75 + Math.min(1.6, 0.6 + speed / Math.max(ship.maxSpeed, 1)));
+    ctx.strokeStyle = primaryColor;
+    ctx.globalAlpha *= 0.55;
+    ctx.lineWidth = Math.max(1, 1.2 / safeZoom);
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.75, 0);
+    ctx.lineTo(-trailLen, 0);
+    ctx.stroke();
+    ctx.globalAlpha /= 0.55;
+  }
+
+  ctx.fillStyle = primaryColor;
+  ctx.beginPath();
+  ctx.moveTo(r * 1.2, 0);
+  ctx.lineTo(-r * 0.75, -r * 0.65);
+  ctx.lineTo(-r * 0.75, r * 0.65);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function armorSectorColor(ratio: number): string {
+  if (ratio <= 0) return "rgba(100, 116, 139, 0.45)";
+  if (ratio < 0.35) return "rgba(239, 68, 68, 0.85)";
+  if (ratio < 0.7) return "rgba(245, 158, 11, 0.85)";
+  return "rgba(16, 185, 129, 0.85)";
+}
+
+/** Draw 8 directional armor sectors (Nose, Port Fore/Mid/Aft, Stern, Starboard Aft/Mid/Fore). */
+export function renderArmorSectorArc(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  radius: number,
+  ratios: ArrayLike<number>,
+): void {
+  if (ratios.length !== 8) return;
+  ctx.save();
+  ctx.rotate(ship.heading);
+  ctx.lineWidth = 3;
+  ctx.lineCap = "butt";
+  for (let i = 0; i < 8; i++) {
+    const center = -i * ARMOR_SECTOR_STEP;
+    ctx.strokeStyle = armorSectorColor(ratios[i]);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, center - ARMOR_SECTOR_HALF_SPAN, center + ARMOR_SECTOR_HALF_SPAN);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function renderShip(
   ctx: CanvasRenderingContext2D,
   ship: ShipState,
@@ -378,6 +448,7 @@ export function renderShip(
   cameraScale?: number,
   cameraZoom?: number,
   ghost = false,
+  armorSectorRatios?: ArrayLike<number>,
 ): void {
   if (!ship.isAlive) return;
   if (ship.isDebris) {
@@ -411,6 +482,10 @@ export function renderShip(
   const [x, y] = ship.pos;
   const isBlue = ship.team === 0; // Blue = Terran (Battlestar style), Red = Alien/Cylon (sleek curves)
   const primaryColor = isBlue ? "#38bdf8" : "#f87171"; // Sky-400 vs Red-400
+  if (!selected && cameraZoom !== undefined && ship.size * cameraZoom < TACTICAL_ICON_PX) {
+    renderTacticalIcon(ctx, ship, primaryColor, cameraZoom);
+    return;
+  }
   const lowDetail = !selected && cameraZoom !== undefined && ship.size * cameraZoom < 12;
 
   ctx.save();
@@ -471,7 +546,19 @@ export function renderShip(
     }
   }
 
-  // 5. Compact Status HUD Bar
+  // 5. Optional 8-Sector Armor Arc Overlay
+  const sectorRatios =
+    armorSectorRatios ?? (ship as { armorSectorRatios?: ArrayLike<number> }).armorSectorRatios;
+  if (
+    !ghost &&
+    sectorRatios &&
+    sectorRatios.length === 8 &&
+    (selected || (cameraZoom !== undefined && ship.size * cameraZoom >= ARMOR_ARC_PX))
+  ) {
+    renderArmorSectorArc(ctx, ship, Math.max(ship.size * 1.45, 28), sectorRatios);
+  }
+
+  // 6. Compact Status HUD Bar
   if (!ghost) {
     renderHealthHUD(ctx, ship, elevation, cameraScale, lowDetail);
   }

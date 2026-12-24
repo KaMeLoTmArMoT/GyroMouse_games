@@ -5,12 +5,7 @@ import type {
   TurretMountState,
   Vector2,
 } from "../types/combat";
-import {
-  activeArenaRadius,
-  ARENA_RADIUS,
-  arenaAnticipation,
-  arenaVelocity,
-} from "./arenaBoundary";
+import { ARENA_RADIUS, activeArenaRadius, arenaAnticipation, arenaVelocity } from "./arenaBoundary";
 import {
   closeToKillTarget,
   damagedTargetPriority,
@@ -43,15 +38,25 @@ import {
   vecScale,
   vecSub,
 } from "./math2d";
-import {
-  type NavigationContext,
-  navigationContext,
-  shipPhaseHash,
-} from "./navigationContext";
+import { type NavigationContext, navigationContext, shipPhaseHash } from "./navigationContext";
 import { isCapitalShip } from "./shieldGeometry";
 import { type CapitalFlightDoctrine, SHIP_DOCTRINES } from "./shipDoctrines";
 
 export const FIGHTER_DISPERSAL_RADIUS = 200;
+export const BROADSIDE_FLIP_COOLDOWN = 52; // 45-60 s spec range
+
+export function shouldFlipBroadside(
+  activeSideRatio: number,
+  oppositeSideRatio: number,
+  timeSinceLastFlip: number,
+  cooldownSeconds = BROADSIDE_FLIP_COOLDOWN,
+): boolean {
+  return (
+    activeSideRatio < 0.25 &&
+    oppositeSideRatio > activeSideRatio + 0.2 &&
+    timeSinceLastFlip >= cooldownSeconds
+  );
+}
 
 export function fighterIngressHeading(bearing: number, wingIndex: number): number {
   const flank = [0, 1, -1][wingIndex % 3];
@@ -338,9 +343,7 @@ export function carrierStandoffVelocity(
     }
     enemies = context.teamEnemies.get(ship.team) ?? ships;
   } else {
-    const filteredEnemies = ships.filter(
-      (peer) => isCombatAlive(peer) && peer.team !== ship.team,
-    );
+    const filteredEnemies = ships.filter((peer) => isCombatAlive(peer) && peer.team !== ship.team);
     if (!filteredEnemies.length) return [0, 0];
     const capitals = ships.filter(
       (peer) =>
@@ -363,7 +366,9 @@ export function carrierStandoffVelocity(
       : ([0, 0] as Vector2);
     enemies = filteredEnemies;
   }
-  const hasCapitals = context ? context.getTeamCentroid(ship.team).capitalCount > 0 : anchor !== enemyCenter;
+  const hasCapitals = context
+    ? context.getTeamCentroid(ship.team).capitalCount > 0
+    : anchor !== enemyCenter;
   const forward = vecNormalize(vecSub(enemyCenter, hasCapitals ? anchor : ship.pos));
   const direction: Vector2 =
     vecDistance([0, 0], forward) > 1e-6
@@ -504,7 +509,8 @@ export function capitalIntent(
         enemySumY += peer.pos[1];
         enemyCount++;
         hasHostileDreadnought ||= peer.hullClass === "dreadnought";
-        hasNonFighterEnemy ||= !peer.isDocked && !peer.isDebris && peer.hullClass !== "strike_craft";
+        hasNonFighterEnemy ||=
+          !peer.isDocked && !peer.isDebris && peer.hullClass !== "strike_craft";
         continue;
       }
       if (
@@ -721,11 +727,12 @@ export function capitalIntent(
   } else {
     radius = Math.max(
       standoffDistance(ship, target, gun, order, doctrine),
-      ship.hullClass === "battleship" && hasHostileDreadnought ? (gun?.weapon.range ?? 0) * 0.85 : 0,
+      ship.hullClass === "battleship" && hasHostileDreadnought
+        ? (gun?.weapon.range ?? 0) * 0.85
+        : 0,
     );
     const threshold = doctrine.standoffThreshold;
-    standoffThreshold =
-      "distance" in threshold ? threshold.distance : radius + threshold.margin;
+    standoffThreshold = "distance" in threshold ? threshold.distance : radius + threshold.margin;
     if (context?.persistentCache) {
       context.cache.capitalIntentDecisions.set(ship, {
         tick: context.tick,
@@ -744,7 +751,11 @@ export function capitalIntent(
   }
   const rangePhase = classifyRange(distance, standoffThreshold);
   const closing = rangePhase === "approach";
-  const boundary = clamp((vecDistance([0, 0], ship.pos) - (activeArenaRadius(time) - 200)) / 200, 0, 1);
+  const boundary = clamp(
+    (vecDistance([0, 0], ship.pos) - (activeArenaRadius(time) - 200)) / 200,
+    0,
+    1,
+  );
   const line = doctrine.formationWeave && !closing && formationWeaveCount > 0;
   const slot = Number(ship.id.split("_").at(-1)) || 0;
   const phase = time * 0.35 + slot * 2.1;

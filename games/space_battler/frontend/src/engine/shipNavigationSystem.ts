@@ -32,7 +32,6 @@ import {
 import type { RangePhase } from "./flightCycles";
 import { hostileFlakThreats, isCombatAlive } from "./flightThreats";
 import { HARMONIC_RANGE } from "./harmonicShieldSystem";
-import { blendMediumSquadVelocity } from "./mediumSquadSystem";
 import {
   clamp,
   compareById,
@@ -44,6 +43,7 @@ import {
   vecScale,
   vecSub,
 } from "./math2d";
+import { blendMediumSquadVelocity } from "./mediumSquadSystem";
 import {
   EW_JAM_RADIUS,
   EW_JAM_RADIUS_SQ,
@@ -231,7 +231,9 @@ export function findNavigationTarget(
       if (
         leaderTarget &&
         isCombatAlive(leaderTarget) &&
-        (leaderTarget.team === ship.team || !teamIntel || teamIntel.isKnown(ship.team, leaderTarget)) &&
+        (leaderTarget.team === ship.team ||
+          !teamIntel ||
+          teamIntel.isKnown(ship.team, leaderTarget)) &&
         withinPursuitTheater(ship, leaderTarget, aliveShips)
       ) {
         return leaderTarget;
@@ -545,8 +547,7 @@ function selectNavigationTarget(
           break;
         }
         if (eDistSq < 850 * 850) {
-          const bonus =
-            0.75 * (1 - (Math.sqrt(eDistSq) - EW_JAM_RADIUS) / (850 - EW_JAM_RADIUS));
+          const bonus = 0.75 * (1 - (Math.sqrt(eDistSq) - EW_JAM_RADIUS) / (850 - EW_JAM_RADIUS));
           if (bonus > ewUmbrellaBonus) ewUmbrellaBonus = bonus;
         }
       }
@@ -674,6 +675,17 @@ function safeNavigationTarget(
   return true;
 }
 
+export function computeEffectiveTurnRate(
+  baseTurnRate: number,
+  speed: number,
+  maxLateralG?: number,
+  multiplier = 1,
+): number {
+  const scaled = baseTurnRate * multiplier;
+  if (maxLateralG === undefined || !Number.isFinite(maxLateralG)) return scaled;
+  return Math.min(scaled, maxLateralG / Math.max(speed, 1));
+}
+
 export function updateShipNavigation(
   ship: ShipState,
   target: ShipState | null,
@@ -683,7 +695,9 @@ export function updateShipNavigation(
     ClientCombatSimulation,
     "shieldHaven" | "orders" | "timeElapsed" | "projectiles" | "ships"
   > &
-    Partial<Pick<ClientCombatSimulation, "mapObstacles" | "intelEnabled" | "teamIntel" | "tickCount">>,
+    Partial<
+      Pick<ClientCombatSimulation, "mapObstacles" | "intelEnabled" | "teamIntel" | "tickCount">
+    >,
   fighterCycle: FighterMissionSystem["updateCycle"],
   navContext?: NavigationContext,
 ): void {
@@ -723,7 +737,10 @@ export function updateShipNavigation(
     targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
   } else if (ship.hullClass === "ew_frigate") {
     thrusterVelocity = limitVelocity(
-      vecAdd(supportVelocity(ship, aliveShips, undefined, safeRadius), separation(ship, aliveShips)),
+      vecAdd(
+        supportVelocity(ship, aliveShips, undefined, safeRadius),
+        separation(ship, aliveShips),
+      ),
       ship.maxSpeed,
     );
     targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
@@ -930,8 +947,7 @@ export function updateShipNavigation(
     let tender: ShipState | undefined;
     let bestScore = -Infinity;
     for (const peer of navigationContext(aliveShips)?.hulls.get("tender") ?? aliveShips) {
-      if (!isCombatAlive(peer) || peer.team !== ship.team || peer.hullClass !== "tender")
-        continue;
+      if (!isCombatAlive(peer) || peer.team !== ship.team || peer.hullClass !== "tender") continue;
       const risk = rescueRouteRisk(ship, peer, aliveShips);
       if (risk >= 1.5) continue;
       const dx = ship.pos[0] - peer.pos[0];
@@ -1124,10 +1140,31 @@ export function updateShipNavigation(
   }
   const ewTurnMult =
     ship.hullClass === "strike_craft" &&
-    isJammedByEnemyEw(ship.pos[0], ship.pos[1], ship.team, navContext ?? navigationContext(aliveShips))
+    isJammedByEnemyEw(
+      ship.pos[0],
+      ship.pos[1],
+      ship.team,
+      navContext ?? navigationContext(aliveShips),
+    )
       ? 0.8
       : 1;
-  const maxTurnRate = ship.turnRate * thrustMultiplier * ewTurnMult;
+  const extra = ship as ShipState & {
+    maxLateralG?: number;
+    subsystems?: {
+      thrusters?: { ratio?: number };
+      mainEngines?: { ratio?: number };
+    };
+  };
+  const thrusterRatio = extra.subsystems?.thrusters?.ratio ?? 1;
+  const mainEngineRatio = extra.subsystems?.mainEngines?.ratio ?? 1;
+  thrustMultiplier *= mainEngineRatio;
+  const currentSpeed = Math.hypot(ship.velocity[0], ship.velocity[1]);
+  const maxTurnRate = computeEffectiveTurnRate(
+    ship.turnRate,
+    currentSpeed,
+    extra.maxLateralG,
+    thrustMultiplier * ewTurnMult * thrusterRatio,
+  );
   const angleDiff = normalizeAngle(targetHeading - ship.heading);
   let turnStep: number;
   const currentRate = ship.angularVelocity ?? 0;
