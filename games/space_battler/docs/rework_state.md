@@ -1,6 +1,6 @@
 # Space Battler Rework — Phase 1 State
 
-Branch: `feat/space-battler-rework-p1` · HEAD: `17bb527`
+Branch: `feat/space-battler-rework-p1` · HEAD: `7d928a5`
 
 ## Completed (Phase 1 Vertical Slice + Polish)
 
@@ -16,24 +16,56 @@ Branch: `feat/space-battler-rework-p1` · HEAD: `17bb527`
 - **Tests (`fb4646d`, `0858417`, `17bb527`):** `fleetBuilder.test.ts` & `fleetBuilderMatchups.test.ts` updated to Phase 1 UI (49/49 passed); `0858417` fixed 4 legacy echelon-stagger tests (`renderingAndCamera.test.ts` (1), `simulation.test.ts` (3)) to match `PARALLEL_WINGS_PER_WAVE = 3` and `WING_WAVE_DELAY = 0.5s` (`30` frames); `17bb527` scoped mosquito standoff in `fighterMissionSystem.ts` to the `isMosquito` hull and updated the Triple Threat test.
   - `npm run test:fast`: **100% green (912 passed, 0 failed)**.
   - `simulation.test.ts` heavy suite: **131/131 passed**.
+- **Sector wing grouping & preset expansion (`973012b`, `fdffcd7`, `7d928a5`):**
+  - `973012b`: sorted free wings (`!flagshipId`) by polar angle around the enemy centroid (distance/ID tie-break) in `fighterMissionSystem.ts`, and capped mosquito wing `safeRally` distance to `max(standoff, shieldEnvelopeRadius(target) + 520)` in `flightCapitalManeuvers.ts`.
+  - `fdffcd7`: added `mosquito_vs_mosquito` and `bomber_vs_bomber` presets, and scoped `bomberWing` standoff in `fighterMissionSystem.ts` to `isCapitalShip(target)`.
+  - `7d928a5`: added `mixed_strike_vs_mixed_strike` and `fleet_vs_fleet` presets plus parallel `--jobs` execution in `reworkSliceBench.ts`.
 
-## Current 9-Preset Balance Snapshot
+## Current 13-Preset Balance Snapshot
 
 Reproduce via the single unified CLI: `npm run bench:rework` (stress bench: `npm run bench:rework -- --preset stress`).
 
-`empty_void` · `configureArena(7000)` · `180 s` cap · commit `46040c7`
+`empty_void` · `configureArena(7000)` · `180 s` cap · commit `7d928a5` · `34.61s` wall-clock (`--jobs` parallel)
 
-| Preset | Seed(s) | Result | Notes |
-|---|---|---|---|
-| `giant_vs_giant` | `42` | Human Giant wins `121.7s` | `39.9% HP` remaining (`AR 87.4% HU 19.3%`) |
-| `giant_vs_100_mosquitoes` | `42` | Giant wins `83.8s` | `96.4% HP` remaining |
-| `giant_vs_200_mosquitoes` | `42` | Giant wins `135.2s` | `84.3% HP` remaining |
-| `giant_vs_20_bombers` | `42` | Giant wins `96.8s` | `91.8% HP` remaining |
-| `giant_vs_mixed_strike` (`150M + 28B = 178`) | `1, 7, 19, 42, 99` | **3 Giant / 2 Strike / 0 Timeout** | `s1`: G `143.5s` (`30.3%`), `s7`: S `70.0s`, `s19`: S `47.5s`, `s42`: G `98.0s` (`80.5%`), `s99`: G `89.6s` (`79.1%`) |
-| `alien_vs_100_mosquitoes` | `42` | Alien wins `112.8s` | `SH 100%` |
-| `alien_vs_200_mosquitoes` | `42` | Timeout `180.0s` | `15/200` left, `SH 97.4%` |
-| `alien_vs_20_bombers` | `42` | Alien wins `39.9s` | `SH 0%`, `AR 77.2%`, `HU 100%` |
-| `alien_vs_mixed_strike` (`150M + 28B = 178`) | `1, 7, 19, 42, 99` | **2 Alien / 1 Strike / 2 Timeout** | `s1`: S `114.9s`, `s7`: A `179.9s` (`HU 41.8%`), `s19`: T (`HU 35.3%`, `22` left), `s42`: A `169.3s` (`HU 67.0%`), `s99`: T (`HU 63.5%`, `1` left) |
+| Preset | Seed | Winner | Time | Def SH/AR/HU% | Atk Left |
+|---|---|---|---|---|---|
+| `giant_vs_giant` | `42` | Human | `121.7s` | `0.0/87.4/19.3%` | `0/1` |
+| `giant_vs_100_mosquitoes` | `42` | Giant | `47.6s` | `70.3/100.0/100.0%` | `0/100` |
+| `giant_vs_200_mosquitoes` | `42` | Giant | `76.0s` | `22.1/100.0/100.0%` | `0/200` |
+| `giant_vs_20_bombers` | `42` | Giant | `96.8s` | `53.7/100.0/100.0%` | `0/20` |
+| `giant_vs_mixed_strike` | `1` | Strike | `57.6s` | `0.0/0.0/0.0%` | `27/178` |
+| `giant_vs_mixed_strike` | `7` | Strike | `36.1s` | `0.0/0.0/0.0%` | `70/178` |
+| `giant_vs_mixed_strike` | `19` | Timeout | `180.0s` | `0.9/43.1/4.9%` | `5/178` |
+| `giant_vs_mixed_strike` | `42` | Timeout | `180.0s` | `0.0/80.1/90.8%` | `6/178` |
+| `giant_vs_mixed_strike` | `99` | Timeout | `180.0s` | `15.0/69.5/87.5%` | `6/178` |
+| `alien_vs_100_mosquitoes` | `42` | Alien | `138.6s` | `100.0/100.0/100.0%` | `0/100` |
+| `alien_vs_200_mosquitoes` | `42` | Alien | `177.6s` | `99.5/100.0/100.0%` | `0/200` |
+| `alien_vs_20_bombers` | `42` | Alien | `39.9s` | `0.0/77.2/100.0%` | `0/20` |
+| `alien_vs_mixed_strike` | `1` | Timeout | `180.0s` | `12.2/46.0/43.3%` | `2/178` |
+| `alien_vs_mixed_strike` | `7` | Strike | `90.2s` | `0.0/0.0/0.0%` | `65/178` |
+| `alien_vs_mixed_strike` | `19` | Timeout | `180.0s` | `11.2/53.5/62.2%` | `3/178` |
+| `alien_vs_mixed_strike` | `42` | Strike | `60.8s` | `0.0/0.0/0.0%` | `97/178` |
+| `alien_vs_mixed_strike` | `99` | Timeout | `180.0s` | `3.9/62.4/70.8%` | `14/178` |
+| `mosquito_vs_mosquito` | `42` | Red | `15.8s` | `0.0/0.0/0.0%` | `15/50` |
+| `bomber_vs_bomber` | `42` | Red | `152.2s` | `0.0/0.0/0.0%` | `8/20` |
+| `mixed_strike_vs_mixed_strike` | `1` | Red | `31.6s` | `0.0/0.0/0.0%` | `21/64` |
+| `mixed_strike_vs_mixed_strike` | `7` | Blue | `28.7s` | `0.0/0.0/0.0%` | `0/64` |
+| `mixed_strike_vs_mixed_strike` | `19` | Red | `31.8s` | `0.0/0.0/0.0%` | `15/64` |
+| `mixed_strike_vs_mixed_strike` | `42` | Blue | `27.7s` | `0.0/0.0/0.0%` | `0/64` |
+| `mixed_strike_vs_mixed_strike` | `99` | Blue | `49.7s` | `0.0/0.0/0.0%` | `0/64` |
+| `fleet_vs_fleet` | `42` | Human | `82.4s` | `0.0/86.4/80.3%` | `0/65` |
+
+| Group | Runs | Wins | Losses | Timeouts |
+|---|---|---|---|---|
+| Human Giant Defending | `8` | `3` | `2` | `3` |
+| Alien Giant Defending | `8` | `3` | `2` | `3` |
+| Giant vs Giant | `1` | `1` | `0` | `0` |
+| Fleet vs Fleet | `1` | `1` | `0` | `0` |
+| Mirrored Strike | `7` | `3` | `4` | `0` |
+
+**Imbalances surfaced:**
+- **Mixed-strike shifted to Strike/Timeout:** after tighter mosquito `safeRally` (`973012b`), `giant_vs_mixed_strike` moved from `3G / 2S / 0T` → **`0G / 2S / 3T`** and `alien_vs_mixed_strike` from `2A / 1S / 2T` → **`0A / 2S / 3T`**.
+- **`fleet_vs_fleet` strongly Human-favored:** Human wins seed `42` in `82.4s` with **`AR 86.4% / HU 80.3%`** left (`0/65` Alien fleet remaining).
 
 ## Known Gaps / Tech Debt
 
