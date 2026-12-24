@@ -1,43 +1,35 @@
 # Space Battler Rework — Phase 1 State
 
-Branch: `feat/space-battler-rework-p1`
+Branch: `feat/space-battler-rework-p1` · HEAD: `da0b0aa`
 
-## Commits on `feat/space-battler-rework-p1`
+## Completed (Phase 1 Vertical Slice + Polish)
 
-- `877612e` — Phase 1 rework vertical slice (8-zone armor, 5 subsystems, `MAX_WORKER_MOUNTS = 32768`, `SPATIAL_CELL_SIZE = 512`, `DEFAULT_ARENA_RADIUS = 7000`, `MIN_CAMERA_ZOOM = 0.025`, `SIMULATION_SNAPSHOT_VERSION = 3`, `SHIP_STRIDE = 24`, ballistics rework, G-limit kinematics, presets, bench).
-- `e609720` — Rework presets wired into UI + initial hull silhouettes.
-- `6b3a536` — `applySubsystemDamage`, `tickCrewRepair`, `WeaponDefinition` ballistic fields + `setBallisticMeta`, broadside Giant AI fix (`-90.2°..-91.7°`), initial balance pass.
-- `416cad4` — Grouped range overlays (1 per weapon type), clean Giant hulls (removed legacy stacking), capped scorch decals (`18u`), `MAX_CAMERA_ZOOM = 8.0`, aft-swept mosquito wings, `VesselInspector` grouped hardpoints + 5 subsystems + 8-sector armor, `empty_void` arena.
-- `9a0dcda` — Multi-target turret spread (`36` distinct mosquito targets at `t=15s`), `BOMBER_STANDOFF = 1650u`.
-- `f058e91` — Exact giant ellipse hitboxes (`328×168` / `352×124`, `sweptEllipseHit` + `directionalSurfaceRadius`), structural subsystem bleed-through on deep hull breaches, mosquito arc `±60°`, copyable `#ID` chip, unified weapon-type range legend.
-- `b0a69fa` — 4-pass redesigned Canvas 2D hulls (`humanGiantHull.ts`, `alienGiantHull.ts`).
-- `85c6e6d` — Fleet Builder cleaned to 4 active Phase 1 archetypes; verified `OffscreenCanvas` sprite baking (`3864×3864` base, `1932×1932` / `966×966` mipmaps, 1× `drawImage`/frame + live turrets) and gated `drawAnimatedHullDetails` for `hullModel` ships.
+- **Architecture invariants:** `Float64` deterministic worker, `FIXED_STEP = 1/60`, `Float32` snapshots, `OffscreenCanvas` sprite baking, strictly 2D collisions, flat `TurretPool = 32768`, `DEFAULT_ARENA_RADIUS = 7000`, `MIN_CAMERA_ZOOM = 0.025`, `MAX_CAMERA_ZOOM = 8.0`.
+- **Damage & ballistics:** 8-sector armor (`directionalSurfaceRadius` dynamic shield → ellipse hull), 5 subsystems + dynamic `repairCap` + death-spiral caps, `railgun` `penBudget`, `AP` `unarmedPierces`, shared `HE`/torpedo AoE using **surface distance** (`3928fb4`), universal **surface-relative weapon range** for all ships (`f6bded3`).
+- **Hulls & visuals:** stepped brutalist `human_obereg_giant` (`human_v2_heavy_slab`, `d20b53f`) & `alien_monolith_giant` (`alien_v1_monolith_base`, `be25868`), legacy stern plumes suppressed, grouped range overlays + bottom-right legend (`text-[15px]`), `#<ship.id>` Copy chip.
+- **Weapons & AI:** `HUMAN_SUPPRESSION_FLAK` (6 turrets, `range: 1550`, `cd: 0.22`, `damage: 2`, `spread: 0.095`, `blastRadius: 48`, `missileDamage: 28`, `a6ab774`), `HUMAN_FLAK_PD` (`range: 1100`, `lifetime: 0.9`, `cd: 0.9`), bow-arc approach (`1.10×` standoff), Alien nose-locked reverse (`0.58`), `PARALLEL_WINGS_PER_WAVE = 3`, `WING_WAVE_DELAY = 0.5`.
+- **Tests:** `fleetBuilder.test.ts` & `fleetBuilderMatchups.test.ts` updated to Phase 1 UI (`fb4646d`, 49/49 passed).
 
-## Balance Diagnostic (`seed=42`, `empty_void`, `7000u`, `180 s` cap)
+## Current 5-Preset Balance Snapshot
 
-| Preset | Duration | Winner | Notes |
+`empty_void` · `configureArena(7000)` · `180 s` cap · commit `da0b0aa`
+
+| Preset | Seed(s) | Result | Notes |
 |---|---|---|---|
-| `giant_vs_giant` | `68.1 s` | T0 wins | `103k / 33.2k` damage |
-| `giant_vs_100_mosquitoes` | `38.5 s` | T0 wins | `58` T1 shots / `1,624` dmg; `36` distinct targets across `62` targeting turrets at `t=15s` |
-| `giant_vs_20_bombers` | `17.6 s` | T0 wins | `32` torps / `0` dmg |
+| `giant_vs_giant` | `42` | Giant wins `121.7s` | `39.9% HP` remaining |
+| `giant_vs_100_mosquitoes` | `42` | Giant wins `83.8s` | `96.4% HP` remaining |
+| `giant_vs_200_mosquitoes` | `42` | Giant wins `135.2s` | `84.3% HP` remaining |
+| `giant_vs_20_bombers` | `42` | Giant wins `96.8s` | `91.8% HP` remaining |
+| `giant_vs_mixed_strike` (`150M + 28B = 178`) | `1, 7, 19, 42, 99` | **3 Giant / 2 Strike / 0 Draw** | `s1`: G `143.5s` (`30.3%`), `s7`: S `70.0s`, `s19`: S `47.5s`, `s42`: G `98.0s` (`80.5%`), `s99`: G `89.6s` (`79.1%`) |
 
-## Verification Snapshot
+## Known Gaps / Tech Debt
 
-- `tsc --noEmit`: exit `0`.
-- `lint:space-battler`: `0 errors` (`16` pre-existing warnings).
-- `vitest`: engine/rework tests green (`7` pre-existing legacy UI dropdown assertions in `fleetBuilder.test.ts` / `fleetBuilderMatchups.test.ts` from hiding old dropdowns).
+- 4 legacy echelon-stagger tests failing in `npm run test:fast` (`renderingAndCamera.test.ts` (1), `simulation.test.ts` (3)) — still assert old `WING_WAVE_DELAY = 1.7s` (`102` frames) and single-wing launch.
+- Alien Giant lacks a doctrinal equivalent to `HUMAN_SUPPRESSION_FLAK` (needed for mirrored `human swarm vs alien giant` presets).
+- 16 pre-existing React warnings in `oxlint` (`0` errors).
 
-## Art Concept Selection
+## Next Recommended Steps
 
-- Nano Banana gallery ready: **2/5 Human** + **4/5 Alien** concepts generated (`4` hit transient HTTP 503).
-
-## Locked Design Direction & Next Steps
-
-- **Graviton beam / singularity pulse**: heavy structural/`overpen` impact against armor + `mainEngines`/`thrusters` (no anti-rotation debuff).
-- **Quark disruptor**: shields + `reactor` disruption (after base weapon calibration).
-- **Next**:
-  1. Pick final Human/Alien concept direction (or retry 4 HTTP 503 concepts).
-  2. Tune torpedo bomber survivability / salvo break-through.
-  3. Clean up the 7 legacy UI dropdown test assertions.
-  4. Prototype Graviton / Quark weapons.
-- **§10 Backlog**: explicitly deferred.
+1. Add Alien long-range pulse/intercept PD array (symmetry for reversed matchups).
+2. Fix or scope the 4 legacy echelon-stagger tests.
+3. Decide next vertical slice: **intermediate ship classes** (corvette / frigate / cruiser / destroyer) OR **Phase 2 Alien exotic weapons** (reframed Graviton beam/singularity pulse vs armor + `mainEngines`/`thrusters` with no turn-rate debuff; Quark disruptor vs shields + `reactor`).
