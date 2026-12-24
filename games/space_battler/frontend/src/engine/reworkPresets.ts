@@ -31,8 +31,8 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
   switch (preset) {
     case "giant_vs_giant": {
       return [
-        createHumanBroadsideGiant(0, [-1200, 0], Math.PI / 3, "human_giant_0"),
-        createAlienNoseSniperGiant(1, [1200, 0], Math.PI, "alien_giant_0"),
+        createHumanBroadsideGiant(0, [-2340, 0], Math.PI / 3, "human_giant_0"),
+        createAlienNoseSniperGiant(1, [2340, 0], Math.PI, "alien_giant_0"),
       ];
     }
 

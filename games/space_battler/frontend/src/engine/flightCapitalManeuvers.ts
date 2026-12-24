@@ -733,6 +733,7 @@ export function capitalIntent(
   }
   updateBroadsideManeuver(ship, target, gun, aimBearing, doctrine, dx, dy, distance);
   const noseSniperGiant = ship.hullModel === "alien_monolith_giant";
+  const broadsideGiant = ship.hullModel === "human_obereg_giant";
   const side = ship.broadsideCycle?.side ?? 1;
   let radius: number;
   let standoffThreshold: number;
@@ -740,7 +741,6 @@ export function capitalIntent(
     radius = cachedDecision!.radius;
     standoffThreshold = cachedDecision!.standoffThreshold;
   } else {
-    const broadsideGiant = ship.hullModel === "human_obereg_giant";
     const maxOffensiveRange = broadsideGiant
       ? ship.turrets.reduce(
           (max, t) =>
@@ -788,17 +788,21 @@ export function capitalIntent(
     0,
     1,
   );
+  const lateralSpeedRatio = broadsideGiant ? 0.18 : doctrine.lateralSpeedRatio;
   const line = doctrine.formationWeave && !closing && formationWeaveCount > 0;
   const slot = Number(ship.id.split("_").at(-1)) || 0;
   const phase = time * 0.35 + slot * 2.1;
-  const lateralBias = closing || noseSniperGiant
-    ? 0
-    : line
-      ? ship.maxSpeed * 0.25 * Math.cos(phase)
-      : boundary * ship.maxSpeed * 0.6 * side;
+  const rawLateralBias =
+    closing || noseSniperGiant
+      ? 0
+      : line
+        ? ship.maxSpeed * 0.25 * Math.cos(phase)
+        : boundary * ship.maxSpeed * 0.6 * side;
+  const lateralBias = broadsideGiant ? rawLateralBias * 0.5 : rawLateralBias;
   const reverseAlongHull = noseSniperGiant && distance < radius;
   const approach = StandoffApproachBlock(ship, target, radius, lateralBias, {
     ...doctrine.approach,
+    reverseSpeedRatio: noseSniperGiant ? 0.7 : doctrine.approach.reverseSpeedRatio,
     standoffThreshold,
     aimBearing,
     reverseScale: doctrine.boundaryRetreatDamping ? 1 - boundary : 1,
@@ -827,14 +831,14 @@ export function capitalIntent(
     : approach;
   let velocity = vecAdd(intent.velocity, calculateSeparation(ship, ships));
   if (rangePhase === "engage")
-    velocity = clampLateralVelocity(ship, velocity, doctrine.lateralSpeedRatio);
+    velocity = clampLateralVelocity(ship, velocity, lateralSpeedRatio);
   if (doctrine.avoidTorpedoes)
     velocity = OrdnanceAvoidanceBlock(ship, projectiles, ships, time, "torpedo", velocity);
   if (rangePhase === "approach")
     velocity = clampLateralVelocity(
       { heading: intent.heading, maxSpeed: ship.maxSpeed },
       velocity,
-      doctrine.lateralSpeedRatio,
+      lateralSpeedRatio,
       rangePhase,
     );
   const retreatVelocity = defensiveStandoff(ship, ships, velocity, radius);

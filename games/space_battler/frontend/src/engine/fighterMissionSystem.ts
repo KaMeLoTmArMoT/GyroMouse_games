@@ -43,7 +43,7 @@ function isTorpedoBomber(ship: ShipState): boolean {
   return ship.hullModel === "torpedo_bomber";
 }
 const WING_SIZE = 7;
-export const WING_WAVE_DELAY = 1.7;
+export const WING_WAVE_DELAY = 0.5;
 const WING_RELAUNCH_DELAY = 0.25;
 const WING_RALLY_TOLERANCE = 65;
 const SAFE_RALLY_STAGGER = 4;

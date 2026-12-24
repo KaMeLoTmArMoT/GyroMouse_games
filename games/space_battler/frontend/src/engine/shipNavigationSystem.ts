@@ -1191,7 +1191,8 @@ export function updateShipNavigation(
   const currentLateralSpeed = ship.velocity[0] * rightX + ship.velocity[1] * rightY;
   if (thrusterVelocity)
     desiredSpeed = thrusterVelocity[0] * forwardX + thrusterVelocity[1] * forwardY;
-  desiredSpeed = Math.max(desiredSpeed, -ship.maxSpeed * 0.35);
+  const maxReverseRatio = ship.hullModel === "alien_monolith_giant" ? 0.7 : 0.35;
+  desiredSpeed = Math.max(desiredSpeed, -ship.maxSpeed * maxReverseRatio);
   const lateralDamping =
     ship.hullClass === "scout" ? 10.0 : ship.hullClass === "strike_craft" ? 2.5 : 5.0;
   const newLateralSpeed = thrusterVelocity
@@ -1280,10 +1281,12 @@ export function updateShipNavigation(
   ) {
     const flight = SHIP_DOCTRINES[ship.hullClass].flight;
     if (flight.kind === "capital" || flight.kind === "skirmish") {
+      const lateralSpeedRatio =
+        ship.hullModel === "human_obereg_giant" ? 0.18 : flight.lateralSpeedRatio;
       const controlledVelocity = clampLateralVelocity(
         ship,
         [controlledX, controlledY],
-        flight.lateralSpeedRatio,
+        lateralSpeedRatio,
         rangePhase,
       );
       controlledX = controlledVelocity[0];
