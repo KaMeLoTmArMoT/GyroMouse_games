@@ -140,16 +140,10 @@ export function loadInitialCrewVeterancy(): Record<"blue" | "red", CrewVeterancy
 
 export function loadInitialEnemyPreset(): string {
   const saved = readStorage(STORAGE_KEYS.enemyPreset);
-  if (
-    saved &&
-    (saved === "custom" ||
-      FLEET_PRESETS.some((p) => p.id === saved) ||
-      SCENARIOS.some((s) => `scenario:${s.id}` === saved) ||
-      REWORK_PRESETS.some((id) => `rework:${id}` === saved))
-  ) {
+  if (saved && REWORK_PRESETS.some((id) => `rework:${id}` === saved)) {
     return saved;
   }
-  return "combined";
+  return `rework:${REWORK_PRESETS[0]}`;
 }
 
 export function loadInitialRedSlots(enemyPresetId: string): FleetSlot[] {

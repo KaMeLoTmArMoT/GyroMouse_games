@@ -211,7 +211,8 @@ function drawTurretBody(
   turret: TurretMountState,
   primaryColor: string,
 ): void {
-  const r = turret.baseRadius ?? 4;
+  const base = turret.baseRadius ?? 4;
+  const r = turret.isSpinalGimbal ? base * 0.78 : base;
   const length = turret.barrelLength ?? 10;
   const armor = ship.team === 0 ? "#1e293b" : "#450a0a";
   const recess = ship.team === 0 ? "#020617" : "#260606";

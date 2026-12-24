@@ -147,7 +147,7 @@ function drawCachedHull(
       offscreen.scale(resolution, resolution);
       const hullContext = offscreen as unknown as CanvasRenderingContext2D;
       drawFactionHull(hullContext, snapshot, team === 0, undefined, true, resolution / cameraScale);
-      drawHullArmor(hullContext, snapshot);
+      if (!snapshot.hullModel) drawHullArmor(hullContext, snapshot);
     });
     const oldest = hullSprites.keys().next().value;
     if (hullSprites.size >= 32 && oldest !== undefined) hullSprites.delete(oldest);
@@ -298,6 +298,18 @@ export function renderShipPreview(
     ctx.restore();
   }
   const isBlue = ship.team === 0;
+  if (ship.hullModel) {
+    ctx.save();
+    ctx.rotate(ship.heading);
+    if (!(battlefield && drawCachedHull(ctx, ship, cameraScale))) {
+      drawFactionHull(ctx, ship, isBlue, time);
+    }
+    ctx.restore();
+    for (const turret of ship.turrets) {
+      renderTurret(ctx, ship, turret, isBlue ? "#38bdf8" : "#f87171");
+    }
+    return;
+  }
   const depth = previewDepthFactor(elevation);
   const contextScale = battlefield ? (cameraScale ?? getContextZoom(ctx)) : 0;
   const projectedKeel = battlefield
@@ -506,10 +518,8 @@ export function renderShip(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Draw Turret Firing Cones
-    for (const turret of ship.turrets) {
-      drawTurretArcCone(ctx, ship, turret, primaryColor, elevation);
-    }
+    // Draw deduplicated weapon-category range zones (max 1 per category)
+    drawGroupedTurretRangeZones(ctx, ship, elevation);
   }
 
   // Use the same detailed deck and turret painter at every camera elevation.
@@ -665,13 +675,19 @@ function drawHullDamage(ctx: CanvasRenderingContext2D, ship: ShipState, decals: 
   const baseAlpha = ctx.globalAlpha;
 
   for (const [x, y] of decals) {
-    ctx.fillStyle = "rgba(12, 8, 8, 0.85)";
+    const rx = Math.min(s * 0.12, Math.max(8, s * 0.045));
+    const ry = rx * 0.65;
+    ctx.fillStyle = "rgba(8, 10, 14, 0.36)";
     ctx.beginPath();
-    ctx.ellipse(x, y, Math.max(2, s * 0.12), Math.max(1.5, s * 0.07), 0.4, 0, Math.PI * 2);
+    ctx.ellipse(x, y, rx, ry, 0.4, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "#60382a";
-    ctx.lineWidth = Math.max(0.7, s * 0.015);
+    ctx.strokeStyle = "rgba(30, 22, 20, 0.28)";
+    ctx.lineWidth = Math.min(1.8, Math.max(0.6, rx * 0.09));
     ctx.stroke();
+    ctx.fillStyle = "rgba(3, 5, 8, 0.48)";
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx * 0.52, ry * 0.52, 0.4, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   if (scarred || burning) {
@@ -1349,70 +1365,134 @@ function drawNewHull(
   ctx.restore();
 }
 
-function drawTurretArcCone(
+const WEAPON_CATEGORY_META: Record<
+  TurretMountState["weapon"]["weaponType"],
+  { fill: string; stroke: string; labelColor: string; shortLabel: string; labelAngle: number }
+> = {
+  point_defense: {
+    fill: "rgba(251, 146, 60, 0.02)",
+    stroke: "rgba(251, 146, 60, 0.28)",
+    labelColor: "#fb923c",
+    shortLabel: "PD",
+    labelAngle: -Math.PI * 0.25,
+  },
+  railgun: {
+    fill: "rgba(56, 189, 248, 0.022)",
+    stroke: "rgba(56, 189, 248, 0.3)",
+    labelColor: "#38bdf8",
+    shortLabel: "RAIL",
+    labelAngle: -Math.PI * 0.4,
+  },
+  beam_laser: {
+    fill: "rgba(34, 211, 238, 0.025)",
+    stroke: "rgba(34, 211, 238, 0.34)",
+    labelColor: "#22d3ee",
+    shortLabel: "BEAM",
+    labelAngle: 0,
+  },
+  plasma: {
+    fill: "rgba(167, 139, 250, 0.02)",
+    stroke: "rgba(167, 139, 250, 0.3)",
+    labelColor: "#a78bfa",
+    shortLabel: "PLASMA",
+    labelAngle: Math.PI * 0.35,
+  },
+  missile: {
+    fill: "rgba(234, 179, 8, 0.025)",
+    stroke: "rgba(234, 179, 8, 0.34)",
+    labelColor: "#facc15",
+    shortLabel: "MSL",
+    labelAngle: -Math.PI * 0.65,
+  },
+};
+
+function drawGroupedTurretRangeZones(
   ctx: CanvasRenderingContext2D,
   ship: ShipState,
-  turret: TurretMountState,
-  _color: string,
   elevation: number,
 ): void {
-  const [tx, ty] = rotatePoint(turret.offset, ship.heading);
-  const [minArc, maxArc] = turret.baseArc;
-  const range = turret.weapon.range;
-  const isFullCircle = maxArc - minArc >= Math.PI * 1.98;
-  const isHeavy = turret.isSpinalGimbal || turret.weapon.weaponType === "missile";
-  const isPD = turret.weapon.weaponType === "point_defense";
+  const groups = new Map<
+    TurretMountState["weapon"]["weaponType"],
+    {
+      range: number;
+      minArc: number;
+      maxArc: number;
+      sameArc: boolean;
+      isFullCircle: boolean;
+      isHeavy: boolean;
+      anchorOffset: Vector2;
+      count: number;
+    }
+  >();
 
-  ctx.save();
-  ctx.translate(tx, ty);
-
-  const startAngle = ship.heading + minArc;
-  const endAngle = ship.heading + maxArc;
-
-  const fillRgba = isHeavy
-    ? "rgba(234, 179, 8, 0.055)"
-    : isPD
-      ? "rgba(251, 146, 60, 0.035)"
-      : "rgba(56, 189, 248, 0.04)";
-  const strokeRgba = isHeavy
-    ? "rgba(234, 179, 8, 0.45)"
-    : isPD
-      ? "rgba(251, 146, 60, 0.32)"
-      : "rgba(56, 189, 248, 0.35)";
-
-  ctx.fillStyle = fillRgba;
-  ctx.strokeStyle = strokeRgba;
-  ctx.lineWidth = 1.2;
-
-  ctx.beginPath();
-  if (isFullCircle) {
-    ctx.arc(0, 0, range, 0, Math.PI * 2);
-  } else {
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, range, startAngle, endAngle);
-    ctx.closePath();
+  for (const turret of ship.turrets) {
+    const type = turret.weapon.weaponType;
+    const [minArc, maxArc] = turret.baseArc;
+    const full = maxArc - minArc >= Math.PI * 1.98;
+    const existing = groups.get(type);
+    if (!existing) {
+      groups.set(type, {
+        range: turret.weapon.range,
+        minArc,
+        maxArc,
+        sameArc: true,
+        isFullCircle: full,
+        isHeavy: Boolean(turret.isSpinalGimbal) || type === "missile",
+        anchorOffset: turret.offset,
+        count: 1,
+      });
+    } else {
+      existing.range = Math.max(existing.range, turret.weapon.range);
+      existing.isFullCircle = existing.isFullCircle || full;
+      existing.isHeavy = existing.isHeavy || Boolean(turret.isSpinalGimbal);
+      if (Math.abs(minArc - existing.minArc) > 0.05 || Math.abs(maxArc - existing.maxArc) > 0.05) {
+        existing.sameArc = false;
+      }
+      existing.count += 1;
+    }
   }
-  ctx.fill();
 
-  ctx.setLineDash([6, 4]);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  const verticalScale = Math.sin(elevation);
+  for (const [type, group] of groups) {
+    const meta = WEAPON_CATEGORY_META[type];
+    const useSector = !group.isFullCircle && group.sameArc;
+    const [tx, ty] = useSector && group.count === 1 ? rotatePoint(group.anchorOffset, ship.heading) : [0, 0];
+    const startAngle = ship.heading + group.minArc;
+    const endAngle = ship.heading + group.maxArc;
 
-  // Render actual max range label on the outer arc
-  const midAngle = isFullCircle ? ship.heading - Math.PI * 0.25 : (startAngle + endAngle) * 0.5;
-  const labelDist = Math.max(40, range - 18);
-  const lx = Math.cos(midAngle) * labelDist;
-  const ly = Math.sin(midAngle) * labelDist;
+    ctx.save();
+    ctx.translate(tx, ty);
+    ctx.fillStyle = meta.fill;
+    ctx.strokeStyle = meta.stroke;
+    ctx.lineWidth = group.isHeavy ? 1.3 : 1.05;
 
-  ctx.fillStyle = isHeavy ? "#facc15" : isPD ? "#fb923c" : "#38bdf8";
-  ctx.font = "10px monospace";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.translate(lx, ly);
-  ctx.scale(1, 1 / Math.sin(elevation));
-  ctx.fillText(`${range}u`, 0, 0);
+    ctx.beginPath();
+    if (useSector) {
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, group.range, startAngle, endAngle);
+      ctx.closePath();
+    } else {
+      ctx.arc(0, 0, group.range, 0, Math.PI * 2);
+    }
+    ctx.fill();
 
-  ctx.restore();
+    ctx.setLineDash([8, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const midAngle = useSector
+      ? (startAngle + endAngle) * 0.5
+      : ship.heading + meta.labelAngle;
+    const labelDist = Math.max(40, group.range - 22);
+    ctx.translate(Math.cos(midAngle) * labelDist, Math.sin(midAngle) * labelDist);
+    ctx.scale(1, 1 / verticalScale);
+    ctx.fillStyle = meta.labelColor;
+    ctx.font = "10px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${meta.shortLabel} ${group.range}u`, 0, 0);
+    ctx.restore();
+  }
 }
 
 function renderHealthHUD(

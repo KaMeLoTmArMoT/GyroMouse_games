@@ -2,9 +2,7 @@ import { ChevronDown, ChevronUp, Plus, Swords, Trash2 } from "lucide-react";
 import type React from "react";
 import { BATTLE_MAPS, type BattleMapId } from "../../engine/battleMaps";
 import { type FleetSlot, fleetSlotCost } from "../../engine/fleetBuilder";
-import { FLEET_PRESETS } from "../../engine/fleetPresets";
 import { REWORK_PRESETS, type ReworkPresetId } from "../../engine/reworkPresets";
-import { SCENARIOS } from "../../engine/scenarios";
 import { HULL_PROFILES } from "../../engine/shipProfiles";
 import type { HullClass } from "../../types/combat";
 import { ShipPreview } from "../FleetPreviews";
@@ -487,51 +485,24 @@ export function renderFleetBuilderFooter({
     giant_vs_100_mosquitoes: "Giant vs 100 Mosquitoes (7000u)",
     giant_vs_20_bombers: "Giant vs 20 Torpedo Bombers (7000u)",
   };
-  const selectedScenario = SCENARIOS.find((s) => `scenario:${s.id}` === enemyPresetId);
   const selectedRework = REWORK_PRESETS.find((id) => `rework:${id}` === enemyPresetId);
-  const selectedPreset = FLEET_PRESETS.find((p) => p.id === enemyPresetId);
   const canStart = Boolean(selectedRework) || (blueSlotsCount > 0 && redSlotsCount > 0 && !isOverBudget);
 
   return (
     <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 shrink-0 select-text">
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
         <label className="block min-w-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Opposing Fleet Presets
+          Rework Phase 1 Presets
           <select
-            value={selectedPreset ? enemyPresetId : "custom"}
+            value={selectedRework ? enemyPresetId : `rework:${REWORK_PRESETS[0]}`}
             onChange={(e) => onSelectEnemyPreset(e.target.value)}
             className="mt-1 w-full min-w-0 max-w-full bg-zinc-950 border border-zinc-800 rounded-lg p-1.5 text-xs text-zinc-200 font-mono focus:border-cyan-500 focus:outline-none"
           >
-            <option value="custom">
-              {selectedScenario || selectedRework ? "Select a preset" : "Custom Fleet"}
-            </option>
-            {FLEET_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.budget} CR)
+            {REWORK_PRESETS.map((id) => (
+              <option key={id} value={`rework:${id}`}>
+                {REWORK_PRESET_LABELS[id]}
               </option>
             ))}
-          </select>
-        </label>
-        <label className="block min-w-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Tactical Scenarios
-          <select
-            value={selectedScenario || selectedRework ? enemyPresetId : "custom"}
-            onChange={(e) => onSelectEnemyPreset(e.target.value)}
-            className="mt-1 w-full min-w-0 max-w-full bg-zinc-950 border border-zinc-800 rounded-lg p-1.5 text-xs text-zinc-200 font-mono focus:border-cyan-500 focus:outline-none"
-          >
-            <option value="custom">{selectedPreset ? "Select a scenario" : "Custom Fleet"}</option>
-            {SCENARIOS.map((scenario) => (
-              <option key={scenario.id} value={`scenario:${scenario.id}`}>
-                {scenario.label.replace(/\bSC\b/g, "Fighters")}
-              </option>
-            ))}
-            <optgroup label="Rework Phase 1">
-              {REWORK_PRESETS.map((id) => (
-                <option key={id} value={`rework:${id}`}>
-                  {REWORK_PRESET_LABELS[id]}
-                </option>
-              ))}
-            </optgroup>
           </select>
         </label>
         <label className="block min-w-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -570,10 +541,9 @@ export function renderFleetBuilderFooter({
         </button>
       </div>
       <p className="text-[11px] text-zinc-500 italic mt-1 select-text">
-        {selectedPreset?.description ??
-          (selectedScenario
-            ? "Loads the suggested Blue and Red fleets for this matchup."
-            : "Edit either fleet in the hangar to build your own matchup.")}
+        {selectedRework
+          ? "Loads the selected Rework Phase 1 matchup on an empty void arena (no center asteroid)."
+          : "Edit either fleet in the hangar to build your own matchup."}
       </p>
     </div>
   );

@@ -60,7 +60,7 @@ function assembleSimulation(
 ): ClientCombatSimulation {
   if (reworkPresetId) {
     configureArena(DEFAULT_ARENA_RADIUS);
-    const s = new ClientCombatSimulation(selectedMap, { intelEnabled });
+    const s = new ClientCombatSimulation("empty_void", { intelEnabled });
     s.crewVeterancy = { 0: crewVeterancy.blue, 1: crewVeterancy.red };
     for (const ship of assembleReworkPreset(reworkPresetId)) {
       s.addShip(ship);
@@ -121,7 +121,7 @@ export default function App() {
       parseReworkPresetId(enemyPresetId),
     ),
   );
-  const [selectedShipId, setSelectedShipId] = useState<string | null>("blue_bb_0");
+  const [selectedShipId, setSelectedShipId] = useState<string | null>(() => sim.ships[0]?.id ?? null);
   const [selectedProjectileId, setSelectedProjectileId] = useState<string | null>(null);
 
   useEffect(() => {

@@ -262,12 +262,20 @@ function drawAlienMonolithGiant(
     }
   }
 
-  // Recessed central spinal laser barrel
+  // Recessed central spinal laser channel + wider bow emitter bay for 8 spinal mounts
   ctx.fillStyle = "#020617";
   ctx.strokeStyle = cyanGlow;
   ctx.lineWidth = Math.max(1, s * 0.005);
   ctx.beginPath();
-  ctx.rect(-s * 0.42, -s * 0.055, s * 1.24, s * 0.11);
+  ctx.rect(-s * 0.42, -s * 0.055, s * 1.12, s * 0.11);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#020617";
+  ctx.strokeStyle = cyanGlow;
+  ctx.lineWidth = Math.max(1, s * 0.005);
+  ctx.beginPath();
+  ctx.rect(s * 0.68, -s * 0.165, s * 0.16, s * 0.33);
   ctx.fill();
   ctx.stroke();
 
@@ -325,16 +333,16 @@ function drawMosquito(
   ctx.closePath();
   ctx.fill();
 
-  // Swept forward-angled micro-wings
+  // Swept-back micro-wings so the nose unambiguously reads along +X
   ctx.fillStyle = darkColor;
   ctx.strokeStyle = primaryColor;
   ctx.lineWidth = Math.max(0.8, s * 0.09);
   for (const side of [-1, 1]) {
     ctx.beginPath();
-    ctx.moveTo(-s * 0.12, side * s * 0.16);
-    ctx.lineTo(s * 0.34, side * s * 0.76);
-    ctx.lineTo(s * 0.12, side * s * 0.68);
-    ctx.lineTo(-s * 0.56, side * s * 0.22);
+    ctx.moveTo(s * 0.32, side * s * 0.18);
+    ctx.lineTo(-s * 0.42, side * s * 0.78);
+    ctx.lineTo(-s * 0.64, side * s * 0.68);
+    ctx.lineTo(-s * 0.32, side * s * 0.2);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
