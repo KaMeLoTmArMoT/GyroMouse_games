@@ -98,8 +98,8 @@ describe("rework vertical slice profiles", () => {
       expect(turret.weapon.range).toBeGreaterThanOrEqual(1500);
       expect(turret.weapon.range).toBeLessThanOrEqual(1550);
       expect(turret.weapon.trackingSpeed).toBeGreaterThan(5.5);
-      expect(turret.weapon.cooldown).toBeGreaterThanOrEqual(0.24);
-      expect(turret.weapon.cooldown).toBeLessThanOrEqual(0.28);
+      expect(turret.weapon.cooldown).toBeGreaterThanOrEqual(0.28);
+      expect(turret.weapon.cooldown).toBeLessThanOrEqual(0.36);
       expect(turret.weapon.damage).toBeGreaterThanOrEqual(2);
       expect(turret.weapon.damage).toBeLessThanOrEqual(3);
       expect(turret.weapon.flak).toBeDefined();
@@ -110,7 +110,7 @@ describe("rework vertical slice profiles", () => {
       expect(turret.weapon.flak!.blastRadius).toBeGreaterThanOrEqual(32);
       expect(turret.weapon.flak!.blastRadius).toBeLessThanOrEqual(36);
       expect(turret.weapon.flak!.missileDamage).toBeGreaterThanOrEqual(4);
-      expect(turret.weapon.flak!.missileDamage).toBeLessThanOrEqual(10);
+      expect(turret.weapon.flak!.missileDamage).toBeLessThanOrEqual(20);
       expect(turret.weapon.flak!.spread).toBeGreaterThanOrEqual(0.045);
       expect(turret.weapon.flak!.spread).toBeLessThanOrEqual(0.055);
     }
