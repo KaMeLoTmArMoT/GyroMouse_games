@@ -29,7 +29,7 @@ import { moveCarrierRecovery, updateCarrierHangars } from "./carrierHangar";
 import { CollisionContactSolver } from "./collisionContactSolver";
 import type { CombatObserver } from "./combatTelemetry";
 import type { CrewVeterancy } from "./crewVeterancy";
-import { tickCrewRepair } from "./damageModel";
+import { canRegenShield, tickCrewRepair } from "./damageModel";
 import { FighterMissionSystem, type FighterWingVisual } from "./fighterMissionSystem";
 import { acquireMountTarget, prepareFireControlContext } from "./fireControl";
 import { redeployFleetRemnants } from "./fleetBuilder";
@@ -548,9 +548,13 @@ export class ClientCombatSimulation {
       for (const turret of ship.turrets)
         if (!this.beamChannels.has(turret))
           turret.cooldownTimer = Math.max(0, turret.cooldownTimer - dt);
+      if (ship.shieldOfflineTimer) {
+        ship.shieldOfflineTimer = Math.max(0, ship.shieldOfflineTimer - dt);
+      }
       if (ship.shieldDelayTimer > 0) {
         ship.shieldDelayTimer = Math.max(0, ship.shieldDelayTimer - dt);
       } else if (
+        canRegenShield(ship) &&
         ship.shieldCurrent < ship.shieldMax &&
         ship.pos[0] * ship.pos[0] + ship.pos[1] * ship.pos[1] <= safeRadius * safeRadius
       ) {

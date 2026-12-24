@@ -112,6 +112,8 @@ export interface ShipState {
   shieldCurrent: number;
   shieldRegen: number;
   shieldDelayTimer: number;
+  /** Seconds remaining of post-collapse shield blackout (regen blocked). */
+  shieldOfflineTimer?: number;
   shieldRechargeDelay?: number; // Delay in seconds before shield regeneration begins
 
   armorMax: number;

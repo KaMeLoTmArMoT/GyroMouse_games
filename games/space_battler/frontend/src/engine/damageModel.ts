@@ -280,3 +280,29 @@ export function unpackShipRatios(
   out13[11] = ((w2 >>> 24) & 0xff) * inv255;
   out13[12] = (w3 & 0xff) * inv255;
 }
+
+export const SHIELD_COLLAPSE_CAPITAL_S = 6;
+export const SHIELD_COLLAPSE_CORVETTE_S = 3;
+export const SHIELD_COLLAPSE_SMALL_S = 2;
+
+/** Base shield-offline window after a collapse, keyed on hull class. */
+export function shieldCollapseDuration(ship: ShipState): number {
+  if (ship.hullClass === "scout" || ship.hullClass === "strike_craft")
+    return SHIELD_COLLAPSE_SMALL_S;
+  if (ship.hullClass === "corvette") return SHIELD_COLLAPSE_CORVETTE_S;
+  return SHIELD_COLLAPSE_CAPITAL_S;
+}
+
+/** Starts the offline window when shields went from >0 to <=0. Damaged deflectors lengthen it. */
+export function noteShieldCollapse(ship: ShipState, shieldBefore: number): void {
+  if (shieldBefore <= 0 || ship.shieldCurrent > 0) return;
+  ship.shieldCurrent = 0;
+  const health = ship.subsystems ? clamp(ship.subsystems.shieldDeflectors.health, 0, 1) : 1;
+  ship.shieldOfflineTimer = shieldCollapseDuration(ship) * (1 + (1 - health));
+}
+
+/** Shields may regenerate only with a live reactor and no active collapse window. */
+export function canRegenShield(ship: ShipState): boolean {
+  if ((ship.shieldOfflineTimer ?? 0) > 0) return false;
+  return !ship.subsystems || ship.subsystems.reactor.health > 0;
+}

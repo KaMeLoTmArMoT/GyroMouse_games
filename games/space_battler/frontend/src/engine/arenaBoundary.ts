@@ -1,4 +1,5 @@
 import type { ShipState, Vector2 } from "../types/combat";
+import { noteShieldCollapse } from "./damageModel";
 import { inMountArc } from "./fireControl";
 import { limitVelocity } from "./flightBehaviors";
 import { clamp, normalizeAngle, vecAdd, vecDot, vecScale, vecSub } from "./math2d";
@@ -46,7 +47,9 @@ export function applyArenaRadiation(ship: ShipState, dt: number, safeRadius = AR
   if (intensity === 0) return;
   const shieldDps = ship.shieldMax * RADIATION_SHIELD_DECAY * intensity;
   const shieldedTime = shieldDps > 0 ? Math.min(dt, ship.shieldCurrent / shieldDps) : 0;
-  ship.shieldCurrent = Math.max(0, ship.shieldCurrent - shieldDps * dt);
+  const shieldBefore = ship.shieldCurrent;
+  ship.shieldCurrent = Math.max(0, shieldBefore - shieldDps * dt);
+  noteShieldCollapse(ship, shieldBefore);
   ship.hullCurrent = Math.max(
     0,
     ship.hullCurrent - RADIATION_HULL_DPS * intensity * (dt - shieldedTime),

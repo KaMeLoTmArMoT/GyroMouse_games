@@ -89,6 +89,7 @@ function fabricateCarrierWings(ships: ShipState[], time: number): void {
         shieldCurrent: profile.shieldMax,
         shieldRegen: profile.shieldRegen,
         shieldDelayTimer: 0,
+        shieldOfflineTimer: 0,
         shieldRechargeDelay: profile.shieldRechargeDelay,
         armorMax: profile.armorMax,
         armorCurrent: profile.armorMax,
@@ -202,6 +203,7 @@ export function updateCarrierHangars(
       craft.shieldCurrent = craft.shieldMax;
       onShieldRestore?.(craft, restored);
       craft.shieldDelayTimer = 0;
+      craft.shieldOfflineTimer = 0;
       craft.armorCurrent = Math.min(craft.armorMax, craft.armorCurrent + craft.armorMax * 0.5);
       craft.hullCurrent = Math.min(craft.hullMax, craft.hullCurrent + craft.hullMax * 0.5);
     }

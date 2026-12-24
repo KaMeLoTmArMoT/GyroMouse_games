@@ -14,6 +14,7 @@ import {
   computeOverpenAndCrit,
   getCrewCooldownMultiplier,
   getReactorCooldownMultiplier,
+  noteShieldCollapse,
   resolveArmorSector,
   SUBSYSTEM_KEYS,
 } from "./damageModel";
@@ -350,7 +351,9 @@ export class ShipWeaponSystem {
     if (!ship.isAlive) return;
     const reactorDead = ship.subsystems !== undefined && ship.subsystems.reactor.health <= 0;
     if (reactorDead && ship.shieldCurrent > 0) {
+      const before = ship.shieldCurrent;
       ship.shieldCurrent = 0;
+      noteShieldCollapse(ship, before);
       this.context.shieldHaven.releaseGuests(ship.id);
     }
     this.resetShieldDelay(ship);
@@ -484,8 +487,10 @@ export class ShipWeaponSystem {
   }
 
   private applyShieldDamage(ship: ShipState, damage: number): number {
-    const absorbed = Math.min(ship.shieldCurrent, damage);
+    const before = ship.shieldCurrent;
+    const absorbed = Math.min(before, damage);
     ship.shieldCurrent -= absorbed;
+    noteShieldCollapse(ship, before);
     this.shieldTotals[ship.team] += absorbed;
     this.context.stats[ship.team].shieldDamageAbsorbed = Math.round(this.shieldTotals[ship.team]);
     if (absorbed > 0) this.context.onShieldHit?.([...ship.pos], Math.min(1, absorbed / 100));

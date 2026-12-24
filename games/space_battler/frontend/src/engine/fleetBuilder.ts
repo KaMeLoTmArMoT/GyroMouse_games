@@ -61,6 +61,7 @@ export function redeployFleetRemnants(
       ship.heading = spawn.heading;
       ship.shieldCurrent = ship.shieldMax;
       ship.shieldDelayTimer = 0;
+      ship.shieldOfflineTimer = 0;
       ship.flagshipId = spawn.flagshipId;
       // These describe the previous engagement, whose clock is about to reset.
       ship.fighterPhase = undefined;
@@ -339,6 +340,7 @@ function buildGroup(
       shieldCurrent: profile.shieldMax,
       shieldRegen: profile.shieldRegen,
       shieldDelayTimer: 0,
+      shieldOfflineTimer: 0,
       shieldRechargeDelay: profile.shieldRechargeDelay,
       armorMax: profile.armorMax,
       armorCurrent: profile.armorMax,

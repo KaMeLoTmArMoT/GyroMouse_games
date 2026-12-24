@@ -1,6 +1,7 @@
 import type { ShipState, Vector2 } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
 import { sharesCarrierCorridor } from "./carrierHangar";
+import { noteShieldCollapse } from "./damageModel";
 import { limitVelocity } from "./flightBehaviors";
 import { vecAdd, vecDistance, vecDot, vecNormalize, vecScale, vecSub } from "./math2d";
 import {
@@ -316,10 +317,16 @@ export class CollisionContactSolver {
         const ramDamage =
           (this.contacts.has(pair) ? 0 : Math.max(0, -closingSpeed) * 0.25) + 5 * dt;
         contacts.add(pair);
-        if (a.shieldCurrent > 0) a.shieldCurrent = Math.max(0, a.shieldCurrent - ramDamage);
-        else a.hullCurrent = Math.max(0, a.hullCurrent - ramDamage * 1.5);
-        if (b.shieldCurrent > 0) b.shieldCurrent = Math.max(0, b.shieldCurrent - ramDamage);
-        else b.hullCurrent = Math.max(0, b.hullCurrent - ramDamage * 1.5);
+        if (a.shieldCurrent > 0) {
+          const before = a.shieldCurrent;
+          a.shieldCurrent = Math.max(0, before - ramDamage);
+          noteShieldCollapse(a, before);
+        } else a.hullCurrent = Math.max(0, a.hullCurrent - ramDamage * 1.5);
+        if (b.shieldCurrent > 0) {
+          const before = b.shieldCurrent;
+          b.shieldCurrent = Math.max(0, before - ramDamage);
+          noteShieldCollapse(b, before);
+        } else b.hullCurrent = Math.max(0, b.hullCurrent - ramDamage * 1.5);
         if (
           a.hullClass === "strike_craft" &&
           (b.hullClass === "battleship" || b.hullClass === "cruiser")
@@ -462,6 +469,7 @@ export class CollisionContactSolver {
     const before = [ship.shieldCurrent, ship.armorCurrent, ship.hullCurrent];
     const shieldDamage = Math.min(ship.shieldCurrent, damage);
     ship.shieldCurrent -= shieldDamage;
+    noteShieldCollapse(ship, before[0]);
     const armorDamage = Math.min(ship.armorCurrent, damage - shieldDamage);
     ship.armorCurrent -= armorDamage;
     ship.hullCurrent = Math.max(0, ship.hullCurrent - (damage - shieldDamage - armorDamage));

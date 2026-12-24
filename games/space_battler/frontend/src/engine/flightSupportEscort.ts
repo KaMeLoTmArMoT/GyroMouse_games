@@ -74,7 +74,7 @@ export function tenderRescueTarget(ship: ShipState, ships: ShipState[]): ShipSta
           ((isCapitalShip(rt) && rt.shieldCurrent < rt.shieldMax) ||
             rt.shieldCurrent <= 0 ||
             rt.hullCurrent < rt.hullMax ||
-            (rt.shieldDelayTimer > 0 && rt.shieldCurrent < rt.shieldMax * 0.4))))
+            ((rt.shieldDelayTimer > 0 && rt.shieldCurrent < rt.shieldMax * 0.4) || (rt.shieldOfflineTimer ?? 0) > 0))))
     ) {
       return rt;
     }
@@ -93,7 +93,7 @@ export function tenderRescueTarget(ship: ShipState, ships: ShipState[]): ShipSta
         (isCapitalShip(peer) && peer.shieldCurrent < peer.shieldMax) ||
         peer.shieldCurrent <= 0 ||
         peer.hullCurrent < peer.hullMax ||
-        (peer.shieldDelayTimer > 0 && peer.shieldCurrent < peer.shieldMax * 0.4)
+        ((peer.shieldDelayTimer > 0 && peer.shieldCurrent < peer.shieldMax * 0.4) || (peer.shieldOfflineTimer ?? 0) > 0)
       )
     )
       continue;
