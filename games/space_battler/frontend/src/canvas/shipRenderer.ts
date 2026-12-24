@@ -390,6 +390,15 @@ const ARMOR_ARC_PX = 90;
 const ARMOR_SECTOR_STEP = Math.PI / 4;
 const ARMOR_SECTOR_HALF_SPAN = Math.PI / 8 - 0.04;
 
+export type TacticalIconShape = "dart" | "delta" | "arrow";
+
+/** Mosquito = narrow dart, torpedo bomber = larger wide delta with a rear bar, others = arrow. */
+export function tacticalIconShape(hullModel: ShipState["hullModel"]): TacticalIconShape {
+  if (hullModel === "mosquito") return "dart";
+  if (hullModel === "torpedo_bomber") return "delta";
+  return "arrow";
+}
+
 function renderTacticalIcon(
   ctx: CanvasRenderingContext2D,
   ship: ShipState,
@@ -397,7 +406,8 @@ function renderTacticalIcon(
   cameraZoom: number,
 ): void {
   const safeZoom = Math.max(cameraZoom, 1e-4);
-  const r = Math.max(ship.size, 5 / safeZoom);
+  const shape = tacticalIconShape(ship.hullModel);
+  const r = Math.max(ship.size, (shape === "delta" ? 7 : 5) / safeZoom);
   const speed = Math.hypot(ship.velocity[0], ship.velocity[1]);
 
   ctx.save();
@@ -418,11 +428,24 @@ function renderTacticalIcon(
 
   ctx.fillStyle = primaryColor;
   ctx.beginPath();
-  ctx.moveTo(r * 1.2, 0);
-  ctx.lineTo(-r * 0.75, -r * 0.65);
-  ctx.lineTo(-r * 0.75, r * 0.65);
+  if (shape === "dart") {
+    ctx.moveTo(r * 1.3, 0);
+    ctx.lineTo(-r * 0.8, -r * 0.28);
+    ctx.lineTo(-r * 0.4, 0);
+    ctx.lineTo(-r * 0.8, r * 0.28);
+  } else if (shape === "delta") {
+    ctx.moveTo(r * 1.1, 0);
+    ctx.lineTo(-r * 0.6, -r * 1.0);
+    ctx.lineTo(-r * 0.3, 0);
+    ctx.lineTo(-r * 0.6, r * 1.0);
+  } else {
+    ctx.moveTo(r * 1.2, 0);
+    ctx.lineTo(-r * 0.75, -r * 0.65);
+    ctx.lineTo(-r * 0.75, r * 0.65);
+  }
   ctx.closePath();
   ctx.fill();
+  if (shape === "delta") ctx.fillRect(-r * 0.95, -r * 0.7, r * 0.2, r * 1.4);
   ctx.restore();
 }
 
