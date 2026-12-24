@@ -9,7 +9,7 @@ import {
 } from "../src/engine/reworkProfiles";
 
 describe("rework vertical slice profiles", () => {
-  it("creates Human Broadside Giant with 8-sector armor, 5 subsystems, 64 turrets, and spec ranges", () => {
+  it("creates Human Broadside Giant with 8-sector armor, 5 subsystems, 70 turrets, and spec ranges", () => {
     const giant = createHumanBroadsideGiant(0, [-1500, 0], 0, "human_giant_0");
 
     expect(giant.team).toBe(0);
@@ -24,24 +24,37 @@ describe("rework vertical slice profiles", () => {
     expect(giant.armorSectorsMax).toHaveLength(8);
     expect(Object.keys(giant.subsystems ?? {}).sort()).toEqual([...SUBSYSTEM_KEYS].sort());
 
-    expect(giant.turrets).toHaveLength(64);
-    expect(giant.turretCount).toBe(64);
+    expect(giant.turrets).toHaveLength(70);
+    expect(giant.turretCount).toBe(70);
     expect(giant.turrets.length).toBeGreaterThanOrEqual(60);
     expect(giant.turrets.length).toBeLessThanOrEqual(100);
 
     const railguns = giant.turrets.filter((t) => t.weapon.weaponType === "railgun");
     const pdTurrets = giant.turrets.filter((t) => t.weapon.weaponType === "point_defense");
+    const shortPd = pdTurrets.filter((t) => t.id.includes("_pd_"));
+    const suppressionFlak = pdTurrets.filter((t) => t.id.includes("_supp_flak_"));
     expect(railguns.length).toBe(32);
-    expect(pdTurrets.length).toBe(32);
+    expect(pdTurrets.length).toBe(38);
+    expect(shortPd.length).toBe(32);
+    expect(suppressionFlak.length).toBe(6);
     for (const turret of railguns) {
       expect(turret.weapon.range).toBeGreaterThanOrEqual(2000);
       expect(turret.weapon.range).toBeLessThanOrEqual(2500);
       expect(turret.weapon.projectileSpeed).toBeGreaterThanOrEqual(2400);
       expect(turret.weapon.projectileSpeed).toBeLessThanOrEqual(2800);
     }
-    for (const turret of pdTurrets) {
+    for (const turret of shortPd) {
       expect(turret.weapon.range).toBeGreaterThanOrEqual(650);
       expect(turret.weapon.range).toBeLessThanOrEqual(1200);
+    }
+    for (const turret of suppressionFlak) {
+      expect(turret.weapon.range).toBeGreaterThanOrEqual(1500);
+      expect(turret.weapon.range).toBeLessThanOrEqual(1600);
+      expect(turret.weapon.flak).toBeDefined();
+      expect(turret.weapon.flak!.lifetime * turret.weapon.projectileSpeed).toBeGreaterThanOrEqual(
+        turret.weapon.range,
+      );
+      expect(turret.weapon.flak!.spread).toBeGreaterThan(0.035);
     }
   });
 

@@ -42,6 +42,27 @@ const HUMAN_FLAK_PD: WeaponDefinition = {
   cost: 160,
 };
 
+const HUMAN_SUPPRESSION_FLAK: WeaponDefinition = {
+  weaponType: "point_defense",
+  name: "Long-Range Suppression Flak",
+  damage: 2,
+  cooldown: 0.22,
+  range: 1550,
+  projectileSpeed: 1800,
+  trackingSpeed: 5.5,
+  shieldMultiplier: 0.3,
+  armorMultiplier: 0.35,
+  hullMultiplier: 0.35,
+  flak: {
+    lifetime: 1.0,
+    triggerRadius: 20,
+    blastRadius: 48,
+    missileDamage: 28,
+    spread: 0.095,
+  },
+  cost: 220,
+};
+
 const ALIEN_SPINAL_LASER: WeaponDefinition = {
   weaponType: "beam_laser",
   name: "Spinal Lance Laser",
@@ -194,6 +215,36 @@ function buildHumanBroadsideTurrets(shipId: string): TurretMountState[] {
         8,
         3.5,
         (i % 8) * 0.04,
+      ),
+    );
+  }
+  // 6 long-range suppression flak / CIWS autocannons (3 port + 3 starboard) = 70 total
+  const suppressionX = [-150, 0, 150];
+  for (let i = 0; i < suppressionX.length; i++) {
+    const x = suppressionX[i];
+    const stagger = i * 0.07;
+    turrets.push(
+      makeTurret(
+        `${shipId}_port_supp_flak_${i}`,
+        [x, -72],
+        [-Math.PI * 0.9, -Math.PI * 0.1],
+        -Math.PI / 2,
+        HUMAN_SUPPRESSION_FLAK,
+        15,
+        5.5,
+        stagger,
+      ),
+    );
+    turrets.push(
+      makeTurret(
+        `${shipId}_stbd_supp_flak_${i}`,
+        [x, 72],
+        [Math.PI * 0.1, Math.PI * 0.9],
+        Math.PI / 2,
+        HUMAN_SUPPRESSION_FLAK,
+        15,
+        5.5,
+        stagger + 0.035,
       ),
     );
   }

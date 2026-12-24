@@ -99,7 +99,7 @@ describe("rework presets", () => {
     expect(mosquitoes).toHaveLength(150);
   });
 
-  it("assembleReworkStressScenario spawns 4 giants + 250 mosquitoes = 474 turrets inside arena", () => {
+  it("assembleReworkStressScenario spawns 4 giants + 250 mosquitoes = 486 turrets inside arena", () => {
     const ships = assembleReworkStressScenario(42);
     expect(ships).toHaveLength(254);
 
@@ -109,6 +109,6 @@ describe("rework presets", () => {
       expect(dist + ship.size).toBeLessThan(DEFAULT_ARENA_RADIUS);
       expect(pool.allocate(ship.turrets.length)).not.toBeNull();
     }
-    expect(pool.activeCount).toBe(474);
+    expect(pool.activeCount).toBe(486);
   });
 });

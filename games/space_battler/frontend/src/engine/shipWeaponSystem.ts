@@ -207,7 +207,9 @@ export class ShipWeaponSystem {
       ship.hullClass === "missile_frigate" && turret.weapon.weaponType === "missile"
         ? (([5, -5, 30, -30][tubeIndex] ?? 0) * Math.PI) / 180
         : 0;
-    const flakSpread = turret.weapon.flak ? Math.sin(this.projectileCounter * 12.9898) * 0.035 : 0;
+    const flakSpread = turret.weapon.flak
+      ? Math.sin(this.projectileCounter * 12.9898) * (turret.weapon.flak.spread ?? 0.035)
+      : 0;
     const ewSpread =
       ewJammed && ship.hullClass === "strike_craft"
         ? Math.sin(this.projectileCounter * 12.9898) * 0.08

@@ -67,7 +67,13 @@ export interface WeaponDefinition {
   armingThreshold?: number;
   ballisticKind?: "railgun" | "ap" | "he" | "torpedo";
   cost: number;
-  flak?: { lifetime: number; triggerRadius: number; blastRadius: number; missileDamage: number };
+  flak?: {
+    lifetime: number;
+    triggerRadius: number;
+    blastRadius: number;
+    missileDamage: number;
+    spread?: number;
+  };
 }
 
 export interface TurretMountState {
