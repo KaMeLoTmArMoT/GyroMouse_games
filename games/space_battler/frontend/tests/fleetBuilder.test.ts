@@ -335,7 +335,7 @@ describe("FleetBuilder presentation", () => {
     expect(blocked?.props.disabled).toBe(true);
     expect(blocked?.props.title).toContain("exceeds budget");
   });
-  it("orders the catalog, groups weapons, and offers independent selectors and carrier controls", () => {
+  it("renders Phase 1 rework ships and preset controls while hiding legacy fleet builder UI", () => {
     hooks.value = "";
     hooks.refs = [];
     hooks.refIndex = 0;
@@ -351,37 +351,33 @@ describe("FleetBuilder presentation", () => {
         crewVeterancy: { blue: "pilot", red: "ace" },
         onUpdateCrewVeterancy: vi.fn(),
         budgetLimit: 20000,
-        enemyPresetId: "custom",
+        enemyPresetId: "rework:giant_vs_giant",
         onSelectEnemyPreset: vi.fn(),
+        selectedMap: "empty_void",
+        onSelectMap: vi.fn(),
         onStartBattle: vi.fn(),
       }),
     );
-    const names = [
-      "Artillery Dreadnought",
-      "Oceanic Carrier",
-      "Sovereign Battleship",
-      "Strike Cruiser",
-      "Shield Tender",
-      "Missile Frigate",
-      "Aegis Corvette",
-      "Viper Fighter",
+    const reworkNames = [
+      "Commonwealth Broadside Giant",
+      "Alien Monolith Nose Sniper",
+      "Mosquito Interceptor / Drone",
+      "Torpedo Bomber",
     ];
-    const positions = names.map((name) => markup.indexOf(name.replaceAll('"', "&quot;")));
+    const positions = reworkNames.map((name) => markup.indexOf(name));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(markup).toContain("~DPS");
-    expect(markup).toContain("Opposing Fleet Presets");
-    expect(markup).toContain("Tactical Scenarios");
-    expect(markup).toContain('aria-label="blue carrier"');
-    expect(markup).toContain("Blue Active Roster");
-    expect(markup).toContain("Red Active Roster");
-    expect(markup).toMatch(/Blue Crew Veterancy[\s\S]*?value="pilot" selected=""/);
-    expect(markup).toMatch(/Red Crew Veterancy[\s\S]*?value="ace" selected=""/);
-    expect(markup).toContain("Blue Budget");
-    expect(markup).toContain("Red Budget");
-    expect(markup).not.toContain("Armament Loadout");
-    expect(markup).not.toContain("suggested Blue vs Red");
-    expect(markup).not.toContain("fabrication are not yet simulated");
+    expect(markup).toContain("Phase 1 Rework Ships");
+    expect(markup).toContain("4 Active Archetypes");
+    expect(markup).toContain("Rework Phase 1 Presets");
+    expect(markup).toContain("Battle Arena");
+    expect(markup).toContain("Engage Fleet Simulator");
+    expect(markup).not.toContain("Opposing Fleet Presets");
+    expect(markup).not.toContain("Tactical Scenarios");
+    expect(markup).not.toContain("Blue Active Roster");
+    expect(markup).not.toContain("Red Active Roster");
+    expect(markup).not.toContain("Artillery Dreadnought");
+    expect(markup).not.toContain("Oceanic Carrier");
   });
 });
 
@@ -887,7 +883,34 @@ describe("configurable fleet budget", () => {
     expect(clampBudgetLimit(Number.NaN)).toBe(30000);
   });
 
-  it("renders budget presets up to 100k and disables engage when over budget", () => {
+  it("renders budget presets up to 100k in panel and disables engage when over budget", () => {
+    hooks.value = "";
+    hooks.refs = [];
+    hooks.refIndex = 0;
+    const withinBudgetPanel = renderToStaticMarkup(
+      React.createElement(FleetBuilderPanel, {
+        blueSlots: [{ id: "b1", hullClass: "dreadnought", groupId: 1 }],
+        redSlots: [{ id: "r1", hullClass: "corvette", groupId: 1 }],
+        onUpdateBlueSlots: vi.fn(),
+        onUpdateRedSlots: vi.fn(),
+        crewVeterancy: { blue: "pilot", red: "pilot" },
+        onUpdateCrewVeterancy: vi.fn(),
+        budgetLimit: 60000,
+        onUpdateBudgetLimit: vi.fn(),
+        enemyPresetId: "custom",
+        onSelectEnemyPreset: vi.fn(),
+        selectedMap: "empty_void",
+        onSelectMap: vi.fn(),
+        onStartBattle: vi.fn(),
+        team: "blue",
+        activeTeam: "blue",
+        setActiveTeam: vi.fn(),
+      }),
+    );
+    expect(withinBudgetPanel).toContain("30k");
+    expect(withinBudgetPanel).toContain("60k");
+    expect(withinBudgetPanel).toContain("100k");
+
     hooks.value = "";
     hooks.refs = [];
     hooks.refIndex = 0;
@@ -908,10 +931,36 @@ describe("configurable fleet budget", () => {
         onStartBattle: vi.fn(),
       }),
     );
-    expect(withinBudget).toContain("30k");
-    expect(withinBudget).toContain("60k");
-    expect(withinBudget).toContain("100k");
     expect(withinBudget).toContain("Engage Fleet Simulator");
+
+    hooks.value = "";
+    hooks.refs = [];
+    hooks.refIndex = 0;
+    const overBudgetPanel = renderToStaticMarkup(
+      React.createElement(FleetBuilderPanel, {
+        blueSlots: Array.from({ length: 10 }, (_, i) => ({
+          id: `b${i}`,
+          hullClass: "dreadnought" as const,
+          groupId: 1,
+        })),
+        redSlots: [{ id: "r1", hullClass: "corvette", groupId: 1 }],
+        onUpdateBlueSlots: vi.fn(),
+        onUpdateRedSlots: vi.fn(),
+        crewVeterancy: { blue: "pilot", red: "pilot" },
+        onUpdateCrewVeterancy: vi.fn(),
+        budgetLimit: 30000,
+        onUpdateBudgetLimit: vi.fn(),
+        enemyPresetId: "custom",
+        onSelectEnemyPreset: vi.fn(),
+        selectedMap: "empty_void",
+        onSelectMap: vi.fn(),
+        onStartBattle: vi.fn(),
+        team: "blue",
+        activeTeam: "blue",
+        setActiveTeam: vi.fn(),
+      }),
+    );
+    expect(overBudgetPanel).toContain("(Over)");
 
     hooks.value = "";
     hooks.refs = [];
@@ -937,17 +986,16 @@ describe("configurable fleet budget", () => {
         onStartBattle: vi.fn(),
       }),
     );
-    expect(overBudget).toContain("(Over)");
     expect(overBudget).toContain("Fleet Over Budget");
-    expect(overBudget).toContain("disabled=\"\"");
+    expect(overBudget).toContain('disabled=""');
   });
 
-  it("renders compact hull cards with ~DPS and omits inline weapon rows", () => {
+  it("renders compact hull cards with ~DPS and omits inline weapon rows in panel", () => {
     hooks.value = "";
     hooks.refs = [];
     hooks.refIndex = 0;
     const html = renderToStaticMarkup(
-      React.createElement(FleetBuilder, {
+      React.createElement(FleetBuilderPanel, {
         blueSlots: [],
         redSlots: [],
         onUpdateBlueSlots: vi.fn(),
@@ -960,6 +1008,9 @@ describe("configurable fleet budget", () => {
         selectedMap: "empty_void",
         onSelectMap: vi.fn(),
         onStartBattle: vi.fn(),
+        team: "blue",
+        activeTeam: "blue",
+        setActiveTeam: vi.fn(),
       }),
     );
     expect(html).toContain("~DPS");
