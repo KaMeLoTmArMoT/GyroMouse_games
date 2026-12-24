@@ -654,7 +654,7 @@ export class FighterMissionSystem {
         (navigation.tick + shipPhaseHash(leader.id)) % SAFE_RALLY_STAGGER === 0;
       const wingCos = Math.cos(wing.heading);
       const wingSin = Math.sin(wing.heading);
-      const bomberWing = isTorpedoBomber(leader);
+      const bomberWing = isTorpedoBomber(leader) && isCapitalShip(target);
       const mosquitoWing = isMosquito(leader);
       const wingStandoff = bomberWing ? BOMBER_STANDOFF : FIGHTER_STANDOFF;
       if (
@@ -962,7 +962,7 @@ export class FighterMissionSystem {
         (ship.safeHavenTimer ?? 0) - (previous ? timeElapsed - previous.evaluatedAt : dt);
     }
     const isDamaged = this.needsCover(ship);
-    const bomber = isTorpedoBomber(ship);
+    const bomber = isTorpedoBomber(ship) && isCapitalShip(target);
     const mosquito = isMosquito(ship);
     const shipX = ship.pos[0];
     const shipY = ship.pos[1];

@@ -16,6 +16,8 @@ export const REWORK_PRESETS = [
   "alien_vs_200_mosquitoes",
   "alien_vs_20_bombers",
   "alien_vs_mixed_strike",
+  "mosquito_vs_mosquito",
+  "bomber_vs_bomber",
 ] as const;
 
 export type ReworkPresetId = (typeof REWORK_PRESETS)[number];
@@ -101,6 +103,28 @@ function spawnMixedStrike(
     const y = Math.sin(angle) * radius;
     const heading = Math.atan2(-y, -x);
     ships.push(createTorpedoBomber(team, [x, y], heading, `bomber_${i}`));
+  }
+}
+
+function spawnMirroredGrid(
+  ships: ShipState[],
+  countPerTeam: number,
+  cols: number,
+  centerOffsetX: number,
+  colSpacing: number,
+  rowSpacing: number,
+  jitter: number,
+  rng: () => number,
+  createShip: (team: number, pos: [number, number], heading: number, index: number) => ShipState,
+): void {
+  const rows = Math.ceil(countPerTeam / cols);
+  for (let i = 0; i < countPerTeam; i++) {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const dx = col * colSpacing + (rng() - 0.5) * jitter;
+    const dy = (row - (rows - 1) * 0.5) * rowSpacing + (rng() - 0.5) * jitter;
+    ships.push(createShip(0, [-(centerOffsetX + dx), dy], 0, i));
+    ships.push(createShip(1, [centerOffsetX + dx, dy], Math.PI, i));
   }
 }
 
@@ -256,6 +280,39 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
     case "alien_vs_mixed_strike": {
       const ships: ShipState[] = [createAlienNoseSniperGiant(0, [0, 0], 0, "alien_giant_0")];
       spawnMixedStrike(ships, 1, 150, 28, rng);
+      return ships;
+    }
+
+    case "mosquito_vs_mosquito": {
+      const ships: ShipState[] = [];
+      spawnMirroredGrid(
+        ships,
+        50,
+        5,
+        1000,
+        120,
+        110,
+        24,
+        rng,
+        (team, pos, heading, i) =>
+          createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+      );
+      return ships;
+    }
+
+    case "bomber_vs_bomber": {
+      const ships: ShipState[] = [];
+      spawnMirroredGrid(
+        ships,
+        20,
+        2,
+        1400,
+        140,
+        180,
+        30,
+        rng,
+        (team, pos, heading, i) => createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
+      );
       return ships;
     }
   }

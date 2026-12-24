@@ -17,7 +17,7 @@ const DEFAULT_MAX_TIME_S = 180;
 const MIXED_STRIKE_SEEDS = [1, 7, 19, 42, 99];
 const DEFAULT_SEEDS = [42];
 
-type PresetArg = ReworkPresetId | "all" | "stress";
+type PresetArg = ReworkPresetId[] | "all" | "stress";
 type OutputFormat = "table" | "json";
 
 interface CliOptions {
@@ -58,10 +58,15 @@ function parseArgs(argv: string[]): CliOptions {
     const arg = argv[i];
     const next = argv[i + 1];
     if (arg === "--preset" && next) {
-      if (next !== "all" && next !== "stress" && !REWORK_PRESETS.includes(next as ReworkPresetId)) {
-        throw new Error(`Unknown preset "${next}". Valid: ${REWORK_PRESETS.join(", ")}, all, stress`);
+      if (next === "all" || next === "stress") {
+        preset = next;
+      } else {
+        const list = next.split(",").map((s) => s.trim());
+        if (list.length === 0 || list.some((p) => !REWORK_PRESETS.includes(p as ReworkPresetId))) {
+          throw new Error(`Unknown preset "${next}". Valid: ${REWORK_PRESETS.join(", ")}, all, stress`);
+        }
+        preset = list as ReworkPresetId[];
       }
-      preset = next as PresetArg;
       i++;
     } else if (arg === "--seeds" && next) {
       const parsed = next.split(",").map((s) => Number(s.trim()));
@@ -173,8 +178,15 @@ function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): Prese
 
   const def = sim.ships.find((s) => s.team === 0 && !s.isDebris);
   const defAlive = Boolean(def?.isAlive);
-  const defLabel = preset.startsWith("alien_") ? "Alien" : preset === "giant_vs_giant" ? "Human" : "Giant";
-  const atkLabel = preset === "giant_vs_giant" ? "Alien" : "Strike";
+  const isMirroredSwarm = preset === "mosquito_vs_mosquito" || preset === "bomber_vs_bomber";
+  const defLabel = isMirroredSwarm
+    ? "Blue"
+    : preset.startsWith("alien_")
+      ? "Alien"
+      : preset === "giant_vs_giant"
+        ? "Human"
+        : "Giant";
+  const atkLabel = isMirroredSwarm ? "Red" : preset === "giant_vs_giant" ? "Alien" : "Strike";
 
   let outcome: "win" | "loss" | "timeout" = "timeout";
   let winner = "Timeout";
@@ -205,6 +217,7 @@ function buildRollup(runs: PresetRunResult[]): RollupRow[] {
     { group: "Human Giant Defending", match: (p) => p.startsWith("giant_vs_") && p !== "giant_vs_giant" },
     { group: "Alien Giant Defending", match: (p) => p.startsWith("alien_vs_") },
     { group: "Giant vs Giant", match: (p) => p === "giant_vs_giant" },
+    { group: "Mirrored Strike", match: (p) => p === "mosquito_vs_mosquito" || p === "bomber_vs_bomber" },
   ];
 
   return groups
@@ -249,7 +262,7 @@ function main(): void {
     return;
   }
 
-  const presets: ReworkPresetId[] = opts.preset === "all" ? [...REWORK_PRESETS] : [opts.preset];
+  const presets: ReworkPresetId[] = opts.preset === "all" ? [...REWORK_PRESETS] : opts.preset;
   const runs: PresetRunResult[] = [];
   for (const preset of presets) {
     const seeds = opts.seeds ?? (preset.endsWith("_mixed_strike") ? MIXED_STRIKE_SEEDS : DEFAULT_SEEDS);

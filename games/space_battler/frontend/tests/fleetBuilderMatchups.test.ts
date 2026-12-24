@@ -132,6 +132,8 @@ describe("fleet builder matchups", () => {
       "rework:alien_vs_200_mosquitoes",
       "rework:alien_vs_20_bombers",
       "rework:alien_vs_mixed_strike",
+      "rework:mosquito_vs_mosquito",
+      "rework:bomber_vs_bomber",
     ]);
   });
 
@@ -160,6 +162,8 @@ describe("fleet builder matchups", () => {
       { id: "rework:alien_vs_200_mosquitoes", blueCount: 1, redCount: 200 },
       { id: "rework:alien_vs_20_bombers", blueCount: 1, redCount: 20 },
       { id: "rework:alien_vs_mixed_strike", blueCount: 1, redCount: 178 },
+      { id: "rework:mosquito_vs_mosquito", blueCount: 50, redCount: 50 },
+      { id: "rework:bomber_vs_bomber", blueCount: 20, redCount: 20 },
     ];
 
     for (const testCase of cases) {
