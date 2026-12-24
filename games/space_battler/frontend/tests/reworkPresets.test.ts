@@ -21,6 +21,7 @@ const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; te
   giant_vs_100_mosquitoes: { total: 101, team0: 1, team1: 100 },
   giant_vs_200_mosquitoes: { total: 201, team0: 1, team1: 200 },
   giant_vs_20_bombers: { total: 21, team0: 1, team1: 20 },
+  giant_vs_mixed_strike: { total: 177, team0: 1, team1: 176 },
 };
 
 function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number): Uint8Array {
@@ -38,12 +39,13 @@ function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number
 }
 
 describe("rework presets", () => {
-  it("exposes all 4 expected preset ids", () => {
+  it("exposes all 5 expected preset ids", () => {
     expect(REWORK_PRESETS).toEqual([
       "giant_vs_giant",
       "giant_vs_100_mosquitoes",
       "giant_vs_200_mosquitoes",
       "giant_vs_20_bombers",
+      "giant_vs_mixed_strike",
     ]);
   });
 
@@ -85,6 +87,16 @@ describe("rework presets", () => {
     expect(piloted).toBeGreaterThan(0);
     expect(drones).toBeGreaterThan(0);
     expect(piloted + drones).toBe(100);
+  });
+
+  it("giant_vs_mixed_strike spawns 1 giant vs 26 bombers + 150 mosquitoes", () => {
+    const ships = assembleReworkPreset("giant_vs_mixed_strike", 42);
+    const team0 = ships.filter((s) => s.team === 0);
+    const bombers = ships.filter((s) => s.team === 1 && s.id.startsWith("bomber_"));
+    const mosquitoes = ships.filter((s) => s.team === 1 && s.id.startsWith("mosquito_"));
+    expect(team0).toHaveLength(1);
+    expect(bombers).toHaveLength(26);
+    expect(mosquitoes).toHaveLength(150);
   });
 
   it("assembleReworkStressScenario spawns 4 giants + 250 mosquitoes = 474 turrets inside arena", () => {

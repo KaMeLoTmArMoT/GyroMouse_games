@@ -608,6 +608,7 @@ export function renderFleetBuilderFooter({
     giant_vs_100_mosquitoes: "Giant vs 100 Mosquitoes (7000u)",
     giant_vs_200_mosquitoes: "Giant vs 200 Mosquitoes (7000u)",
     giant_vs_20_bombers: "Giant vs 20 Torpedo Bombers (7000u)",
+    giant_vs_mixed_strike: "Giant vs Mixed Strike (26 Bombers + 150 Mosquitoes)",
   };
   const selectedRework = REWORK_PRESETS.find((id) => `rework:${id}` === enemyPresetId);
   const canStart = Boolean(selectedRework) || (blueSlotsCount > 0 && redSlotsCount > 0 && !isOverBudget);

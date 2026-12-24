@@ -11,6 +11,7 @@ export const REWORK_PRESETS = [
   "giant_vs_100_mosquitoes",
   "giant_vs_200_mosquitoes",
   "giant_vs_20_bombers",
+  "giant_vs_mixed_strike",
 ] as const;
 
 export type ReworkPresetId = (typeof REWORK_PRESETS)[number];
@@ -100,6 +101,46 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
         const x = -1400 + Math.cos(angle) * radius;
         const y = Math.sin(angle) * radius;
         const heading = Math.atan2(-y, -1400 - x);
+        ships.push(createTorpedoBomber(1, [x, y], heading, `bomber_${i}`));
+      }
+
+      return ships;
+    }
+
+    case "giant_vs_mixed_strike": {
+      const ships: ShipState[] = [createHumanBroadsideGiant(0, [0, 0], 0, "human_giant_0")];
+      const mosquitoes = 150;
+      const bombers = 26;
+
+      // Mosquitoes on inner/flanking rings (~1500–2100u).
+      const mosqRings = 3;
+      let spawnedM = 0;
+      for (let r = 0; r < mosqRings && spawnedM < mosquitoes; r++) {
+        const remaining = mosquitoes - spawnedM;
+        const ringsLeft = mosqRings - r;
+        const ringCount = Math.ceil(remaining / ringsLeft);
+        const baseRadius = 1520 + r * 260;
+        const phaseOffset = rng() * Math.PI * 2;
+        for (let i = 0; i < ringCount && spawnedM < mosquitoes; i++) {
+          const angle = phaseOffset + (i / ringCount) * Math.PI * 2 + (rng() - 0.5) * 0.08;
+          const radius = baseRadius + (rng() - 0.5) * 100;
+          const x = Math.cos(angle) * radius;
+          const y = Math.sin(angle) * radius;
+          const heading = Math.atan2(-y, -x);
+          const piloted = spawnedM % 2 === 0;
+          ships.push(createMosquito(1, [x, y], heading, `mosquito_${spawnedM}`, piloted));
+          spawnedM++;
+        }
+      }
+
+      // Torpedo bombers on outer standoff ring (~2140–2460u).
+      const bomberPhase = rng() * Math.PI * 2;
+      for (let i = 0; i < bombers; i++) {
+        const angle = bomberPhase + (i / bombers) * Math.PI * 2 + (rng() - 0.5) * 0.06;
+        const radius = 2300 + (rng() - 0.5) * 320;
+        const x = Math.cos(angle) * radius;
+        const y = Math.sin(angle) * radius;
+        const heading = Math.atan2(-y, -x);
         ships.push(createTorpedoBomber(1, [x, y], heading, `bomber_${i}`));
       }
 
