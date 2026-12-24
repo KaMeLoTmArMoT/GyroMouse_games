@@ -25,6 +25,7 @@ import {
   renderCarrierConfig,
   renderFleetBuilderFooter,
   renderHullCatalogCard,
+  renderReworkShipsSummary,
   renderRosterStackRow,
 } from "./fleet/fleetPanelSections";
 import { RosterCountInput, type RosterCountInputProps } from "./fleet/RosterCountInput";
@@ -63,28 +64,14 @@ interface FleetBuilderProps {
 }
 
 export function FleetBuilder(props: FleetBuilderProps) {
-  const [fallbackTeam, setFallbackTeam] = useState<"blue" | "red">("blue");
+  const [fallbackTeam] = useState<"blue" | "red">("blue");
   const activeTeam = props.activeTeam ?? fallbackTeam;
-  const setActiveTeam = props.setActiveTeam ?? setFallbackTeam;
   const blueCost = props.blueSlots.reduce((total, slot) => total + fleetSlotCost(slot), 0);
   const redCost = props.redSlots.reduce((total, slot) => total + fleetSlotCost(slot), 0);
   const isOverBudget = blueCost > props.budgetLimit || redCost > props.budgetLimit;
   return (
     <div className="flex-1 min-w-0 max-w-full box-border flex flex-col gap-2 p-3 overflow-hidden bg-zinc-950 text-zinc-100 select-text">
-      <div className="flex-1 min-w-0 min-h-0 flex gap-2 overflow-hidden">
-        <FleetBuilderPanel
-          {...props}
-          team={activeTeam}
-          activeTeam={activeTeam}
-          setActiveTeam={setActiveTeam}
-        />
-        <FleetBuilderPanel
-          {...props}
-          team={activeTeam === "blue" ? "red" : "blue"}
-          activeTeam={activeTeam}
-          setActiveTeam={setActiveTeam}
-        />
-      </div>
+      {renderReworkShipsSummary()}
       {renderFleetBuilderFooter({
         activeTeam,
         blueSlotsCount: props.blueSlots.length,

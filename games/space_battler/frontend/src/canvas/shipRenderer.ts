@@ -233,6 +233,7 @@ function drawTerranDetailPlume(ctx: CanvasRenderingContext2D, ship: ShipState, s
 }
 
 function drawAnimatedHullDetails(ctx: CanvasRenderingContext2D, ship: ShipState): void {
+  if (ship.hullModel) return;
   ctx.save();
   if (ship.team !== 0 && ship.hullClass === "battleship") drawAlienCommandEye(ctx, ship);
   if (ship.team === 0 && (ship.hullClass === "corvette" || ship.hullClass === "strike_craft")) {
