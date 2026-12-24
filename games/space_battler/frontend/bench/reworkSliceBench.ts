@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import os from "node:os";
+import { fileURLToPath } from "node:url";
 import { configureArena, DEFAULT_ARENA_RADIUS } from "../src/engine/arenaBoundary";
 import {
   REWORK_PRESETS,
@@ -25,6 +28,7 @@ interface CliOptions {
   seeds: number[] | null;
   maxTime: number;
   format: OutputFormat;
+  jobs: number;
 }
 
 interface PresetRunResult {
@@ -53,6 +57,7 @@ function parseArgs(argv: string[]): CliOptions {
   let seeds: number[] | null = null;
   let maxTime = DEFAULT_MAX_TIME_S;
   let format: OutputFormat = "table";
+  let jobs = Math.min(4, Math.max(1, os.cpus().length - 1));
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -88,12 +93,19 @@ function parseArgs(argv: string[]): CliOptions {
       }
       format = next;
       i++;
+    } else if (arg === "--jobs" && next) {
+      const parsed = Number(next);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        throw new Error(`Invalid --jobs "${next}". Expected positive integer.`);
+      }
+      jobs = parsed;
+      i++;
     } else {
       throw new Error(`Unknown or incomplete argument "${arg}".`);
     }
   }
 
-  return { preset, seeds, maxTime, format };
+  return { preset, seeds, maxTime, format, jobs };
 }
 
 function runStress(format: OutputFormat): void {
@@ -178,15 +190,19 @@ function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): Prese
 
   const def = sim.ships.find((s) => s.team === 0 && !s.isDebris);
   const defAlive = Boolean(def?.isAlive);
-  const isMirroredSwarm = preset === "mosquito_vs_mosquito" || preset === "bomber_vs_bomber";
+  const isMirroredSwarm =
+    preset === "mosquito_vs_mosquito" ||
+    preset === "bomber_vs_bomber" ||
+    preset === "mixed_strike_vs_mixed_strike";
+  const isFleetVsFleet = preset === "giant_vs_giant" || preset === "fleet_vs_fleet";
   const defLabel = isMirroredSwarm
     ? "Blue"
     : preset.startsWith("alien_")
       ? "Alien"
-      : preset === "giant_vs_giant"
+      : isFleetVsFleet
         ? "Human"
         : "Giant";
-  const atkLabel = isMirroredSwarm ? "Red" : preset === "giant_vs_giant" ? "Alien" : "Strike";
+  const atkLabel = isMirroredSwarm ? "Red" : isFleetVsFleet ? "Alien" : "Strike";
 
   let outcome: "win" | "loss" | "timeout" = "timeout";
   let winner = "Timeout";
@@ -217,7 +233,14 @@ function buildRollup(runs: PresetRunResult[]): RollupRow[] {
     { group: "Human Giant Defending", match: (p) => p.startsWith("giant_vs_") && p !== "giant_vs_giant" },
     { group: "Alien Giant Defending", match: (p) => p.startsWith("alien_vs_") },
     { group: "Giant vs Giant", match: (p) => p === "giant_vs_giant" },
-    { group: "Mirrored Strike", match: (p) => p === "mosquito_vs_mosquito" || p === "bomber_vs_bomber" },
+    { group: "Fleet vs Fleet", match: (p) => p === "fleet_vs_fleet" },
+    {
+      group: "Mirrored Strike",
+      match: (p) =>
+        p === "mosquito_vs_mosquito" ||
+        p === "bomber_vs_bomber" ||
+        p === "mixed_strike_vs_mixed_strike",
+    },
   ];
 
   return groups
@@ -255,7 +278,79 @@ function printTable(runs: PresetRunResult[], rollup: RollupRow[]): void {
   }
 }
 
-function main(): void {
+interface BenchTask {
+  preset: ReworkPresetId;
+  seed: number;
+}
+
+function runTaskInChild(task: BenchTask, maxTime: number): Promise<PresetRunResult> {
+  const scriptPath = fileURLToPath(import.meta.url);
+  const args = [
+    ...process.execArgv,
+    scriptPath,
+    "--preset",
+    task.preset,
+    "--seeds",
+    String(task.seed),
+    "--max-time",
+    String(maxTime),
+    "--format",
+    "json",
+    "--jobs",
+    "1",
+  ];
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(`Worker failed for ${task.preset}#${task.seed} (exit ${code}): ${stderr.trim()}`));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(stdout) as { runs: PresetRunResult[] };
+        if (parsed.runs.length !== 1) {
+          throw new Error(`Expected 1 run result, got ${parsed.runs.length}`);
+        }
+        resolve(parsed.runs[0]);
+      } catch (err) {
+        reject(new Error(`Failed to parse worker output for ${task.preset}#${task.seed}: ${String(err)}`));
+      }
+    });
+  });
+}
+
+async function runTasksParallel(
+  tasks: BenchTask[],
+  maxTime: number,
+  jobs: number,
+): Promise<PresetRunResult[]> {
+  const results = new Array<PresetRunResult>(tasks.length);
+  let nextIdx = 0;
+  const workerCount = Math.min(jobs, tasks.length);
+
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= tasks.length) return;
+      results[idx] = await runTaskInChild(tasks[idx], maxTime);
+    }
+  });
+
+  await Promise.all(workers);
+  return results;
+}
+
+async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.preset === "stress") {
     runStress(opts.format);
@@ -263,13 +358,18 @@ function main(): void {
   }
 
   const presets: ReworkPresetId[] = opts.preset === "all" ? [...REWORK_PRESETS] : opts.preset;
-  const runs: PresetRunResult[] = [];
+  const tasks: BenchTask[] = [];
   for (const preset of presets) {
     const seeds = opts.seeds ?? (preset.endsWith("_mixed_strike") ? MIXED_STRIKE_SEEDS : DEFAULT_SEEDS);
     for (const seed of seeds) {
-      runs.push(runPreset(preset, seed, opts.maxTime));
+      tasks.push({ preset, seed });
     }
   }
+
+  const runs =
+    opts.jobs <= 1 || tasks.length <= 1
+      ? tasks.map((task) => runPreset(task.preset, task.seed, opts.maxTime))
+      : await runTasksParallel(tasks, opts.maxTime, opts.jobs);
 
   const rollup = buildRollup(runs);
   if (opts.format === "json") {
@@ -279,4 +379,4 @@ function main(): void {
   }
 }
 
-main();
+void main();
