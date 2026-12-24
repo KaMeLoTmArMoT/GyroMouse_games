@@ -1101,7 +1101,10 @@ describe("tactical maneuvers", () => {
     const sim = simulate([...fighters, target]);
     advance(sim, 31 / 60);
     expect(fighters.every((fighter) => fighter.fighterPhase === "attack")).toBe(true);
-    for (const fighter of fighters) fighter.lastMissionShotTime = sim.timeElapsed;
+    for (const fighter of fighters) {
+      fighter.shieldOfflineTimer = 1;
+      fighter.lastMissionShotTime = sim.timeElapsed;
+    }
     sim.update(1 / 60);
     expect(fighters.every((fighter) => fighter.fighterPhase === "egress")).toBe(true);
     const launches = new Map<number, number>();
@@ -1129,6 +1132,7 @@ describe("tactical maneuvers", () => {
     expect(fighter.fighterPhase).toBe("attack");
     expect(fighter.lastMissionShotTime).toBeUndefined();
     fighter.pos = [600, 0];
+    fighter.shieldOfflineTimer = 10;
     advance(sim, 6.1);
     expect(fighter.fighterPhase).toBe("egress");
   });
@@ -1638,12 +1642,13 @@ describe("arena containment and matchup rebalance", () => {
     advance(sim, 0.1);
     expect(fighters[0].fighterPhase).toBe("egress");
     expect(fighters[0].lastMissionShotTime).toBeUndefined();
-    expect(fighters[1].fighterPhase).toBe("egress");
+    expect(fighters[1].lastMissionShotTime).toBeDefined();
+    expect(fighters[1].fighterPhase).toBe("attack");
     expect(fighters[2].fighterPhase).toBe("attack");
     expect(fighters[2].lastMissionShotTime).toBeUndefined();
     advance(sim, 3.1);
     expect(fighters.slice(1).every((s) => s.lastMissionShotTime !== undefined)).toBe(true);
-    expect(fighters.every((s) => s.fighterPhase === "egress")).toBe(true);
+    expect(fighters.slice(1).every((s) => s.fighterPhase === "attack")).toBe(true);
   });
 
   it("peels off at full speed before a capital shield even with an unloaded weapon", () => {

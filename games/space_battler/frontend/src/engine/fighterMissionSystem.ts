@@ -345,6 +345,8 @@ export class FighterMissionSystem {
     if (ship.hullClass !== "strike_craft" || ship.fighterPhase !== "attack") return;
     if (target?.id === this.targetId(ship) && target?.hullClass !== "strike_craft")
       ship.lastMissionShotTime = this.context.timeElapsed;
+    const flakCount = this.flakByShip.get(ship)?.length ?? 0;
+    if (this.isShipHealthy(ship) && !this.isUnderSeriousDanger(ship, flakCount)) return;
     this.setPhase(ship, "egress");
   }
 
@@ -439,6 +441,27 @@ export class FighterMissionSystem {
 
   private needsCover(ship: ShipState): boolean {
     return ship.carrierRecovering === true || ship.recoveryStarted !== undefined;
+  }
+
+  private shipHpRatio(ship: ShipState): number {
+    const maxHp = Math.max(1, ship.shieldMax + ship.armorMax + ship.hullMax);
+    return (ship.shieldCurrent + ship.armorCurrent + ship.hullCurrent) / maxHp;
+  }
+
+  private isShipHealthy(ship: ShipState): boolean {
+    return (
+      !this.needsCover(ship) &&
+      (ship.shieldOfflineTimer ?? 0) <= 0 &&
+      this.shipHpRatio(ship) >= 0.7
+    );
+  }
+
+  private isUnderSeriousDanger(ship: ShipState, flakCount: number): boolean {
+    return (
+      flakCount >= 2 ||
+      (ship.shieldOfflineTimer ?? 0) > 0 ||
+      this.shipHpRatio(ship) < 0.5
+    );
   }
 
   private setPhase(ship: ShipState, phase: FighterPhase): void {
@@ -789,18 +812,25 @@ export class FighterMissionSystem {
               break;
             }
           }
+          const flakCount = this.flakByShip.get(ship)?.length ?? 0;
+          const keepAttacking =
+            this.isShipHealthy(ship) && !this.isUnderSeriousDanger(ship, flakCount);
+          const hardClearanceEgress = distance < minClearance;
+          const softShotEgress =
+            !keepAttacking &&
+            ((ship.lastMissionShotTime ?? -Infinity) >= wing.phaseStarted ||
+              (!gunReady && (distance <= targetEnvelope || engagementElapsed >= 6)));
+          const corvetteFlakEgress =
+            ship.maxSpeed > 0 &&
+            flakCount > 0 &&
+            target.hullClass === "corvette" &&
+            (engagementElapsed >= 1.5 ||
+              (target.pos[0] - ship.pos[0]) * Math.cos(ship.heading) +
+                (target.pos[1] - ship.pos[1]) * Math.sin(ship.heading) <
+                0);
           if (
             target.hullClass !== "scout" &&
-            ((ship.lastMissionShotTime ?? -Infinity) >= wing.phaseStarted ||
-              distance < minClearance ||
-              (!gunReady && (distance <= targetEnvelope || engagementElapsed >= 6)) ||
-              (ship.maxSpeed > 0 &&
-                (this.flakByShip.get(ship)?.length ?? 0) > 0 &&
-                target.hullClass === "corvette" &&
-                (engagementElapsed >= 1.5 ||
-                  (target.pos[0] - ship.pos[0]) * Math.cos(ship.heading) +
-                    (target.pos[1] - ship.pos[1]) * Math.sin(ship.heading) <
-                    0)))
+            (hardClearanceEgress || softShotEgress || corvetteFlakEgress)
           )
             this.setPhase(ship, "egress");
         }

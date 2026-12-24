@@ -213,6 +213,7 @@ describe("combat sound event sources", () => {
     };
     sim.update(1 / 60);
     expect(fighter.fighterPhase).toBe("attack");
+    fighter.shieldOfflineTimer = 1;
     fighter.lastMissionShotTime = sim.timeElapsed;
     sim.update(1 / 60);
     expect(fighter.fighterPhase).toBe("egress");
@@ -353,8 +354,9 @@ describe("discrete combat audio cues", () => {
     });
   });
 
-  it("emits fighter egress on a mission shot and emits recovery retreat only once", () => {
+  it("emits fighter egress on a mission shot when damaged and emits recovery retreat only once", () => {
     const fighter = audioFixtureShip("strike_craft");
+    fighter.shieldOfflineTimer = 1;
     const target = audioFixtureShip("battleship", 1, [400, 0]);
     target.turrets = [];
     const sim = new ClientCombatSimulation();

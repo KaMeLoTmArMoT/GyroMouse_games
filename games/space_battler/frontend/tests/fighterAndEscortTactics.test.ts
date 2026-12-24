@@ -367,7 +367,7 @@ describe("fighter flak denial", () => {
     expect(findNavigationTarget(craft, order, ships, denied.id, denied.id)).toBe(isolated);
   });
 
-  it("slashes a single corvette at full speed and immediately leaves after firing", () => {
+  it("slashes a single corvette at full speed, stays in attack when healthy, and egresses when damaged", () => {
     const craft = tacticsShip("pilot", "strike_craft", [-500, 0]);
     const gunboat = tacticsShip("gunboat", "corvette", [0, 0], 1);
     const ships = [craft, gunboat];
@@ -375,10 +375,19 @@ describe("fighter flak denial", () => {
     expect(craft.fighterPhase).toBe("attack");
     expect(system.updateCycle(craft, gunboat, 1 / 60, ships).speed).toBe(craft.maxSpeed);
     system.onShot(craft, gunboat);
-    expect(craft.fighterPhase).toBe("egress");
+    expect(craft.fighterPhase).toBe("attack");
     expect(craft.lastMissionShotTime).toBe(0);
-    expect(system.updateCycle(craft, gunboat, 1 / 60, ships).speed).toBe(craft.maxSpeed);
     context.timeElapsed = 0.01;
+    system.updateWings(ships);
+    expect(craft.fighterPhase).toBe("attack");
+    expect(egress).not.toHaveBeenCalled();
+
+    craft.shieldCurrent = 0;
+    craft.hullCurrent = craft.hullMax * 0.45;
+    system.onShot(craft, gunboat);
+    expect(craft.fighterPhase).toBe("egress");
+    expect(system.updateCycle(craft, gunboat, 1 / 60, ships).speed).toBe(craft.maxSpeed);
+    context.timeElapsed = 0.02;
     system.updateWings(ships);
     expect(craft.fighterPhase).toBe("egress");
     expect(egress).toHaveBeenCalledOnce();
