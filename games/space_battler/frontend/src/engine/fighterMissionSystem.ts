@@ -36,7 +36,10 @@ import { flakThreatRadius } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
 
 const FIGHTER_STANDOFF = 520;
-const BOMBER_STANDOFF = 1650;
+const BOMBER_STANDOFF = 2210;
+const MOSQUITO_ATTACK_STANDOFF = 460;
+const MOSQUITO_PEEL_DIST = 360;
+const MOSQUITO_HARD_EGRESS_DIST = 260;
 const FIGHTER_CLEARANCE = 45;
 
 function isTorpedoBomber(ship: ShipState): boolean {
@@ -702,7 +705,7 @@ export class FighterMissionSystem {
       let phase = wing.phase;
       // Each pilot breaks independently; a spent leader must not cancel a wingmate's shot.
       if (phase === "attack") {
-        const engagementTriggerDist = bomberWing ? 1900 : 600;
+        const engagementTriggerDist = bomberWing ? 2450 : 600;
         if (wing.engagementStarted === undefined) {
           for (let i = 0; i < healthy.length; i++) {
             const ship = healthy[i];
@@ -718,8 +721,16 @@ export class FighterMissionSystem {
             }
           }
         }
-        const targetEnvelope = bomberWing ? 1500 : 75;
-        const minClearance = bomberWing ? target.size + 30 : 30;
+        const targetEnvelope = bomberWing
+          ? 2000
+          : isCapitalShip(target)
+            ? MOSQUITO_PEEL_DIST
+            : 75;
+        const minClearance = bomberWing
+          ? Math.max(target.size + 30, 1800)
+          : isCapitalShip(target)
+            ? MOSQUITO_HARD_EGRESS_DIST
+            : 30;
         const engagementElapsed = timeElapsed - (wing.engagementStarted ?? timeElapsed);
         for (let i = 0; i < healthy.length; i++) {
           const ship = healthy[i];
@@ -806,8 +817,9 @@ export class FighterMissionSystem {
             const dy = ship.pos[1] - target.pos[1];
             const centerDist = Math.hypot(dx, dy);
             const tooClose = bomberWing
-              ? centerDist < target.size + 30
-              : Math.max(0, centerDist - directionalSurfaceRadius(target, dx, dy)) < 30;
+              ? centerDist < Math.max(target.size + 30, 1800)
+              : Math.max(0, centerDist - directionalSurfaceRadius(target, dx, dy)) <
+                (isCapitalShip(target) ? MOSQUITO_HARD_EGRESS_DIST : 30);
             this.setPhase(ship, tooClose ? "egress" : "attack");
           }
       }
@@ -970,9 +982,8 @@ export class FighterMissionSystem {
       case "rejoin":
         break;
       case "attack": {
-        const standoff = bomber
-          ? BOMBER_STANDOFF
-          : directionalSurfaceRadius(target, targetDx, targetDy) + 95;
+        const surfaceRadius = directionalSurfaceRadius(target, targetDx, targetDy);
+        const standoff = bomber ? BOMBER_STANDOFF : surfaceRadius + MOSQUITO_ATTACK_STANDOFF;
         const toRallyX = rallySlotX - shipX;
         const toRallyY = rallySlotY - shipY;
         const acquiringCorridor =
@@ -993,7 +1004,25 @@ export class FighterMissionSystem {
           const orbitRadius = BOMBER_STANDOFF + slot * 28;
           intentTargetX = target.pos[0] + Math.cos(angle) * orbitRadius;
           intentTargetY = target.pos[1] + Math.sin(angle) * orbitRadius;
-        } else if (isCapitalShip(target) || target.hullClass === "corvette") {
+        } else if (isCapitalShip(target)) {
+          const peelSign = wing.index % 2 === 0 ? 1 : -1;
+          const nx = targetCenterDist > 1e-6 ? targetDx / targetCenterDist : -wingCos;
+          const ny = targetCenterDist > 1e-6 ? targetDy / targetCenterDist : -wingSin;
+          const tx = -ny * peelSign;
+          const ty = nx * peelSign;
+          if (targetDistance < MOSQUITO_PEEL_DIST) {
+            const outDist = standoff + 160;
+            intentTargetX = target.pos[0] + nx * outDist + tx * 280;
+            intentTargetY = target.pos[1] + ny * outDist + ty * 280;
+          } else {
+            const angle =
+              (targetCenterDist > 1e-6 ? Math.atan2(targetDy, targetDx) : wing.heading + Math.PI) +
+              peelSign * 0.35;
+            const orbitRadius = standoff + slot * 22;
+            intentTargetX = target.pos[0] + Math.cos(angle) * orbitRadius;
+            intentTargetY = target.pos[1] + Math.sin(angle) * orbitRadius;
+          }
+        } else if (target.hullClass === "corvette") {
           const wp = fighterShieldWaypoint(ship, target, wing.index % 2 === 0 ? 1 : -1, true);
           intentTargetX = wp[0];
           intentTargetY = wp[1];
@@ -1035,6 +1064,15 @@ export class FighterMissionSystem {
             intentTargetX = safeHaven.pos[0] + (lx * hCos - ly * hSin);
             intentTargetY = safeHaven.pos[1] + (lx * hSin + ly * hCos);
           }
+        } else if (isCapitalShip(target) && targetDistance < MOSQUITO_PEEL_DIST) {
+          const nx = targetCenterDist > 1e-6 ? targetDx / targetCenterDist : -wingCos;
+          const ny = targetCenterDist > 1e-6 ? targetDy / targetCenterDist : -wingSin;
+          const tx = -ny * peelSign;
+          const ty = nx * peelSign;
+          const outDist =
+            directionalSurfaceRadius(target, targetDx, targetDy) + MOSQUITO_ATTACK_STANDOFF + 180;
+          intentTargetX = target.pos[0] + nx * outDist + tx * 280;
+          intentTargetY = target.pos[1] + ny * outDist + ty * 280;
         } else {
           const ly = peelSign * 150;
           intentTargetX = rallySlotX + -ly * wingSin;
@@ -1249,8 +1287,16 @@ export class FighterMissionSystem {
       entry.distSq = distSq;
       entry.distance = Math.sqrt(distSq);
       entry.clearance =
-        craftRadius + shieldEnvelopeRadius(obstacle) + (missionTarget ? 20 : capital ? 95 : 40);
-      entry.horizon = missionTarget ? 0.25 : 1;
+        craftRadius +
+        shieldEnvelopeRadius(obstacle) +
+        (missionTarget
+          ? capital
+            ? MOSQUITO_HARD_EGRESS_DIST
+            : 20
+          : capital
+            ? 95
+            : 40);
+      entry.horizon = missionTarget ? (capital ? 0.8 : 0.25) : 1;
       entry.flak = isFlakCorvette;
       entry.flakDenialRadius = Math.max(0, flakRadius - obstacle.size * 3);
       entry.flakFear = 1;

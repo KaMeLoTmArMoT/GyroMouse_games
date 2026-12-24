@@ -16,6 +16,7 @@ import {
   vecSub,
 } from "./math2d";
 import { isJammedByEnemyEw, navigationContext } from "./navigationContext";
+import { directionalSurfaceRadius } from "./shieldGeometry";
 import {
   isHeavyTorpedo,
   pointDefenseMode,
@@ -826,6 +827,7 @@ function evaluateAcquireScalar(
   ty: number,
   tvx: number,
   tvy: number,
+  targetSurfaceRadius = 0,
 ): void {
   if (!hasClearLineOfSight(muzzle, tx, ty, guided, launchSpread, turnRadius, mapObstacles)) return;
   const dx = tx - muzzleX;
@@ -835,7 +837,12 @@ function evaluateAcquireScalar(
   let aimY = ty;
   if (weapon.projectileSpeed > 0) {
     const t = interceptTimeScalar(dx, dy, tvx, tvy, weapon.projectileSpeed);
-    if (t === null || t > lifetime) return;
+    if (
+      t === null ||
+      (t > lifetime &&
+        (targetSurfaceRadius <= 0 || t - targetSurfaceRadius / weapon.projectileSpeed > lifetime))
+    )
+      return;
     aimX += tvx * t;
     aimY += tvy * t;
     if (
@@ -941,6 +948,7 @@ export function acquireMountTarget(
   const muzzle: Vector2 = [muzzleX, muzzleY];
   const weapon = turret.weapon;
   const rangeSq = weapon.range * weapon.range;
+  const isMosquito = ship.hullModel === "mosquito";
   const lifetime = projectileLifetime(weapon);
   const [minArc, maxArc] = turret.baseArc;
   const circular = maxArc - minArc >= Math.PI * 2 - 1e-6;
@@ -1042,8 +1050,13 @@ export function acquireMountTarget(
         const ty = existingTarget.pos[1];
         const dxMuzzle = tx - muzzleX;
         const dyMuzzle = ty - muzzleY;
+        const surfRadius = isMosquito
+          ? directionalSurfaceRadius(existingTarget, dxMuzzle, dyMuzzle)
+          : 0;
+        const effectiveRange = weapon.range + surfRadius;
         if (
-          dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle <= rangeSq &&
+          dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle <=
+            (isMosquito ? effectiveRange * effectiveRange : rangeSq) &&
           inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq)
         ) {
           const role =
@@ -1078,6 +1091,7 @@ export function acquireMountTarget(
             ty,
             existingTarget.velocity[0],
             existingTarget.velocity[1],
+            surfRadius,
           );
           if (state.bestTarget === existingTarget) {
             if (existingTarget.id !== primaryId) turret.sideTargetId = existingTarget.id;
@@ -1147,7 +1161,9 @@ export function acquireMountTarget(
       const dxMuzzle = tx - muzzleX;
       const dyMuzzle = ty - muzzleY;
       const distSq = dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle;
-      if (distSq > rangeSq) continue;
+      const surfRadius = isMosquito ? directionalSurfaceRadius(enemy, dxMuzzle, dyMuzzle) : 0;
+      const effectiveRange = weapon.range + surfRadius;
+      if (distSq > (isMosquito ? effectiveRange * effectiveRange : rangeSq)) continue;
       if (!inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq))
         continue;
       if (guided) {
@@ -1223,6 +1239,7 @@ export function acquireMountTarget(
         ty,
         tvx,
         tvy,
+        surfRadius,
       );
       if (capCandidates && ++evaluated >= maxCandidates) break;
     }
@@ -1267,7 +1284,13 @@ export function acquireMountTarget(
       }
       const dxMuzzle = tx - muzzleX;
       const dyMuzzle = ty - muzzleY;
-      if (dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle > rangeSq) continue;
+      const surfRadius = isMosquito ? directionalSurfaceRadius(enemy, dxMuzzle, dyMuzzle) : 0;
+      const effectiveRange = weapon.range + surfRadius;
+      if (
+        dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle >
+        (isMosquito ? effectiveRange * effectiveRange : rangeSq)
+      )
+        continue;
       if (!inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq))
         continue;
       if (guided) {
@@ -1327,6 +1350,7 @@ export function acquireMountTarget(
         ty,
         tvx,
         tvy,
+        surfRadius,
       );
     }
   }
