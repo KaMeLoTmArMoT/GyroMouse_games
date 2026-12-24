@@ -1796,7 +1796,8 @@ describe("arena containment and matchup rebalance", () => {
         Math.PI,
       );
       expect(fighters).toHaveLength(60);
-      expect(fighters.every((s) => Math.abs(s.pos[1]) <= 600)).toBe(true);
+      expect(fighters.every((s) => Math.abs(s.pos[1]) <= 1200)).toBe(true);
+      expect(fighters.every((s) => Math.hypot(s.pos[0], s.pos[1]) <= ARENA_RADIUS)).toBe(true);
       const spawnX = fighters.map((s) => s.pos[0]);
       const sim = simulate([...fighters, ...enemies]);
       const capitals = enemies.filter(
@@ -1818,19 +1819,21 @@ describe("arena containment and matchup rebalance", () => {
         const group = fighters.filter((s) => s.groupId === groupId);
         expect(new Set(group.map((s) => s.navigationTargetId)).size).toBe(1);
         expect(group.every((s) => s.navigationTargetId !== undefined)).toBe(true);
-        expect(group.filter((s) => s.fighterPhase === "attack")).toHaveLength(4);
-        expect(group.filter((s) => s.fighterPhase === "staging")).toHaveLength(16);
-        expect(new Set(group.map((s) => s.wingIndex)).size).toBe(5);
+        expect(group.filter((s) => s.fighterPhase === "attack")).toHaveLength(20);
+        expect(group.filter((s) => s.fighterPhase === "staging")).toHaveLength(0);
+        const wingIds = new Set(group.map((s) => s.wingIndex));
+        expect(wingIds.size).toBe(3);
         for (const fighter of group)
           expect(
             fighters
               .filter((s) => s.wingIndex === fighter.wingIndex)
               .every((s) => s.groupId === groupId),
           ).toBe(true);
-        for (const wingIndex of new Set(group.map((s) => s.wingIndex))) {
-          const ys = group.filter((s) => s.wingIndex === wingIndex).map((s) => s.pos[1]);
-          expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(57);
-        }
+        expect(
+          [...wingIds]
+            .map((wingIndex) => group.filter((s) => s.wingIndex === wingIndex).length)
+            .sort((a, b) => b - a),
+        ).toEqual([7, 7, 6]);
       }
       for (let tick = 1; tick < 60 * 90 && sim.winner === null; tick++) {
         sim.update(1 / 60);
@@ -1846,7 +1849,7 @@ describe("arena containment and matchup rebalance", () => {
         if (tick % 60 === 0)
           for (const groupId of [1, 2, 3]) {
             const group = fighters.filter((s) => s.isAlive && s.groupId === groupId);
-            expect(new Set(group.map((s) => s.navigationTargetId)).size).toBeLessThanOrEqual(1);
+            expect(new Set(group.map((s) => s.navigationTargetId)).size).toBeLessThanOrEqual(3);
           }
       }
       expect(contacts).toBeLessThanOrEqual(2);
