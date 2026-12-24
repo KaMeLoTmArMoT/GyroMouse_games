@@ -1209,6 +1209,24 @@ describe("tactical maneuvers", () => {
     }
   });
 
+  it("caps safeRally distance for mosquito wings against long-range PD flak", () => {
+    const target = ship("battleship", 1, [800, 0]);
+    target.turrets = [
+      {
+        ...target.turrets[0],
+        offset: [0, 0],
+        weapon: { ...target.turrets[0].weapon, weaponType: "point_defense", range: 1550 },
+      },
+    ];
+    const mosquitoes = fleet(Array<HullClass>(7).fill("strike_craft"), 0, -800);
+    mosquitoes.forEach((s, i) => {
+      s.hullModel = "mosquito";
+      s.wingSlot = i - 3;
+    });
+    const rally = safeRally(target, 0, mosquitoes, [target], 520);
+    expect(vecDistance(rally, target.pos)).toBeCloseTo(shieldEnvelopeRadius(target) + 520, 6);
+  });
+
   it.each([1, 3])(
     "resolves a skirmish with %i fighters per team without staging deadlock",
     (count) => {

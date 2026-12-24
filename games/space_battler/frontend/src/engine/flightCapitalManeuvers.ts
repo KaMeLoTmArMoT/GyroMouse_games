@@ -39,7 +39,7 @@ import {
   vecSub,
 } from "./math2d";
 import { type NavigationContext, navigationContext, shipPhaseHash } from "./navigationContext";
-import { isCapitalShip } from "./shieldGeometry";
+import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { type CapitalFlightDoctrine, SHIP_DOCTRINES } from "./shipDoctrines";
 
 export const FIGHTER_DISPERSAL_RADIUS = 200;
@@ -1018,6 +1018,12 @@ export function safeRally(
         if (candidate > distance) distance = candidate;
       }
     }
+  }
+  const isMosquitoWing = members.length > 0 && members.every((m) => m.hullModel === "mosquito");
+  if (isMosquitoWing) {
+    // Keep mosquito wings cohesive instead of throwing staging/egress past long-range flak.
+    const maxDistance = Math.max(standoff, shieldEnvelopeRadius(target) + 520);
+    if (distance > maxDistance) distance = maxDistance;
   }
   return [targetX + bx * distance, targetY + by * distance];
 }

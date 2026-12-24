@@ -361,9 +361,47 @@ export class FighterMissionSystem {
       wing.push(ship);
       fighterGroups.set(key, wing);
     }
+    const enemyCentroids = new Map<number, Vector2>();
+    const getEnemyCentroid = (team: number): Vector2 => {
+      const cached = enemyCentroids.get(team);
+      if (cached) return cached;
+      let sx = 0;
+      let sy = 0;
+      let count = 0;
+      for (let i = 0; i < aliveShips.length; i++) {
+        const other = aliveShips[i];
+        if (!other.isAlive || other.team === team) continue;
+        sx += other.pos[0];
+        sy += other.pos[1];
+        count++;
+      }
+      const centroid: Vector2 = count > 0 ? [sx / count, sy / count] : [0, 0];
+      enemyCentroids.set(team, centroid);
+      return centroid;
+    };
     for (const fighters of fighterGroups.values()) {
-      fighters.sort((a, b) => a.pos[1] - b.pos[1] || a.pos[0] - b.pos[0]);
       const { team, groupId } = fighters[0];
+      if (!fighters[0].flagshipId) {
+        const [cx, cy] = getEnemyCentroid(team);
+        fighters.sort((a, b) => {
+          const adx = a.pos[0] - cx;
+          const ady = a.pos[1] - cy;
+          const bdx = b.pos[0] - cx;
+          const bdy = b.pos[1] - cy;
+          const angleDiff = Math.atan2(ady, adx) - Math.atan2(bdy, bdx);
+          if (angleDiff !== 0) return angleDiff;
+          const distDiff = adx * adx + ady * ady - (bdx * bdx + bdy * bdy);
+          if (distDiff !== 0) return distDiff;
+          return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+        });
+      } else {
+        fighters.sort(
+          (a, b) =>
+            a.pos[1] - b.pos[1] ||
+            a.pos[0] - b.pos[0] ||
+            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        );
+      }
       const count = Math.ceil(fighters.length / WING_SIZE);
       const firstIndex = this.wingsByTeam.get(team)?.length ?? 0;
       let offset = 0;
