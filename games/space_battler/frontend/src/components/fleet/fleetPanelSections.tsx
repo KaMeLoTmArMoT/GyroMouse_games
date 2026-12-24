@@ -3,6 +3,7 @@ import type React from "react";
 import { BATTLE_MAPS, type BattleMapId } from "../../engine/battleMaps";
 import { type FleetSlot, fleetSlotCost } from "../../engine/fleetBuilder";
 import { FLEET_PRESETS } from "../../engine/fleetPresets";
+import { REWORK_PRESETS, type ReworkPresetId } from "../../engine/reworkPresets";
 import { SCENARIOS } from "../../engine/scenarios";
 import { HULL_PROFILES } from "../../engine/shipProfiles";
 import type { HullClass } from "../../types/combat";
@@ -481,9 +482,15 @@ export function renderFleetBuilderFooter({
   onSelectMap: (map: BattleMapId) => void;
   onStartBattle: () => void;
 }) {
+  const REWORK_PRESET_LABELS: Record<ReworkPresetId, string> = {
+    giant_vs_giant: "Giant vs Giant (7000u)",
+    giant_vs_100_mosquitoes: "Giant vs 100 Mosquitoes (7000u)",
+    giant_vs_20_bombers: "Giant vs 20 Torpedo Bombers (7000u)",
+  };
   const selectedScenario = SCENARIOS.find((s) => `scenario:${s.id}` === enemyPresetId);
+  const selectedRework = REWORK_PRESETS.find((id) => `rework:${id}` === enemyPresetId);
   const selectedPreset = FLEET_PRESETS.find((p) => p.id === enemyPresetId);
-  const canStart = blueSlotsCount > 0 && redSlotsCount > 0 && !isOverBudget;
+  const canStart = Boolean(selectedRework) || (blueSlotsCount > 0 && redSlotsCount > 0 && !isOverBudget);
 
   return (
     <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 shrink-0 select-text">
@@ -495,7 +502,9 @@ export function renderFleetBuilderFooter({
             onChange={(e) => onSelectEnemyPreset(e.target.value)}
             className="mt-1 w-full min-w-0 max-w-full bg-zinc-950 border border-zinc-800 rounded-lg p-1.5 text-xs text-zinc-200 font-mono focus:border-cyan-500 focus:outline-none"
           >
-            <option value="custom">{selectedScenario ? "Select a preset" : "Custom Fleet"}</option>
+            <option value="custom">
+              {selectedScenario || selectedRework ? "Select a preset" : "Custom Fleet"}
+            </option>
             {FLEET_PRESETS.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name} ({p.budget} CR)
@@ -506,7 +515,7 @@ export function renderFleetBuilderFooter({
         <label className="block min-w-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           Tactical Scenarios
           <select
-            value={selectedScenario ? enemyPresetId : "custom"}
+            value={selectedScenario || selectedRework ? enemyPresetId : "custom"}
             onChange={(e) => onSelectEnemyPreset(e.target.value)}
             className="mt-1 w-full min-w-0 max-w-full bg-zinc-950 border border-zinc-800 rounded-lg p-1.5 text-xs text-zinc-200 font-mono focus:border-cyan-500 focus:outline-none"
           >
@@ -516,6 +525,13 @@ export function renderFleetBuilderFooter({
                 {scenario.label.replace(/\bSC\b/g, "Fighters")}
               </option>
             ))}
+            <optgroup label="Rework Phase 1">
+              {REWORK_PRESETS.map((id) => (
+                <option key={id} value={`rework:${id}`}>
+                  {REWORK_PRESET_LABELS[id]}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </label>
         <label className="block min-w-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">

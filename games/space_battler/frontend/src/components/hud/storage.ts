@@ -2,6 +2,7 @@ import { BATTLE_MAPS, type BattleMapId } from "../../engine/battleMaps";
 import type { CrewVeterancy } from "../../engine/crewVeterancy";
 import type { FleetSlot } from "../../engine/fleetBuilder";
 import { FLEET_PRESETS } from "../../engine/fleetPresets";
+import { REWORK_PRESETS } from "../../engine/reworkPresets";
 import { type FleetComposition, SCENARIOS } from "../../engine/scenarios";
 import { HULL_PROFILES } from "../../engine/shipProfiles";
 import type { IntelView } from "../../types/combat";
@@ -143,7 +144,8 @@ export function loadInitialEnemyPreset(): string {
     saved &&
     (saved === "custom" ||
       FLEET_PRESETS.some((p) => p.id === saved) ||
-      SCENARIOS.some((s) => `scenario:${s.id}` === saved))
+      SCENARIOS.some((s) => `scenario:${s.id}` === saved) ||
+      REWORK_PRESETS.some((id) => `rework:${id}` === saved))
   ) {
     return saved;
   }

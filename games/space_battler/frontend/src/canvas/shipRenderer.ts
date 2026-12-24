@@ -20,6 +20,7 @@ import {
   previewTerraceHeight,
 } from "./previewDepth";
 import { ShipSpriteCache } from "./shipSpriteCache";
+import { drawReworkHull } from "./reworkHullRenderer";
 import { renderTurret } from "./turretRenderer";
 
 // Size and hardpoint layout are fixed configuration of each bounded cache instance.
@@ -28,6 +29,7 @@ const hullSprites = new Map<string, ShipSpriteCache>();
 
 interface HullKeyCache {
   hullClass: ShipState["hullClass"];
+  hullModel: ShipState["hullModel"];
   team: ShipState["team"];
   size: number;
   resolution: number;
@@ -82,6 +84,7 @@ function getHullCacheKey(ship: ShipState, resolution: number, cameraScale: numbe
   if (
     cached &&
     cached.hullClass === ship.hullClass &&
+    cached.hullModel === ship.hullModel &&
     cached.team === ship.team &&
     cached.size === ship.size &&
     cached.resolution === resolution &&
@@ -106,9 +109,10 @@ function getHullCacheKey(ship: ShipState, resolution: number, cameraScale: numbe
     turretSig += `${turret.offset[0]},${turret.offset[1]},${turret.baseRadius},${turret.weapon.weaponType};`;
   }
 
-  const key = `${ship.hullClass}|${ship.team}|${ship.size}|${resolution}|${carrierScale}|${turretSig}`;
+  const key = `${ship.hullClass}|${ship.hullModel ?? ""}|${ship.team}|${ship.size}|${resolution}|${carrierScale}|${turretSig}`;
   shipHullKeyCache.set(ship, {
     hullClass: ship.hullClass,
+    hullModel: ship.hullModel,
     team: ship.team,
     size: ship.size,
     resolution,
@@ -1077,6 +1081,11 @@ function drawFactionHull(
   const primaryColor = isBlue ? "#38bdf8" : "#f87171";
   const hullDarkColor = isBlue ? "#0f172a" : "#450a0a";
   const accentColor = isBlue ? "#0284c7" : "#dc2626";
+
+  if (ship.hullModel) {
+    drawReworkHull(ctx, ship, ship.hullModel, primaryColor, hullDarkColor, accentColor);
+    return;
+  }
 
   if (ship.hullClass === "tender") {
     drawTenderHull(ctx, ship, primaryColor, hullDarkColor, previewTime, staticOnly);

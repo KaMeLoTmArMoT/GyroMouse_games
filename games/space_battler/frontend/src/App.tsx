@@ -33,11 +33,22 @@ import {
   type FleetSlot,
 } from "./engine/fleetBuilder";
 import { FLEET_PRESETS } from "./engine/fleetPresets";
+import {
+  assembleReworkPreset,
+  REWORK_PRESETS,
+  type ReworkPresetId,
+} from "./engine/reworkPresets";
 import { SCENARIOS } from "./engine/scenarios";
 import { isCapitalShip } from "./engine/shieldGeometry";
 import { ClientCombatSimulation } from "./engine/simulation";
 import { INTEL_UNSEEN, shipIntelStatus } from "./engine/teamIntel";
 import type { IntelView } from "./types/combat";
+
+function parseReworkPresetId(id: string): ReworkPresetId | undefined {
+  if (!id.startsWith("rework:")) return undefined;
+  const candidate = id.slice("rework:".length);
+  return REWORK_PRESETS.find((preset) => preset === candidate);
+}
 
 function assembleSimulation(
   blueSlots: FleetSlot[],
@@ -45,7 +56,19 @@ function assembleSimulation(
   selectedMap: BattleMapId,
   crewVeterancy: Record<"blue" | "red", CrewVeterancy>,
   intelEnabled = false,
+  reworkPresetId?: ReworkPresetId,
 ): ClientCombatSimulation {
+  if (reworkPresetId) {
+    configureArena(DEFAULT_ARENA_RADIUS);
+    const s = new ClientCombatSimulation(selectedMap, { intelEnabled });
+    s.crewVeterancy = { 0: crewVeterancy.blue, 1: crewVeterancy.red };
+    for (const ship of assembleReworkPreset(reworkPresetId)) {
+      s.addShip(ship);
+    }
+    s.observer = new FleetBreakdown(s);
+    return s;
+  }
+
   const arenaRadius = computeDynamicArenaRadius(blueSlots, redSlots);
   configureArena(arenaRadius);
   const baseX = Math.round(1100 * (arenaRadius / DEFAULT_ARENA_RADIUS));
@@ -89,7 +112,14 @@ export default function App() {
   const [redSlots, setRedSlots] = useState<FleetSlot[]>(() => loadInitialRedSlots(enemyPresetId));
 
   const [sim, setSim] = useState<ClientCombatSimulation>(() =>
-    assembleSimulation(blueSlots, redSlots, selectedMap, crewVeterancy, fogOfWar),
+    assembleSimulation(
+      blueSlots,
+      redSlots,
+      selectedMap,
+      crewVeterancy,
+      fogOfWar,
+      parseReworkPresetId(enemyPresetId),
+    ),
   );
   const [selectedShipId, setSelectedShipId] = useState<string | null>("blue_bb_0");
   const [selectedProjectileId, setSelectedProjectileId] = useState<string | null>(null);
@@ -172,6 +202,23 @@ export default function App() {
   });
 
   const selectEnemyPreset = (id: string) => {
+    const reworkPresetId = parseReworkPresetId(id);
+    if (reworkPresetId) {
+      const s = assembleSimulation(
+        blueSlots,
+        redSlots,
+        selectedMap,
+        crewVeterancy,
+        fogOfWar,
+        reworkPresetId,
+      );
+      setSim(s);
+      setSelectedShipId(s.ships[0]?.id ?? null);
+      setSelectedProjectileId(null);
+      setShowVictoryModal(true);
+      setEnemyPresetId(id);
+      return;
+    }
     const scenario = SCENARIOS.find((s) => `scenario:${s.id}` === id);
     const preset = FLEET_PRESETS.find((p) => p.id === id);
     if (scenario) {
@@ -185,7 +232,9 @@ export default function App() {
 
   const updateBlueSlots = (slots: FleetSlot[]) => {
     setBlueSlots(slots);
-    if (enemyPresetId.startsWith("scenario:")) setEnemyPresetId("custom");
+    if (enemyPresetId.startsWith("scenario:") || enemyPresetId.startsWith("rework:")) {
+      setEnemyPresetId("custom");
+    }
   };
 
   const updateRedSlots = (slots: FleetSlot[]) => {
@@ -194,7 +243,14 @@ export default function App() {
   };
 
   const resetBattle = () => {
-    const s = assembleSimulation(blueSlots, redSlots, selectedMap, crewVeterancy, fogOfWar);
+    const s = assembleSimulation(
+      blueSlots,
+      redSlots,
+      selectedMap,
+      crewVeterancy,
+      fogOfWar,
+      parseReworkPresetId(enemyPresetId),
+    );
     setSim(s);
     setSelectedShipId(s.ships[0]?.id ?? null);
     setSelectedProjectileId(null);

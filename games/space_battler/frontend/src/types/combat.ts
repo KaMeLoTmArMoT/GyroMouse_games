@@ -14,6 +14,11 @@ export type HullClass =
   | "corvette"
   | "scout"
   | "strike_craft";
+export type HullModelId =
+  | "human_obereg_giant"
+  | "alien_monolith_giant"
+  | "mosquito"
+  | "torpedo_bomber";
 export type TargetPriority = "capitals" | "screen_and_defend" | "strike_craft" | "nearest";
 export type EngagementStance = "max_range" | "optimal_range" | "brawl";
 export type IntelView = "god" | "blue" | "red";
@@ -83,6 +88,7 @@ export interface ShipState {
   team: number; // 0: Blue (Terran), 1: Red (Alien)
   groupId: number; // 1..10
   hullClass: HullClass;
+  hullModel?: HullModelId;
   pos: Vector2;
   velocity: Vector2;
   heading: number; // radians
