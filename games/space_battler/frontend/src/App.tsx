@@ -35,6 +35,8 @@ import {
 import { FLEET_PRESETS } from "./engine/fleetPresets";
 import {
   assembleReworkPreset,
+  getReworkPreset,
+  reinforcementsDue,
   REWORK_PRESETS,
   type ReworkPresetId,
 } from "./engine/reworkPresets";
@@ -62,6 +64,11 @@ function assembleSimulation(
     configureArena(DEFAULT_ARENA_RADIUS);
     const s = new ClientCombatSimulation("empty_void", { intelEnabled });
     s.crewVeterancy = { 0: crewVeterancy.blue, 1: crewVeterancy.red };
+    const reinforcements = getReworkPreset(reworkPresetId).reinforcements;
+    if (reinforcements) {
+      const maxWaveTime = reinforcements.waves * reinforcements.intervalS;
+      s.hasPendingReinforcements = () => s.timeElapsed < maxWaveTime;
+    }
     for (const ship of assembleReworkPreset(reworkPresetId)) {
       s.addShip(ship);
     }
@@ -174,6 +181,27 @@ export default function App() {
     const timeout = setTimeout(() => setBreakdownNotification(""), 2000);
     return () => clearTimeout(timeout);
   }, [breakdownNotification]);
+
+  const prevReinforcementTimeRef = useRef<{ sim: ClientCombatSimulation; timeS: number }>({
+    sim,
+    timeS: sim.timeElapsed,
+  });
+  useEffect(() => {
+    const reworkPresetId = parseReworkPresetId(enemyPresetId);
+    const presetConfig = reworkPresetId ? getReworkPreset(reworkPresetId) : undefined;
+    if (!presetConfig?.reinforcements) {
+      prevReinforcementTimeRef.current = { sim, timeS: sim.timeElapsed };
+      return;
+    }
+    const prev = prevReinforcementTimeRef.current;
+    const prevTimeS = prev.sim === sim ? prev.timeS : 0;
+    const nextTimeS = sim.timeElapsed;
+    prevReinforcementTimeRef.current = { sim, timeS: nextTimeS };
+    if (nextTimeS <= prevTimeS) return;
+    for (const ship of reinforcementsDue(presetConfig, 42, prevTimeS, nextTimeS)) {
+      sim.addShip(ship);
+    }
+  }, [sim, sim.timeElapsed, enemyPresetId, tick]);
 
   const { workerClient, workerPresenter, stepForward } = useWorkerSimulation(
     sim,

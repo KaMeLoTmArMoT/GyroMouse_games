@@ -3,6 +3,8 @@ import { DEFAULT_ARENA_RADIUS } from "../src/engine/arenaBoundary";
 import {
   assembleReworkPreset,
   assembleReworkStressScenario,
+  getReworkPreset,
+  reinforcementsDue,
   REWORK_PRESETS,
   type ReworkPresetId,
 } from "../src/engine/reworkPresets";
@@ -10,6 +12,7 @@ import { ClientCombatSimulation } from "../src/engine/simulation";
 import {
   createSimulationSnapshotBuffer,
   MAX_WORKER_MOUNTS,
+  MAX_WORKER_SHIPS,
   packSimulationSnapshot,
   SIMULATION_SNAPSHOT_BYTE_LENGTH,
 } from "../src/engine/simulationWorkerProtocol";
@@ -27,6 +30,7 @@ const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; te
   alien_vs_20_bombers: { total: 21, team0: 1, team1: 20 },
   alien_vs_mixed_strike: { total: 179, team0: 1, team1: 178 },
   mosquito_vs_mosquito: { total: 100, team0: 50, team1: 50 },
+  mosquito_warp_waves: { total: 600, team0: 300, team1: 300 },
   bomber_vs_bomber: { total: 40, team0: 20, team1: 20 },
   mixed_strike_vs_mixed_strike: { total: 128, team0: 64, team1: 64 },
   fleet_vs_fleet: { total: 130, team0: 65, team1: 65 },
@@ -47,7 +51,7 @@ function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number
 }
 
 describe("rework presets", () => {
-  it("exposes all 13 expected preset ids", () => {
+  it("exposes all 14 expected preset ids", () => {
     expect(REWORK_PRESETS).toEqual([
       "giant_vs_giant",
       "giant_vs_100_mosquitoes",
@@ -59,6 +63,7 @@ describe("rework presets", () => {
       "alien_vs_20_bombers",
       "alien_vs_mixed_strike",
       "mosquito_vs_mosquito",
+      "mosquito_warp_waves",
       "bomber_vs_bomber",
       "mixed_strike_vs_mixed_strike",
       "fleet_vs_fleet",
@@ -184,5 +189,75 @@ describe("rework presets", () => {
       expect(pool.allocate(ship.turrets.length)).not.toBeNull();
     }
     expect(pool.activeCount).toBe(498);
+  });
+
+  it("mosquito_warp_waves fires deterministic reinforcement waves at 60/120/180/240s totaling 1400 ships", () => {
+    const preset = getReworkPreset("mosquito_warp_waves");
+    expect(preset.reinforcements).toBeDefined();
+    const initial = assembleReworkPreset("mosquito_warp_waves", 42);
+    const seenIds = new Set(initial.map((s) => s.id));
+    expect(seenIds.size).toBe(600);
+
+    // Non-boundary intervals produce nothing
+    expect(reinforcementsDue(preset, 42, 0, 59.99)).toHaveLength(0);
+    expect(reinforcementsDue(preset, 42, 60, 60.5)).toHaveLength(0);
+    expect(reinforcementsDue(preset, 42, 240, 300)).toHaveLength(0);
+
+    let totalReinforcements = 0;
+    for (const t of [60, 120, 180, 240]) {
+      const waveA = reinforcementsDue(preset, 42, t - 0.1, t);
+      const waveB = reinforcementsDue(preset, 42, t - 0.1, t);
+      expect(waveA).toHaveLength(200);
+      // Team 0 strictly before team 1
+      expect(waveA.slice(0, 100).every((s) => s.team === 0)).toBe(true);
+      expect(waveA.slice(100).every((s) => s.team === 1)).toBe(true);
+      // Deterministic across repeated calls
+      expect(waveA.map((s) => [s.id, s.pos[0], s.pos[1], s.heading])).toEqual(
+        waveB.map((s) => [s.id, s.pos[0], s.pos[1], s.heading]),
+      );
+      // Duplicate call at same boundary after crossing fires nothing
+      expect(reinforcementsDue(preset, 42, t, t + 0.1)).toHaveLength(0);
+
+      for (const ship of waveA) {
+        expect(seenIds.has(ship.id)).toBe(false);
+        seenIds.add(ship.id);
+        expect(Math.hypot(ship.pos[0], ship.pos[1]) + ship.size).toBeLessThan(DEFAULT_ARENA_RADIUS);
+      }
+      totalReinforcements += waveA.length;
+    }
+
+    expect(totalReinforcements).toBe(800);
+    expect(initial.length + totalReinforcements).toBe(1400);
+    expect(initial.length + totalReinforcements).toBeLessThanOrEqual(MAX_WORKER_SHIPS);
+  });
+
+  it("defers team victory while reinforcements remain pending and still allows timeout", () => {
+    const sim = new ClientCombatSimulation("empty_void");
+    const ships = assembleReworkPreset("mosquito_vs_mosquito", 42);
+    const blue = ships.find((s) => s.team === 0)!;
+    sim.addShip(blue);
+    let pending = true;
+    sim.hasPendingReinforcements = () => pending;
+
+    sim.timeElapsed = 10;
+    sim.update(FIXED_STEP);
+    expect(sim.winner).toBeNull();
+
+    // Timeout stalemate is still allowed at 300s even if reinforcements remain pending
+    sim.timeElapsed = 300;
+    sim.update(FIXED_STEP);
+    expect(sim.winner).toBe(-1);
+
+    // Once reinforcements finish, a surviving side wins immediately
+    const sim2 = new ClientCombatSimulation("empty_void");
+    const freshBlue = assembleReworkPreset("mosquito_vs_mosquito", 42).find((s) => s.team === 0)!;
+    sim2.addShip(freshBlue);
+    sim2.hasPendingReinforcements = () => pending;
+    sim2.timeElapsed = 10;
+    sim2.update(FIXED_STEP);
+    expect(sim2.winner).toBeNull();
+    pending = false;
+    sim2.update(FIXED_STEP);
+    expect(sim2.winner).toBe(0);
   });
 });

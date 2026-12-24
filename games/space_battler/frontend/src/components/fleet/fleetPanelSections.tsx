@@ -614,6 +614,7 @@ export function renderFleetBuilderFooter({
     alien_vs_20_bombers: "Alien Giant vs 20 Torpedo Bombers (7000u)",
     alien_vs_mixed_strike: "Alien Giant vs Mixed Strike (28 Bombers + 150 Mosquitoes)",
     mosquito_vs_mosquito: "50 Mosquitoes vs 50 Mosquitoes (7000u)",
+    mosquito_warp_waves: "300v300 Mosquito Warp Waves (+4x100/side, 1400 total)",
     bomber_vs_bomber: "20 Torpedo Bombers vs 20 Torpedo Bombers (7000u)",
     mixed_strike_vs_mixed_strike: "Mixed Strike vs Mixed Strike (50M + 14B)",
     fleet_vs_fleet: "Fleet vs Fleet (Human Giant + 50M + 14B vs Alien Giant + 50M + 14B)",

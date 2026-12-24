@@ -240,6 +240,7 @@ export class ClientCombatSimulation {
   onShipDestroyed?: (ship: ShipState) => void;
   onVictory?: (winnerTeam: number) => void;
   onAudioEvent?: (event: CombatAudioEvent) => void;
+  hasPendingReinforcements?: () => boolean;
   // Bounded pending cues remain available when a consumer attaches after fleet creation.
   audioEvents: CombatAudioEvent[] = [];
   observer?: CombatObserver;
@@ -861,49 +862,51 @@ export class ClientCombatSimulation {
 
   private updateWinnerState(): void {
     if (this.winner === null && this.timeElapsed > 1.0) {
-      let blueAlive = false;
-      let redAlive = false;
-      let blueDecisive = 0;
-      let redDecisive = 0;
-      for (const s of this.ships) {
-        if (!s.isAlive) continue;
-        if (s.team === 0) {
-          blueAlive = true;
-          if (isDecisiveHull(s.hullClass)) blueDecisive++;
-        } else if (s.team === 1) {
-          redAlive = true;
-          if (isDecisiveHull(s.hullClass)) redDecisive++;
+      if (!(this.hasPendingReinforcements?.() ?? false)) {
+        let blueAlive = false;
+        let redAlive = false;
+        let blueDecisive = 0;
+        let redDecisive = 0;
+        for (const s of this.ships) {
+          if (!s.isAlive) continue;
+          if (s.team === 0) {
+            blueAlive = true;
+            if (isDecisiveHull(s.hullClass)) blueDecisive++;
+          } else if (s.team === 1) {
+            redAlive = true;
+            if (isDecisiveHull(s.hullClass)) redDecisive++;
+          }
         }
-      }
-      if (blueDecisive === 0 && redDecisive > 0) {
-        this.winner = 1;
-        this.winnerDeclaredTime = this.timeElapsed;
-        this.addCombatLog(
-          blueAlive
-            ? "Alien fleet neutralized all Terran combat vessels!"
-            : "Alien fleet destroyed all Terran vessels!",
-          1,
-          "critical",
-        );
-      } else if (redDecisive === 0 && blueDecisive > 0) {
-        this.winner = 0;
-        this.winnerDeclaredTime = this.timeElapsed;
-        this.addCombatLog(
-          redAlive
-            ? "Terran fleet neutralized all Alien combat vessels!"
-            : "Terran fleet achieved complete tactical victory!",
-          0,
-          "critical",
-        );
-      } else if (blueDecisive === 0 && redDecisive === 0) {
-        if (!blueAlive && redAlive) {
+        if (blueDecisive === 0 && redDecisive > 0) {
           this.winner = 1;
           this.winnerDeclaredTime = this.timeElapsed;
-          this.addCombatLog("Alien fleet destroyed all Terran vessels!", 1, "critical");
-        } else if (!redAlive && blueAlive) {
+          this.addCombatLog(
+            blueAlive
+              ? "Alien fleet neutralized all Terran combat vessels!"
+              : "Alien fleet destroyed all Terran vessels!",
+            1,
+            "critical",
+          );
+        } else if (redDecisive === 0 && blueDecisive > 0) {
           this.winner = 0;
           this.winnerDeclaredTime = this.timeElapsed;
-          this.addCombatLog("Terran fleet achieved complete tactical victory!", 0, "critical");
+          this.addCombatLog(
+            redAlive
+              ? "Terran fleet neutralized all Alien combat vessels!"
+              : "Terran fleet achieved complete tactical victory!",
+            0,
+            "critical",
+          );
+        } else if (blueDecisive === 0 && redDecisive === 0) {
+          if (!blueAlive && redAlive) {
+            this.winner = 1;
+            this.winnerDeclaredTime = this.timeElapsed;
+            this.addCombatLog("Alien fleet destroyed all Terran vessels!", 1, "critical");
+          } else if (!redAlive && blueAlive) {
+            this.winner = 0;
+            this.winnerDeclaredTime = this.timeElapsed;
+            this.addCombatLog("Terran fleet achieved complete tactical victory!", 0, "critical");
+          }
         }
       }
       if (this.timeElapsed >= 300.0 && this.winner === null) {

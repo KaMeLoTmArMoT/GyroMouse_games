@@ -7,10 +7,13 @@ import {
   type ReworkPresetId,
   assembleReworkPreset,
   assembleReworkStressScenario,
+  getReworkPreset,
+  reinforcementsDue,
 } from "../src/engine/reworkPresets";
 import { ClientCombatSimulation } from "../src/engine/simulation";
 import {
   createSimulationSnapshotBuffer,
+  MAX_WORKER_PROJECTILES,
   packSimulationSnapshot,
 } from "../src/engine/simulationWorkerProtocol";
 
@@ -51,6 +54,9 @@ interface PresetRunResult {
   maxSwing: number;
   comebackDepth: number;
   lateDecisionPct: number;
+  reinforcementsSpawned?: number;
+  maxProjectiles?: number;
+  hitProjectileCap?: boolean;
 }
 
 interface RollupRow {
@@ -215,20 +221,38 @@ function computeTension(
 function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): PresetRunResult {
   configureArena(DEFAULT_ARENA_RADIUS);
   const sim = new ClientCombatSimulation("empty_void");
+  const presetConfig = getReworkPreset(preset);
+  const reinforcements = presetConfig.reinforcements;
+  const maxWaveTime = reinforcements ? reinforcements.waves * reinforcements.intervalS : 0;
+  if (reinforcements) {
+    sim.hasPendingReinforcements = () => sim.timeElapsed < maxWaveTime;
+  }
   const ships = assembleReworkPreset(preset, seed);
   for (const ship of ships) {
     if (!sim.addShip(ship)) throw new Error(`Failed to add ship ${ship.id}`);
   }
 
   const maxTicks = Math.round(maxTime / FIXED_STEP);
-  const atkTotal = ships.filter((s) => s.team === 1).length;
-  let team0Alive = 1;
-  let team1Alive = atkTotal;
+  const scheduledReinforcementsPerSide = reinforcements
+    ? reinforcements.waves * reinforcements.perSide
+    : 0;
+  const atkTotal = ships.filter((s) => s.team === 1).length + scheduledReinforcementsPerSide;
+  let team0Alive = ships.filter((s) => s.team === 0).length;
+  let team1Alive = ships.filter((s) => s.team === 1).length;
+  let reinforcementsSpawned = 0;
+  let maxProjectiles = 0;
   const shares: number[] = [];
   const sampleTimes: number[] = [];
 
   for (let tick = 0; tick < maxTicks; tick++) {
+    const prevTimeS = sim.timeElapsed;
     sim.update(FIXED_STEP);
+    const due = reinforcementsDue(presetConfig, seed, prevTimeS, sim.timeElapsed);
+    for (const ship of due) {
+      if (!sim.addShip(ship)) throw new Error(`Failed to add reinforcement ${ship.id}`);
+      reinforcementsSpawned++;
+    }
+    if (sim.projectiles.length > maxProjectiles) maxProjectiles = sim.projectiles.length;
     team0Alive = 0;
     team1Alive = 0;
     let hp0 = 0;
@@ -248,13 +272,15 @@ function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): Prese
       shares.push(hp0 / (hp0 + hp1));
       sampleTimes.push(sim.timeElapsed);
     }
-    if (team0Alive === 0 || team1Alive === 0) break;
+    const wavesPending = reinforcements !== undefined && sim.timeElapsed < maxWaveTime;
+    if (!wavesPending && (team0Alive === 0 || team1Alive === 0)) break;
   }
 
   const def = sim.ships.find((s) => s.team === 0 && !s.isDebris);
   const defAlive = Boolean(def?.isAlive);
   const isMirroredSwarm =
     preset === "mosquito_vs_mosquito" ||
+    preset === "mosquito_warp_waves" ||
     preset === "bomber_vs_bomber" ||
     preset === "mixed_strike_vs_mixed_strike";
   const isFleetVsFleet = preset === "giant_vs_giant" || preset === "fleet_vs_fleet";
@@ -291,6 +317,9 @@ function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): Prese
     atkAlive: team1Alive,
     atkTotal,
     ...tension,
+    ...(reinforcements ? { reinforcementsSpawned } : {}),
+    maxProjectiles,
+    hitProjectileCap: maxProjectiles >= MAX_WORKER_PROJECTILES,
   };
 }
 
@@ -304,6 +333,7 @@ function buildRollup(runs: PresetRunResult[]): RollupRow[] {
       group: "Mirrored Strike",
       match: (p) =>
         p === "mosquito_vs_mosquito" ||
+        p === "mosquito_warp_waves" ||
         p === "bomber_vs_bomber" ||
         p === "mixed_strike_vs_mixed_strike",
     },

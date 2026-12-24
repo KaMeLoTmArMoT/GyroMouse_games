@@ -1,4 +1,5 @@
 import type { ShipState } from "../types/combat";
+import { ARENA_RADIUS } from "./arenaBoundary";
 import {
   createAlienNoseSniperGiant,
   createHumanBroadsideGiant,
@@ -17,12 +18,25 @@ export const REWORK_PRESETS = [
   "alien_vs_20_bombers",
   "alien_vs_mixed_strike",
   "mosquito_vs_mosquito",
+  "mosquito_warp_waves",
   "bomber_vs_bomber",
   "mixed_strike_vs_mixed_strike",
   "fleet_vs_fleet",
 ] as const;
 
 export type ReworkPresetId = (typeof REWORK_PRESETS)[number];
+
+export interface ReworkReinforcements {
+  intervalS: number;
+  waves: number;
+  perSide: number;
+  spawn: (wave: number, team: 0 | 1, seed: number) => ShipState[];
+}
+
+export interface ReworkPreset {
+  id: ReworkPresetId;
+  reinforcements?: ReworkReinforcements;
+}
 
 function spawnMosquitoRings(
   ships: ShipState[],
@@ -139,6 +153,69 @@ function createRng(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function hashSeed(seed: number, wave: number, team: number): number {
+  let h = seed >>> 0;
+  h = Math.imul(h ^ (wave >>> 0), 0x9e3779b1) >>> 0;
+  h = Math.imul(h ^ (team >>> 0), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0xc2b2ae35) >>> 0;
+  return (h ^ (h >>> 13)) >>> 0;
+}
+
+const MOSQUITO_WARP_WAVES_PER_SIDE = 100;
+const MOSQUITO_WARP_WAVES_COUNT = 4;
+const MOSQUITO_WARP_WAVES_INTERVAL_S = 60;
+
+function spawnMosquitoEdgeWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
+  const rng = createRng(hashSeed(seed, wave, team));
+  const baseAngle = team === 0 ? Math.PI : 0;
+  const maxRadius = Math.max(400, ARENA_RADIUS - 220);
+  const ships: ShipState[] = [];
+  for (let i = 0; i < MOSQUITO_WARP_WAVES_PER_SIDE; i++) {
+    const angle = baseAngle + (rng() - 0.5) * 0.55;
+    const radius = Math.max(200, maxRadius - rng() * 180);
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+    const heading = Math.atan2(-y, -x);
+    ships.push(createMosquito(team, [x, y], heading, `w${wave}_t${team}_${i}`, i % 2 === 0));
+  }
+  return ships;
+}
+
+const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
+  mosquito_warp_waves: {
+    id: "mosquito_warp_waves",
+    reinforcements: {
+      intervalS: MOSQUITO_WARP_WAVES_INTERVAL_S,
+      waves: MOSQUITO_WARP_WAVES_COUNT,
+      perSide: MOSQUITO_WARP_WAVES_PER_SIDE,
+      spawn: spawnMosquitoEdgeWave,
+    },
+  },
+};
+
+export function getReworkPreset(id: ReworkPresetId): ReworkPreset {
+  return REWORK_PRESET_CONFIGS[id] ?? { id };
+}
+
+export function reinforcementsDue(
+  preset: ReworkPreset | undefined,
+  seed: number,
+  prevTimeS: number,
+  nextTimeS: number,
+): ShipState[] {
+  const reinforcements = preset?.reinforcements;
+  if (!reinforcements || nextTimeS <= prevTimeS) return [];
+  const spawned: ShipState[] = [];
+  for (let wave = 1; wave <= reinforcements.waves; wave++) {
+    const t = wave * reinforcements.intervalS;
+    if (prevTimeS < t && nextTimeS >= t) {
+      spawned.push(...reinforcements.spawn(wave, 0, seed));
+      spawned.push(...reinforcements.spawn(wave, 1, seed));
+    }
+  }
+  return spawned;
 }
 
 export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipState[] {
@@ -292,6 +369,23 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
         50,
         5,
         1000,
+        120,
+        110,
+        24,
+        rng,
+        (team, pos, heading, i) =>
+          createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+      );
+      return ships;
+    }
+
+    case "mosquito_warp_waves": {
+      const ships: ShipState[] = [];
+      spawnMirroredGrid(
+        ships,
+        300,
+        15,
+        1400,
         120,
         110,
         24,
