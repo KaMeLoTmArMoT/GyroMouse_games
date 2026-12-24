@@ -110,7 +110,7 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
     case "giant_vs_mixed_strike": {
       const ships: ShipState[] = [createHumanBroadsideGiant(0, [0, 0], 0, "human_giant_0")];
       const mosquitoes = 150;
-      const bombers = 26;
+      const bombers = 28;
 
       // Mosquitoes on inner/flanking rings (~1500–2100u).
       const mosqRings = 3;

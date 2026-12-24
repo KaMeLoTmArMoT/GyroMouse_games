@@ -151,7 +151,7 @@ describe("fleet builder matchups", () => {
       { id: "rework:giant_vs_100_mosquitoes", blueCount: 1, redCount: 100 },
       { id: "rework:giant_vs_200_mosquitoes", blueCount: 1, redCount: 200 },
       { id: "rework:giant_vs_20_bombers", blueCount: 1, redCount: 20 },
-      { id: "rework:giant_vs_mixed_strike", blueCount: 1, redCount: 176 },
+      { id: "rework:giant_vs_mixed_strike", blueCount: 1, redCount: 178 },
     ];
 
     for (const testCase of cases) {
