@@ -1061,7 +1061,7 @@ describe("tactical maneuvers", () => {
     expect(fighters.every((f) => f.fighterPhase === "attack")).toBe(true);
   });
 
-  it.each([16, 20])("launches %i craft as three bounded echelons 102 frames apart", (count) => {
+  it.each([16, 20])("launches %i craft as three bounded echelons in one parallel wave", (count) => {
     for (const team of [0, 1]) {
       const fighters = fleet(Array<HullClass>(count).fill("strike_craft"), team, team ? 800 : -800);
       for (const fighter of fighters) {
@@ -1072,28 +1072,26 @@ describe("tactical maneuvers", () => {
       target.turrets = [];
       const sim = simulate([...fighters, target]);
       const launches = new Map<number, number>();
-      for (let frame = 0; frame <= 204; frame++) {
+      for (let frame = 0; frame <= 30; frame++) {
         sim.update(1 / 60);
         for (const fighter of fighters) {
           const index = fighter.wingIndex ?? -1;
           if (fighter.fighterPhase === "attack" && !launches.has(index)) launches.set(index, frame);
         }
-        expect(fighters.filter((fighter) => fighter.fighterPhase === "attack")).toHaveLength(
-          frame < 102 ? (count === 16 ? 6 : 7) : frame < 204 ? (count === 16 ? 11 : 14) : count,
-        );
+        expect(fighters.filter((fighter) => fighter.fighterPhase === "attack")).toHaveLength(count);
       }
-      expect([...launches.values()]).toEqual([0, 102, 204]);
+      expect([...launches.values()]).toEqual([0, 0, 0]);
       expect(
-        [...launches.keys()].map(
-          (index) => fighters.filter((fighter) => fighter.wingIndex === index).length,
-        ),
+        [...launches.keys()]
+          .sort((a, b) => a - b)
+          .map((index) => fighters.filter((fighter) => fighter.wingIndex === index).length),
       ).toEqual(count === 16 ? [6, 5, 5] : [7, 7, 6]);
       expect(fighters.every((fighter) => fighter.navigationTargetId === target.id)).toBe(true);
     }
   });
 
   it("keeps independent echelons staggered when they complete and rejoin on the same frame", () => {
-    const fighters = fleet(Array<HullClass>(15).fill("strike_craft"), 0, -800);
+    const fighters = fleet(Array<HullClass>(22).fill("strike_craft"), 0, -800);
     for (const fighter of fighters) {
       stationary(fighter);
       fighter.turrets[0].cooldownTimer = 100;
@@ -1101,13 +1099,13 @@ describe("tactical maneuvers", () => {
     const target = stationary(ship("battleship", 1, [1000, 0]));
     target.turrets = [];
     const sim = simulate([...fighters, target]);
-    advance(sim, 205 / 60);
+    advance(sim, 31 / 60);
     expect(fighters.every((fighter) => fighter.fighterPhase === "attack")).toBe(true);
     for (const fighter of fighters) fighter.lastMissionShotTime = sim.timeElapsed;
     sim.update(1 / 60);
     expect(fighters.every((fighter) => fighter.fighterPhase === "egress")).toBe(true);
     const launches = new Map<number, number>();
-    for (let frame = 0; frame < 60 * 12 && launches.size < 3; frame++) {
+    for (let frame = 0; frame < 60 * 12 && launches.size < 4; frame++) {
       sim.update(1 / 60);
       for (const fighter of fighters) {
         const index = fighter.wingIndex ?? -1;
@@ -1115,9 +1113,10 @@ describe("tactical maneuvers", () => {
       }
     }
     const frames = [...launches.values()];
-    expect(frames).toHaveLength(3);
-    expect(frames[1] - frames[0]).toBe(102);
-    expect(frames[2] - frames[1]).toBe(102);
+    expect(frames).toHaveLength(4);
+    expect(frames[1] - frames[0]).toBe(0);
+    expect(frames[2] - frames[1]).toBe(0);
+    expect(frames[3] - frames[2]).toBe(30);
   });
 
   it("keeps distant ingress outside the six-second engagement timeout", () => {

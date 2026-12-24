@@ -744,7 +744,7 @@ describe("echelon visuals", () => {
       [1, 2, 5],
       [2, 1, 4],
     ]);
-    expect(wings.slice(0, 2).map((wing) => wing.phase)).toEqual(["attack", "staging"]);
+    expect(wings.slice(0, 2).map((wing) => wing.phase)).toEqual(["attack", "attack"]);
     expect(wings.every((wing) => wing.targetId === target.id)).toBe(true);
     (wings[0].members as string[]).length = 0;
     expect(sim.getFighterWingVisuals()[0].members).toHaveLength(5);
