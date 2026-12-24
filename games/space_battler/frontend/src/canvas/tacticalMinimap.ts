@@ -59,9 +59,9 @@ export function panCameraToWorldPoint(
 }
 
 export function minimapShipRadius(hullClass: HullClass): number {
-  if (hullClass === "strike_craft") return 1.2;
-  if (isCapitalShip({ hullClass })) return 3.2;
-  return 2;
+  if (hullClass === "strike_craft") return 0.8;
+  if (isCapitalShip({ hullClass })) return 2.2;
+  return 1.4;
 }
 
 export function minimapShipColor(ship: Pick<ShipState, "team" | "isDebris">): string {

@@ -864,10 +864,10 @@ describe("tactical minimap", () => {
   });
 
   it("scales ship dot radius and color by hull class and allegiance", () => {
-    expect(minimapShipRadius("strike_craft")).toBe(1.2);
-    expect(minimapShipRadius("corvette")).toBe(2);
-    expect(minimapShipRadius("cruiser")).toBe(3.2);
-    expect(minimapShipRadius("dreadnought")).toBe(3.2);
+    expect(minimapShipRadius("strike_craft")).toBe(0.8);
+    expect(minimapShipRadius("corvette")).toBe(1.4);
+    expect(minimapShipRadius("cruiser")).toBe(2.2);
+    expect(minimapShipRadius("dreadnought")).toBe(2.2);
     expect(minimapShipColor({ team: 0, isDebris: false })).toBe("#38bdf8");
     expect(minimapShipColor({ team: 1, isDebris: false })).toBe("#f87171");
     expect(minimapShipColor({ team: 0, isDebris: true })).toBe("#64748b");

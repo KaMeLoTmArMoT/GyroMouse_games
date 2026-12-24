@@ -1,7 +1,7 @@
 // Tactical grid, echelon indicators, radiation interference/warnings, and trajectory overlays.
 
 import { ARENA_HARD_PULL_RADIUS, ARENA_RADIUS } from "../engine/flightControl";
-import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
+import { isCapitalShip, shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import { type FighterWingVisual, WING_WAVE_DELAY } from "../engine/simulation";
 import type { IntelView, ShipState } from "../types/combat";
 import type { TacticalPresentationState } from "./simulationPresenter";
@@ -404,7 +404,7 @@ export function drawTacticalTrajectory(
 
   // 2. Extrapolated Billiards-Style Trajectory Course Vector
   if (speed > 3) {
-    const horizon = 2.5;
+    const horizon = isCapitalShip(ship) ? 8 : 2.5;
     const predX = ship.pos[0] + ship.velocity[0] * horizon;
     const predY = ship.pos[1] + ship.velocity[1] * horizon;
 

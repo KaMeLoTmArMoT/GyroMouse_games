@@ -755,7 +755,7 @@ export function capitalIntent(
         ? (gun?.weapon.range ?? 0) * 0.85
         : 0,
       broadsideGiant ? maxOffensiveRange * 0.9 : 0,
-      noseSniperGiant ? sniperRange * 0.85 : 0,
+      noseSniperGiant ? sniperRange * 0.95 : 0,
     );
     const threshold = doctrine.standoffThreshold;
     standoffThreshold = broadsideGiant

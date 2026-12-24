@@ -420,8 +420,10 @@ export class FighterMissionSystem {
           phase: "staging",
           phaseStarted: this.context.timeElapsed,
           launchAt:
-            this.context.timeElapsed +
-            Math.floor(i / PARALLEL_WINGS_PER_WAVE) * WING_WAVE_DELAY,
+            this.context.timeElapsed <= 0.1
+              ? this.context.timeElapsed
+              : this.context.timeElapsed +
+                Math.floor(i / PARALLEL_WINGS_PER_WAVE) * WING_WAVE_DELAY,
           targetId: null,
           heading: members[0].heading,
           rally: [...members[0].pos],
@@ -643,7 +645,7 @@ export class FighterMissionSystem {
         wing.phase = "staging";
         wing.phaseStarted = timeElapsed;
         wing.launchAt =
-          target?.hullClass === "scout"
+          target?.hullClass === "scout" || (!wing.hasLaunched && timeElapsed <= 0.1)
             ? timeElapsed
             : timeElapsed + Math.floor(groupIndex / PARALLEL_WINGS_PER_WAVE) * WING_WAVE_DELAY;
         wing.assembledAt = undefined;
@@ -836,9 +838,10 @@ export class FighterMissionSystem {
         }
       }
       // Launch up to PARALLEL_WINGS_PER_WAVE wings per tier while keeping waves staggered.
+      const initialLaunch = !wing.hasLaunched && timeElapsed <= 0.1;
       const lastGroupLaunch = groupState.lastLaunch;
       const groupReadyAt =
-        groupState.launchesInWave < PARALLEL_WINGS_PER_WAVE
+        initialLaunch || groupState.launchesInWave < PARALLEL_WINGS_PER_WAVE
           ? lastGroupLaunch
           : lastGroupLaunch + WING_WAVE_DELAY;
       if (
