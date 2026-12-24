@@ -948,7 +948,6 @@ export function acquireMountTarget(
   const muzzle: Vector2 = [muzzleX, muzzleY];
   const weapon = turret.weapon;
   const rangeSq = weapon.range * weapon.range;
-  const isMosquito = ship.hullModel === "mosquito";
   const lifetime = projectileLifetime(weapon);
   const [minArc, maxArc] = turret.baseArc;
   const circular = maxArc - minArc >= Math.PI * 2 - 1e-6;
@@ -1050,13 +1049,10 @@ export function acquireMountTarget(
         const ty = existingTarget.pos[1];
         const dxMuzzle = tx - muzzleX;
         const dyMuzzle = ty - muzzleY;
-        const surfRadius = isMosquito
-          ? directionalSurfaceRadius(existingTarget, dxMuzzle, dyMuzzle)
-          : 0;
+        const surfRadius = directionalSurfaceRadius(existingTarget, dxMuzzle, dyMuzzle);
         const effectiveRange = weapon.range + surfRadius;
         if (
-          dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle <=
-            (isMosquito ? effectiveRange * effectiveRange : rangeSq) &&
+          dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle <= effectiveRange * effectiveRange &&
           inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq)
         ) {
           const role =
@@ -1161,9 +1157,9 @@ export function acquireMountTarget(
       const dxMuzzle = tx - muzzleX;
       const dyMuzzle = ty - muzzleY;
       const distSq = dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle;
-      const surfRadius = isMosquito ? directionalSurfaceRadius(enemy, dxMuzzle, dyMuzzle) : 0;
+      const surfRadius = directionalSurfaceRadius(enemy, dxMuzzle, dyMuzzle);
       const effectiveRange = weapon.range + surfRadius;
-      if (distSq > (isMosquito ? effectiveRange * effectiveRange : rangeSq)) continue;
+      if (distSq > effectiveRange * effectiveRange) continue;
       if (!inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq))
         continue;
       if (guided) {
@@ -1284,13 +1280,9 @@ export function acquireMountTarget(
       }
       const dxMuzzle = tx - muzzleX;
       const dyMuzzle = ty - muzzleY;
-      const surfRadius = isMosquito ? directionalSurfaceRadius(enemy, dxMuzzle, dyMuzzle) : 0;
+      const surfRadius = directionalSurfaceRadius(enemy, dxMuzzle, dyMuzzle);
       const effectiveRange = weapon.range + surfRadius;
-      if (
-        dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle >
-        (isMosquito ? effectiveRange * effectiveRange : rangeSq)
-      )
-        continue;
+      if (dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle > effectiveRange * effectiveRange) continue;
       if (!inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq))
         continue;
       if (guided) {
