@@ -302,7 +302,6 @@ export function createHumanBroadsideGiant(
     turretCount: turrets.length,
     cost: 18000,
     isAlive: true,
-    broadsideSide: 1,
   };
   initShipDamageModel(ship, 8, DEFAULT_NOSE_THRESHOLD, DEFAULT_STERN_THRESHOLD);
   return ship;

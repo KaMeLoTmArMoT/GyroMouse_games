@@ -30,6 +30,15 @@ import { dispatchWorkerPresentationEvents } from "./workerPresentationEvents";
 
 export { clampCameraPitch, pitchVerticalScale, screenToWorldPoint };
 
+const RANGE_LEGEND_ITEMS = [
+  { label: "PD", color: "#f59e0b" },
+  { label: "Rail", color: "#38bdf8" },
+  { label: "Beam", color: "#e879f9" },
+  { label: "Plasma", color: "#34d399" },
+  { label: "Torp", color: "#fb7185" },
+  { label: "Shield", color: "#67e8f9" },
+] as const;
+
 interface TacticalCanvasProps {
   sim: ClientCombatSimulation;
   // Optional caller-owned transport. With a client, sim supplies only map/crew
@@ -522,6 +531,22 @@ export function TacticalCanvas({
         onDoubleClick={(e) => e.stopPropagation()}
         className="absolute bottom-3 left-3 w-[176px] h-[176px] rounded-lg border border-zinc-800/90 bg-zinc-950/85 backdrop-blur-sm shadow-lg touch-none cursor-crosshair"
       />
+      <div
+        aria-label="Weapon range legend"
+        onMouseDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        className="absolute bottom-3 right-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 max-w-[220px] rounded-lg border border-zinc-800/90 bg-zinc-950/85 backdrop-blur-sm shadow-lg px-2.5 py-2 text-[10px] font-mono text-zinc-300 pointer-events-auto"
+      >
+        {RANGE_LEGEND_ITEMS.map((item) => (
+          <span key={item.label} className="inline-flex items-center gap-1 whitespace-nowrap">
+            <span
+              className="h-1.5 w-1.5 rounded-full shrink-0"
+              style={{ backgroundColor: item.color }}
+            />
+            {item.label}
+          </span>
+        ))}
+      </div>
       {pitchDeg < 89.5 && (
         <button
           type="button"

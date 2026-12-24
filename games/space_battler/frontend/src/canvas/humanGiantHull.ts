@@ -1,5 +1,5 @@
 // High-detail Canvas 2D hull renderer for the Human Broadside Giant ("Obereg").
-// Design reference: human_v2_heavy_slab (Heavy Slab Brutalist).
+// Design reference: human_v2_heavy_slab (Stepped Heavy Slab Brutalist Battleship).
 // Local coordinates: +X bow-right, -X stern-left, center (0, 0), reference size = 400.
 // Hitbox envelope: rx = 0.82 * size (328 u), ry = 0.42 * size (168 u).
 // Hardpoints: 16 port + 16 stbd railguns at y = ±120, x = -225..+225;
@@ -37,10 +37,12 @@ function mixRgb(a: Rgb, b: Rgb, t: number): Rgb {
 interface Palette {
   primary: Rgb;
   accent: Rgb;
+  steelTop: string;
   steelHi: string;
   steelMid: string;
   steelLo: string;
   steelDeep: string;
+  baySteel: string;
   slabLight: string;
   slabDark: string;
   trench: string;
@@ -51,9 +53,9 @@ interface Palette {
   bevelLo: string;
   rivet: string;
   amber: string;
-  amberDark: string;
   amberPip: string;
   glowBright: string;
+  warmMetal: string;
 }
 
 function buildPalette(primaryColor: string, darkColor: string, accentColor: string): Palette {
@@ -61,40 +63,39 @@ function buildPalette(primaryColor: string, darkColor: string, accentColor: stri
   const dark = parseHex(darkColor);
   const accent = parseHex(accentColor);
 
-  // Neutral-warm heavy brutalist gunmetal / weathered steel tinted slightly by darkColor.
-  const gunHi: Rgb = [104, 108, 114];
-  const gunMid: Rgb = [70, 74, 80];
+  // Weathered heavy brutalist gunmetal / cast steel matching human_v2_heavy_slab.
+  const gunTop: Rgb = [122, 125, 130];
+  const gunHi: Rgb = [98, 102, 108];
+  const gunMid: Rgb = [68, 72, 78];
   const gunLo: Rgb = [46, 50, 56];
-  const gunDeep: Rgb = [30, 33, 38];
-  const black: Rgb = [6, 8, 12];
-  const white: Rgb = [235, 240, 248];
-  const amber: Rgb = [217, 134, 24];
-  const amberDark: Rgb = [146, 84, 12];
-
-  const baseMid = mixRgb(gunMid, dark, 0.22);
-  const baseLo = mixRgb(gunLo, dark, 0.24);
-  const baseDeep = mixRgb(gunDeep, dark, 0.26);
+  const gunDeep: Rgb = [30, 33, 39];
+  const warm: Rgb = [92, 82, 72];
+  const black: Rgb = [5, 7, 11];
+  const white: Rgb = [238, 242, 248];
+  const amber: Rgb = [224, 142, 28];
 
   return {
     primary,
     accent,
-    steelHi: rgba(mixRgb(gunHi, dark, 0.14), 1),
-    steelMid: rgba(baseMid, 1),
-    steelLo: rgba(baseLo, 1),
-    steelDeep: rgba(baseDeep, 1),
-    slabLight: rgba(mixRgb(gunHi, white, 0.12), 0.2),
-    slabDark: rgba(black, 0.34),
-    trench: rgba(mixRgb(gunDeep, black, 0.42), 1),
-    abyss: rgba(mixRgb(gunDeep, black, 0.72), 1),
-    seam: rgba(black, 0.78),
-    bevelHi: rgba(mixRgb(gunHi, white, 0.52), 0.48),
-    bevelSoft: rgba(mixRgb(gunHi, white, 0.34), 0.26),
-    bevelLo: rgba(black, 0.82),
-    rivet: rgba(mixRgb(gunHi, white, 0.4), 0.34),
-    amber: rgba(amber, 0.9),
-    amberDark: rgba(amberDark, 0.85),
-    amberPip: rgba([245, 166, 35], 0.95),
-    glowBright: rgba(mixRgb(primary, white, 0.82), 1),
+    steelTop: rgba(mixRgb(gunTop, dark, 0.08), 1),
+    steelHi: rgba(mixRgb(gunHi, dark, 0.12), 1),
+    steelMid: rgba(mixRgb(gunMid, dark, 0.18), 1),
+    steelLo: rgba(mixRgb(gunLo, dark, 0.22), 1),
+    steelDeep: rgba(mixRgb(gunDeep, dark, 0.25), 1),
+    baySteel: rgba(mixRgb(gunDeep, black, 0.28), 1),
+    slabLight: rgba(mixRgb(gunTop, white, 0.14), 0.18),
+    slabDark: rgba(black, 0.36),
+    trench: rgba(mixRgb(gunDeep, black, 0.45), 1),
+    abyss: rgba(mixRgb(gunDeep, black, 0.78), 1),
+    seam: rgba(black, 0.84),
+    bevelHi: rgba(mixRgb(gunTop, white, 0.56), 0.52),
+    bevelSoft: rgba(mixRgb(gunHi, white, 0.36), 0.28),
+    bevelLo: rgba(black, 0.88),
+    rivet: rgba(mixRgb(gunTop, white, 0.38), 0.36),
+    amber: rgba(amber, 0.94),
+    amberPip: rgba([248, 174, 42], 0.96),
+    glowBright: rgba(mixRgb(primary, white, 0.88), 1),
+    warmMetal: rgba(warm, 0.14),
   };
 }
 
@@ -127,84 +128,6 @@ function drawSymmetricPoly(
   ctx.closePath();
 }
 
-/**
- * Heavy slab brutalist silhouette keeping all 32 railguns (x=-225..225, y=±120)
- * and all 32 PD turrets (ellipse 290×145) cleanly seated inside the 328×168 envelope.
- */
-const OUTER_UPPER: ReadonlyArray<[number, number]> = [
-  [322, -26],
-  [316, -48],
-  [288, -82],
-  [248, -126],
-  [224, -144],
-  [172, -148],
-  [-48, -148],
-  [-74, -162],
-  [-158, -162],
-  [-196, -150],
-  [-242, -134],
-  [-274, -108],
-  [-296, -92],
-  [-306, -72],
-];
-
-const BOW_RAM_UPPER: ReadonlyArray<[number, number]> = [
-  [322, -26],
-  [316, -48],
-  [288, -82],
-  [248, -126],
-  [224, -144],
-  [176, -144],
-  [160, -106],
-  [160, -56],
-  [192, -38],
-  [220, -34],
-  [220, -24],
-  [242, -28],
-  [272, -30],
-  [298, -22],
-];
-
-const AFT_SPONSON_UPPER: ReadonlyArray<[number, number]> = [
-  [-52, -110],
-  [-74, -158],
-  [-154, -158],
-  [-190, -144],
-  [-212, -108],
-  [-184, -92],
-  [-78, -92],
-];
-
-const CENTRAL_DECK_UPPER: ReadonlyArray<[number, number]> = [
-  [172, -38],
-  [148, -72],
-  [120, -82],
-  [-36, -82],
-  [-62, -104],
-  [-168, -104],
-  [-212, -88],
-  [-248, -66],
-  [-256, -44],
-];
-
-const BUNKER_TIER1_UPPER: ReadonlyArray<[number, number]> = [
-  [-2, -22],
-  [-20, -48],
-  [-66, -64],
-  [-116, -64],
-  [-142, -46],
-  [-148, -22],
-];
-
-const BUNKER_TIER2_UPPER: ReadonlyArray<[number, number]> = [
-  [-20, -16],
-  [-36, -34],
-  [-72, -42],
-  [-108, -42],
-  [-124, -28],
-  [-126, -14],
-];
-
 function drawDropShadow(
   ctx: CanvasRenderingContext2D,
   traceFn: () => void,
@@ -230,11 +153,76 @@ function drawRivets(
   pal: Palette,
 ): void {
   ctx.fillStyle = pal.rivet;
-  const r = 1.35 * u;
+  const r = 1.4 * u;
   for (const [rx, ry] of coords) {
     ctx.fillRect(rx * u - r / 2, ry * u - r / 2, r, r);
   }
 }
+
+/**
+ * Unmistakable stepped brutalist T-silhouette / heavy industrial dumbbell:
+ * - Wide stern armored wing-sponsons flaring out to y = ±170
+ * - Dramatically pinched recessed midship waist at y = ±96
+ * - Wide squared-off hammerhead armored bow block stepping out to y = ±130
+ *   with a flat squared prow face at x = +322 wrapping a recessed cyan emitter bay.
+ */
+const STERN_CORE_UPPER: ReadonlyArray<[number, number]> = [
+  [-38, -94],
+  [-38, -110],
+  [-86, -170],
+  [-176, -170],
+  [-214, -108],
+  [-246, -102],
+  [-246, -54],
+];
+
+const SPONSON_WING_UPPER: ReadonlyArray<[number, number]> = [
+  [-42, -102],
+  [-88, -169],
+  [-174, -169],
+  [-212, -106],
+  [-194, -84],
+  [-62, -84],
+];
+
+const BOW_HAMMERHEAD_UPPER: ReadonlyArray<[number, number]> = [
+  [162, -130],
+  [242, -130],
+  [272, -114],
+  [322, -46],
+  [322, -32],
+  [298, -28],
+  [268, -36],
+  [252, -32],
+  [246, -18],
+];
+
+const WAIST_DECK_UPPER: ReadonlyArray<[number, number]> = [
+  [160, -86],
+  [-46, -86],
+  [-68, -106],
+  [-192, -106],
+  [-234, -94],
+  [-242, -60],
+];
+
+const BUNKER_TIER1_UPPER: ReadonlyArray<[number, number]> = [
+  [-26, -18],
+  [-42, -46],
+  [-82, -62],
+  [-142, -62],
+  [-168, -42],
+  [-172, -18],
+];
+
+const BUNKER_TIER2_UPPER: ReadonlyArray<[number, number]> = [
+  [-46, -14],
+  [-60, -32],
+  [-92, -40],
+  [-130, -40],
+  [-146, -26],
+  [-148, -12],
+];
 
 function drawHazardStrip(
   ctx: CanvasRenderingContext2D,
@@ -259,9 +247,9 @@ function drawHazardStrip(
   ctx.fillRect(x, y, w, h);
 
   ctx.fillStyle = pal.amber;
-  const pitch = 11 * u;
-  const barW = 4.6 * u;
-  const slant = h * 0.95;
+  const pitch = 10.5 * u;
+  const barW = 4.4 * u;
+  const slant = h * 0.9;
   for (let sx = x - slant - pitch; sx < x + w + slant; sx += pitch) {
     ctx.beginPath();
     ctx.moveTo(sx, y + h);
@@ -272,29 +260,27 @@ function drawHazardStrip(
     ctx.fill();
   }
 
-  // Subtle recessed dark top/bottom shading inside hazard track
+  // Deep recessed shadow gradient inside hazard gunwale trench
   const shade = ctx.createLinearGradient(0, y, 0, y + h);
-  shade.addColorStop(0, "rgba(0,0,0,0.52)");
-  shade.addColorStop(0.28, "rgba(0,0,0,0.06)");
-  shade.addColorStop(0.75, "rgba(0,0,0,0.08)");
-  shade.addColorStop(1, "rgba(0,0,0,0.56)");
+  shade.addColorStop(0, "rgba(0,0,0,0.58)");
+  shade.addColorStop(0.28, "rgba(0,0,0,0.08)");
+  shade.addColorStop(0.75, "rgba(0,0,0,0.1)");
+  shade.addColorStop(1, "rgba(0,0,0,0.6)");
   ctx.fillStyle = shade;
   ctx.fillRect(x, y, w, h);
-
   ctx.restore();
 
-  // Crisp recessed border
   ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.6, 1.1 * u);
+  ctx.lineWidth = Math.max(0.6, 1.15 * u);
   ctx.strokeRect(x, y, w, h);
 }
 
 /**
- * Clean additive blue ion exhaust plumes exiting the four heavy stern thruster nacelles.
+ * Clean tapered blue ion exhaust plumes exiting the four heavy blocky stern nacelles.
  */
 function drawExhaustPlumes(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
-  const bellYs = [-66, -24, 24, 66];
-  const exitX = -322 * u;
+  const bellYs = [-78, -28, 28, 78];
+  const exitX = -326 * u;
 
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
@@ -302,37 +288,37 @@ function drawExhaustPlumes(ctx: CanvasRenderingContext2D, u: number, pal: Palett
   for (let i = 0; i < bellYs.length; i++) {
     const cy = bellYs[i] * u;
     const inner = i === 1 || i === 2;
-    const len = (inner ? 86 : 74) * u;
+    const len = (inner ? 88 : 78) * u;
     const hh = (inner ? 13 : 11.5) * u;
 
     // Soft outer ion bloom
     const bloom = ctx.createRadialGradient(
-      exitX - 6 * u,
+      exitX - 8 * u,
       cy,
       1 * u,
-      exitX - 20 * u,
+      exitX - 24 * u,
       cy,
-      len * 0.62,
+      len * 0.58,
     );
-    bloom.addColorStop(0, rgba(pal.primary, 0.34));
+    bloom.addColorStop(0, rgba(pal.primary, 0.36));
     bloom.addColorStop(0.45, rgba(pal.accent, 0.14));
     bloom.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = bloom;
     ctx.beginPath();
-    ctx.arc(exitX - 20 * u, cy, len * 0.62, 0, Math.PI * 2);
+    ctx.arc(exitX - 24 * u, cy, len * 0.58, 0, Math.PI * 2);
     ctx.fill();
 
-    // Tight tapered blue ion core
+    // Tight tapered ion jet
     const jet = ctx.createLinearGradient(exitX + 3 * u, cy, exitX - len, cy);
-    jet.addColorStop(0, rgba(mixRgb(pal.primary, [255, 255, 255], 0.88), 0.94));
-    jet.addColorStop(0.2, rgba(pal.primary, 0.72));
-    jet.addColorStop(0.58, rgba(pal.accent, 0.24));
+    jet.addColorStop(0, rgba(mixRgb(pal.primary, [255, 255, 255], 0.9), 0.96));
+    jet.addColorStop(0.22, rgba(pal.primary, 0.74));
+    jet.addColorStop(0.6, rgba(pal.accent, 0.24));
     jet.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = jet;
     ctx.beginPath();
-    ctx.moveTo(exitX + 2 * u, cy - hh * 0.78);
-    ctx.quadraticCurveTo(exitX - len * 0.4, cy - hh * 0.34, exitX - len, cy);
-    ctx.quadraticCurveTo(exitX - len * 0.4, cy + hh * 0.34, exitX + 2 * u, cy + hh * 0.78);
+    ctx.moveTo(exitX + 2 * u, cy - hh * 0.76);
+    ctx.quadraticCurveTo(exitX - len * 0.38, cy - hh * 0.32, exitX - len, cy);
+    ctx.quadraticCurveTo(exitX - len * 0.38, cy + hh * 0.32, exitX + 2 * u, cy + hh * 0.76);
     ctx.closePath();
     ctx.fill();
   }
@@ -341,38 +327,86 @@ function drawExhaustPlumes(ctx: CanvasRenderingContext2D, u: number, pal: Palett
 }
 
 /**
- * Quad heavy armored stern thruster nacelles with recessed feed conduits & tapered nozzle bells.
+ * Four distinct heavy blocky stern thruster housings with exposed coolant pipes,
+ * thick stepped collars, dark ribbed nozzle bells, and clear negative-space gaps.
  */
-function drawSternThrusterNacelles(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
-  const nacelles: ReadonlyArray<{ cy: number; h: number }> = [
-    { cy: -66, h: 30 },
-    { cy: -24, h: 32 },
-    { cy: 24, h: 32 },
-    { cy: 66, h: 30 },
+function drawSternThrusterPods(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
+  const pods: ReadonlyArray<{ cy: number; h: number }> = [
+    { cy: -78, h: 30 },
+    { cy: -28, h: 32 },
+    { cy: 28, h: 32 },
+    { cy: 78, h: 30 },
   ];
 
-  // Recessed dark nacelle mounting bay
-  ctx.fillStyle = pal.abyss;
-  ctx.fillRect(-308 * u, -86 * u, 28 * u, 172 * u);
+  // Recessed armored stern bulkhead spine between the inner thruster pods
+  ctx.fillStyle = pal.steelDeep;
+  ctx.strokeStyle = pal.seam;
+  ctx.lineWidth = Math.max(0.8, 1.4 * u);
+  ctx.fillRect(-260 * u, -96 * u, 24 * u, 192 * u);
+  ctx.strokeRect(-260 * u, -96 * u, 24 * u, 192 * u);
 
-  // Armored conduit pipes bridging hull to nacelles
-  for (const n of nacelles) {
-    const cy = n.cy * u;
-    ctx.strokeStyle = pal.steelLo;
-    ctx.lineWidth = Math.max(0.9, 2.2 * u);
-    for (const dy of [-7, 0, 7]) {
+  // Small central armored tail stub between the two inner pods
+  ctx.fillStyle = pal.steelLo;
+  ctx.strokeStyle = pal.seam;
+  ctx.lineWidth = Math.max(0.6, 1.1 * u);
+  ctx.fillRect(-284 * u, -8 * u, 28 * u, 16 * u);
+  ctx.strokeRect(-284 * u, -8 * u, 28 * u, 16 * u);
+  ctx.strokeStyle = pal.bevelSoft;
+  ctx.beginPath();
+  ctx.moveTo(-283 * u, -7 * u);
+  ctx.lineTo(-257 * u, -7 * u);
+  ctx.stroke();
+
+  for (const pod of pods) {
+    const cy = pod.cy * u;
+    const hh = pod.h * 0.5;
+
+    // Exposed armored coolant pipes bridging stern bulkhead into pod
+    for (const dy of [-8, 0, 8]) {
+      ctx.strokeStyle = pal.seam;
+      ctx.lineWidth = Math.max(1.4, 3.8 * u);
       ctx.beginPath();
-      ctx.moveTo(-266 * u, cy + dy * u);
-      ctx.lineTo(-288 * u, cy + dy * u);
+      ctx.moveTo(-234 * u, (pod.cy + dy * 0.72) * u);
+      ctx.lineTo(-256 * u, (pod.cy + dy) * u);
+      ctx.stroke();
+
+      ctx.strokeStyle = dy < 0 ? pal.steelHi : pal.steelMid;
+      ctx.lineWidth = Math.max(0.8, 2.0 * u);
+      ctx.beginPath();
+      ctx.moveTo(-234 * u, (pod.cy + dy * 0.72) * u);
+      ctx.lineTo(-256 * u, (pod.cy + dy) * u);
       ctx.stroke();
     }
 
-    // Nozzle bell (dark tapered cylinder with machined cooling bands)
-    const bh = n.h * 0.44 * u;
+    // Cast shadow beneath each heavy blocky pod
+    drawDropShadow(
+      ctx,
+      () => {
+        drawPolygon(
+          ctx,
+          [
+            [-252, pod.cy - hh],
+            [-304, pod.cy - hh],
+            [-309, pod.cy - hh + 5],
+            [-309, pod.cy + hh - 5],
+            [-304, pod.cy + hh],
+            [-252, pod.cy + hh],
+          ],
+          u,
+        );
+      },
+      u,
+      3.5,
+      6,
+      0.58,
+    );
+
+    // Tapered dark ribbed nozzle bell
+    const bh = pod.h * 0.42 * u;
     const bellGrad = ctx.createLinearGradient(0, cy - bh, 0, cy + bh);
     bellGrad.addColorStop(0, pal.steelHi);
-    bellGrad.addColorStop(0.32, pal.steelMid);
-    bellGrad.addColorStop(0.74, pal.steelDeep);
+    bellGrad.addColorStop(0.28, pal.steelMid);
+    bellGrad.addColorStop(0.76, pal.steelDeep);
     bellGrad.addColorStop(1, pal.abyss);
     ctx.fillStyle = bellGrad;
     ctx.strokeStyle = pal.seam;
@@ -380,179 +414,122 @@ function drawSternThrusterNacelles(ctx: CanvasRenderingContext2D, u: number, pal
     drawPolygon(
       ctx,
       [
-        [-306, n.cy - n.h * 0.38],
-        [-323, n.cy - n.h * 0.3],
-        [-323, n.cy + n.h * 0.3],
-        [-306, n.cy + n.h * 0.38],
+        [-306, pod.cy - pod.h * 0.36],
+        [-326, pod.cy - pod.h * 0.28],
+        [-326, pod.cy + pod.h * 0.28],
+        [-306, pod.cy + pod.h * 0.36],
       ],
       u,
     );
     ctx.fill();
     ctx.stroke();
 
-    // Vertical machined nozzle ribs
+    // Nozzle cooling rings
     ctx.strokeStyle = pal.seam;
-    ctx.lineWidth = Math.max(0.5, 0.9 * u);
-    for (const bx of [-312, -317]) {
+    ctx.lineWidth = Math.max(0.5, 1.0 * u);
+    for (const bx of [-313, -319]) {
       ctx.beginPath();
       ctx.moveTo(bx * u, cy - bh * 0.78);
       ctx.lineTo(bx * u, cy + bh * 0.78);
       ctx.stroke();
     }
 
-    // Glowing inner nozzle throat
-    const throat = ctx.createLinearGradient(-323 * u, cy, -310 * u, cy);
+    // Glowing cyan inner nozzle throat
+    const throat = ctx.createLinearGradient(-326 * u, cy, -311 * u, cy);
     throat.addColorStop(0, pal.glowBright);
-    throat.addColorStop(0.5, rgba(pal.primary, 0.72));
+    throat.addColorStop(0.48, rgba(pal.primary, 0.75));
     throat.addColorStop(1, rgba(pal.accent, 0));
     ctx.fillStyle = throat;
-    ctx.fillRect(-323 * u, cy - bh * 0.56, 10 * u, bh * 1.12);
+    ctx.fillRect(-326 * u, cy - bh * 0.54, 11 * u, bh * 1.08);
 
-    // Heavy armored nacelle housing slab
-    const hh = n.h * 0.5;
-    const housGrad = ctx.createLinearGradient(0, (n.cy - hh) * u, 0, (n.cy + hh) * u);
-    housGrad.addColorStop(0, pal.steelHi);
-    housGrad.addColorStop(0.28, pal.steelMid);
-    housGrad.addColorStop(0.75, pal.steelLo);
-    housGrad.addColorStop(1, pal.abyss);
-    ctx.fillStyle = housGrad;
+    // Blocky heavy armored thruster housing slab
+    const hGrad = ctx.createLinearGradient(0, (pod.cy - hh) * u, 0, (pod.cy + hh) * u);
+    hGrad.addColorStop(0, pal.steelTop);
+    hGrad.addColorStop(0.24, pal.steelHi);
+    hGrad.addColorStop(0.58, pal.steelMid);
+    hGrad.addColorStop(0.88, pal.steelLo);
+    hGrad.addColorStop(1, pal.abyss);
+    ctx.fillStyle = hGrad;
     ctx.strokeStyle = pal.seam;
-    ctx.lineWidth = Math.max(0.8, 1.5 * u);
+    ctx.lineWidth = Math.max(0.9, 1.6 * u);
     drawPolygon(
       ctx,
       [
-        [-272, n.cy - hh],
-        [-304, n.cy - hh],
-        [-308, n.cy - hh + 4],
-        [-308, n.cy + hh - 4],
-        [-304, n.cy + hh],
-        [-272, n.cy + hh],
+        [-250, pod.cy - hh],
+        [-303, pod.cy - hh],
+        [-309, pod.cy - hh + 5],
+        [-309, pod.cy + hh - 5],
+        [-303, pod.cy + hh],
+        [-250, pod.cy + hh],
       ],
       u,
     );
     ctx.fill();
     ctx.stroke();
 
-    // Top bevel & cross seam on nacelle housing
-    ctx.strokeStyle = pal.bevelHi;
-    ctx.lineWidth = Math.max(0.5, 1.0 * u);
-    ctx.beginPath();
-    ctx.moveTo(-304 * u, (n.cy - hh + 1) * u);
-    ctx.lineTo(-273 * u, (n.cy - hh + 1) * u);
-    ctx.stroke();
-
+    // Thick stepped collar band on housing
+    ctx.fillStyle = pal.steelLo;
     ctx.strokeStyle = pal.seam;
-    ctx.lineWidth = Math.max(0.5, 0.9 * u);
+    ctx.lineWidth = Math.max(0.6, 1.1 * u);
+    ctx.fillRect(-298 * u, (pod.cy - hh + 2) * u, 16 * u, (pod.h - 4) * u);
+    ctx.strokeRect(-298 * u, (pod.cy - hh + 2) * u, 16 * u, (pod.h - 4) * u);
+
+    // Inner recessed top armor plate on housing
+    ctx.fillStyle = pal.steelMid;
+    ctx.strokeStyle = pal.bevelSoft;
+    ctx.lineWidth = Math.max(0.45, 0.85 * u);
+    ctx.fillRect(-276 * u, (pod.cy - hh + 6) * u, 21 * u, (pod.h - 12) * u);
+    ctx.strokeRect(-276 * u, (pod.cy - hh + 6) * u, 21 * u, (pod.h - 12) * u);
+
+    // Crisp upper bevel highlight along thruster housing
+    ctx.strokeStyle = pal.bevelHi;
+    ctx.lineWidth = Math.max(0.6, 1.25 * u);
     ctx.beginPath();
-    ctx.moveTo(-290 * u, (n.cy - hh) * u);
-    ctx.lineTo(-290 * u, (n.cy + hh) * u);
+    ctx.moveTo(-303 * u, (pod.cy - hh + 1.2) * u);
+    ctx.lineTo(-251 * u, (pod.cy - hh + 1.2) * u);
     ctx.stroke();
 
-    // Tiny amber status pip on outer nacelles
-    if (Math.abs(n.cy) > 40) {
+    // Tiny amber indicator pip on outer pods
+    if (Math.abs(pod.cy) > 50) {
       ctx.fillStyle = pal.amberPip;
-      ctx.fillRect(-284 * u, (n.cy + (n.cy < 0 ? -4 : 2)) * u, 2.5 * u, 2.5 * u);
+      ctx.fillRect(-268 * u, (pod.cy + (pod.cy < 0 ? -2 : -0.5)) * u, 3 * u, 2.5 * u);
     }
   }
-
-  // Armored stern bridge deck covering x = -252..-298 so aft PD turrets sit cleanly on steel
-  const hoodGrad = ctx.createLinearGradient(0, -82 * u, 0, 82 * u);
-  hoodGrad.addColorStop(0, pal.steelHi);
-  hoodGrad.addColorStop(0.35, pal.steelMid);
-  hoodGrad.addColorStop(0.8, pal.steelLo);
-  hoodGrad.addColorStop(1, pal.steelDeep);
-  ctx.fillStyle = hoodGrad;
-  ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.8, 1.4 * u);
-  drawSymmetricPoly(
-    ctx,
-    [
-      [-250, -76],
-      [-286, -68],
-      [-297, -56],
-      [-297, -28],
-    ],
-    u,
-  );
-  ctx.fill();
-  ctx.stroke();
-
-  // Molded cross seams + top edge bevel on stern overhang deck
-  ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.5, 0.9 * u);
-  for (const sy of [-46, 0, 46]) {
-    ctx.beginPath();
-    ctx.moveTo(-252 * u, sy * u);
-    ctx.lineTo(-295 * u, sy * u);
-    ctx.stroke();
-  }
-  ctx.strokeStyle = pal.bevelHi;
-  ctx.lineWidth = Math.max(0.6, 1.15 * u);
-  ctx.beginPath();
-  ctx.moveTo(-296 * u, -55 * u);
-  ctx.lineTo(-285 * u, -67 * u);
-  ctx.lineTo(-251 * u, -75 * u);
-  ctx.stroke();
-}
-
-function drawOuterSlabArmor(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
-  ctx.save();
-  drawSymmetricPoly(ctx, OUTER_UPPER, u);
-  ctx.clip();
-
-  // Architectural steel plate tonal zoning
-  ctx.fillStyle = pal.slabDark;
-  ctx.fillRect(-308 * u, -166 * u, 100 * u, 332 * u);
-  ctx.fillStyle = pal.slabLight;
-  ctx.fillRect(-162 * u, -166 * u, 118 * u, 332 * u);
-  ctx.fillStyle = pal.slabLight;
-  ctx.fillRect(172 * u, -166 * u, 88 * u, 332 * u);
-
-  // Structural vertical armor seams
-  ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.6, 1.2 * u);
-  for (const sx of [-238, -172, -108, -46, 16, 78, 140, 174]) {
-    ctx.beginPath();
-    ctx.moveTo(sx * u, -164 * u);
-    ctx.lineTo(sx * u, 164 * u);
-    ctx.stroke();
-  }
-
-  // Top-left directional bevel highlight along upper hull silhouette
-  ctx.strokeStyle = pal.bevelHi;
-  ctx.lineWidth = Math.max(1.0, 2.2 * u);
-  ctx.beginPath();
-  ctx.moveTo(
-    OUTER_UPPER[OUTER_UPPER.length - 1][0] * u,
-    OUTER_UPPER[OUTER_UPPER.length - 1][1] * u,
-  );
-  for (let i = OUTER_UPPER.length - 2; i >= 0; i--) {
-    ctx.lineTo(OUTER_UPPER[i][0] * u, OUTER_UPPER[i][1] * u);
-  }
-  ctx.stroke();
-
-  ctx.restore();
 }
 
 /**
- * Wide flared brutalist aft sponsons with beveled armor caps and amber marker pips.
+ * Wide flared angular rear armored wing-sponsons forming the iconic T-silhouette.
  */
-function drawAftSponsons(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
+function drawSternBlockAndSponsons(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
+  // Base stern hull block spanning behind the wide flared sponsons
+  const baseGrad = ctx.createLinearGradient(0, -170 * u, 0, 170 * u);
+  baseGrad.addColorStop(0, pal.steelHi);
+  baseGrad.addColorStop(0.26, pal.steelMid);
+  baseGrad.addColorStop(0.7, pal.steelLo);
+  baseGrad.addColorStop(1, pal.abyss);
+
+  drawDropShadow(ctx, () => drawSymmetricPoly(ctx, STERN_CORE_UPPER, u), u, 5, 11, 0.6);
+  drawSymmetricPoly(ctx, STERN_CORE_UPPER, u);
+  ctx.fillStyle = baseGrad;
+  ctx.fill();
+  ctx.strokeStyle = pal.bevelLo;
+  ctx.lineWidth = Math.max(1.2, 2.4 * u);
+  ctx.stroke();
+
+  // Wide flared angular wing-sponsons (port & starboard)
   for (const side of [-1, 1]) {
-    const pts: ReadonlyArray<[number, number]> = AFT_SPONSON_UPPER.map(([x, y]) => [x, side * y]);
-
-    drawDropShadow(ctx, () => drawPolygon(ctx, pts, u), u, side < 0 ? 3.5 : 4.5, 9, 0.54);
-
+    const pts: ReadonlyArray<[number, number]> = SPONSON_WING_UPPER.map(([x, y]) => [x, side * y]);
     const yMin = Math.min(...pts.map((p) => p[1])) * u;
     const yMax = Math.max(...pts.map((p) => p[1])) * u;
     const grad = ctx.createLinearGradient(0, yMin, 0, yMax);
     if (side < 0) {
-      grad.addColorStop(0, pal.steelHi);
-      grad.addColorStop(0.32, pal.steelMid);
+      grad.addColorStop(0, pal.steelTop);
+      grad.addColorStop(0.28, pal.steelHi);
+      grad.addColorStop(0.72, pal.steelMid);
       grad.addColorStop(1, pal.steelLo);
     } else {
       grad.addColorStop(0, pal.steelMid);
-      grad.addColorStop(0.62, pal.steelLo);
+      grad.addColorStop(0.54, pal.steelLo);
       grad.addColorStop(1, pal.steelDeep);
     }
 
@@ -560,440 +537,445 @@ function drawAftSponsons(ctx: CanvasRenderingContext2D, u: number, pal: Palette)
     ctx.fillStyle = grad;
     ctx.fill();
     ctx.strokeStyle = pal.seam;
-    ctx.lineWidth = Math.max(0.8, 1.6 * u);
+    ctx.lineWidth = Math.max(0.9, 1.8 * u);
     ctx.stroke();
 
-    // Inner chamfered sponson armor cap
-    ctx.strokeStyle = pal.bevelSoft;
-    ctx.lineWidth = Math.max(0.5, 1.0 * u);
+    // Subtle weathered warm-steel oxidation wash across sponson deck
+    ctx.save();
+    drawPolygon(ctx, pts, u);
+    ctx.clip();
+    ctx.fillStyle = pal.warmMetal;
+    ctx.fillRect(-165 * u, side < 0 ? -168 * u : 108 * u, 68 * u, 60 * u);
+
+    // Recessed inner beveled armor panel on wing-sponson
+    ctx.fillStyle = side < 0 ? pal.slabLight : pal.slabDark;
     drawPolygon(
       ctx,
       [
-        [-64, side * 116],
-        [-82, side * 149],
-        [-148, side * 149],
-        [-176, side * 136],
-        [-192, side * 110],
-        [-172, side * 99],
-        [-82, side * 99],
+        [-58, side * 110],
+        [-94, side * 158],
+        [-168, side * 158],
+        [-198, side * 108],
+        [-184, side * 98],
+        [-74, side * 98],
       ],
       u,
     );
+    ctx.fill();
+    ctx.strokeStyle = pal.seam;
+    ctx.lineWidth = Math.max(0.6, 1.2 * u);
     ctx.stroke();
 
-    // Outer edge bevel highlight on top sponson / shadow rim on bottom
+    // Heavy stepped outer armor bumper frame along peak of wing
     ctx.strokeStyle = side < 0 ? pal.bevelHi : pal.bevelSoft;
-    ctx.lineWidth = Math.max(0.7, 1.3 * u);
+    ctx.lineWidth = Math.max(0.9, 1.9 * u);
     ctx.beginPath();
-    ctx.moveTo(-190 * u, side * 144 * u);
-    ctx.lineTo(-154 * u, side * 158 * u);
-    ctx.lineTo(-74 * u, side * 158 * u);
+    ctx.moveTo(-210 * u, side * 108 * u);
+    ctx.lineTo(-174 * u, side * 168 * u);
+    ctx.lineTo(-88 * u, side * 168 * u);
+    ctx.lineTo(-42 * u, side * 104 * u);
     ctx.stroke();
 
-    // Amber marker pips on sponson corners
+    // Transverse armor plate seam cuts inside wing
+    ctx.strokeStyle = pal.seam;
+    ctx.lineWidth = Math.max(0.5, 1.0 * u);
+    for (const sx of [-156, -128, -100]) {
+      ctx.beginPath();
+      ctx.moveTo(sx * u, side * 102 * u);
+      ctx.lineTo(sx * u, side * 169 * u);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+
+    // Crisp amber marker pips on outer sponson bevel
     ctx.fillStyle = pal.amberPip;
-    ctx.fillRect(-118 * u, side * 151 * u - 1.4 * u, 6.5 * u, 2.8 * u);
-    ctx.fillRect(-186 * u, side * 135 * u - 1.4 * u, 3.2 * u, 2.8 * u);
+    ctx.fillRect(-132 * u, side * 161 * u - 1.5 * u, 7 * u, 3 * u);
+    ctx.fillRect(-200 * u, side * 124 * u - 1.5 * u, 3.2 * u, 2.8 * u);
 
     drawRivets(
       ctx,
       [
-        [-80, side * 152],
-        [-148, side * 152],
-        [-172, side * 138],
-        [-66, side * 124],
+        [-96, side * 158],
+        [-164, side * 158],
+        [-192, side * 116],
+        [-64, side * 118],
       ],
       u,
       pal,
     );
+
+    // Embedded twin armored sponson turret bay sockets (matches concept's heavy wing turrets)
+    for (const tx of [-174, -84]) {
+      ctx.fillStyle = pal.abyss;
+      ctx.strokeStyle = pal.bevelSoft;
+      ctx.lineWidth = Math.max(0.6, 1.0 * u);
+      ctx.fillRect((tx - 15) * u, (side * 120 - 14) * u, 30 * u, 28 * u);
+      ctx.strokeRect((tx - 15) * u, (side * 120 - 14) * u, 30 * u, 28 * u);
+
+      ctx.fillStyle = pal.steelDeep;
+      ctx.beginPath();
+      ctx.arc(tx * u, side * 120 * u, 8.6 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 }
 
 /**
- * Recessed broadside gunwale trenches, amber-orange hazard warning strips,
- * and 16 recoil pads per side aligned strictly to x = -225..+225, y = ±120.
+ * Recessed midship waist deck with amber-orange diagonal hazard stripes and
+ * dark individual railgun bay ledges (so live turrets at y = ±120 sit on solid steel
+ * while the silhouette stays unmistakably pinched relative to bow & stern!).
  */
-function drawSingleRecoilPad(
-  ctx: CanvasRenderingContext2D,
-  gx: number,
-  gy: number,
-  u: number,
-  pal: Palette,
-): void {
-  ctx.fillStyle = pal.steelDeep;
-  ctx.strokeStyle = pal.bevelSoft;
-  ctx.lineWidth = Math.max(0.5, 0.9 * u);
-  ctx.beginPath();
-  ctx.arc(gx * u, gy * u, 8.2 * u, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.4, 0.7 * u);
-  ctx.beginPath();
-  ctx.arc(gx * u, gy * u, 5.2 * u, 0, Math.PI * 2);
-  ctx.stroke();
-}
-
-function drawBroadsideGunwales(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
+function drawMidshipWaistAndGunwales(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
+  // 1. Dark recessed broadside railgun bay ledges along the waist (x = -46..+160, y = ±120)
+  // Using distinct notched bays keeps the pinched battleship waist silhouette clear!
   for (const side of [-1, 1]) {
-    const stripCy = side * 120 * u;
-    const stripH = 27 * u;
-    const x0 = -240 * u;
-    const x1 = 238 * u;
+    // Low dark steel connecting spine bar behind railgun pads
+    ctx.fillStyle = pal.abyss;
+    ctx.fillRect(-52 * u, side < 0 ? -108 * u : 88 * u, 212 * u, 20 * u);
 
-    // Deep recessed broadside gun trench
-    const tGrad = ctx.createLinearGradient(0, stripCy - stripH / 2, 0, stripCy + stripH / 2);
-    if (side < 0) {
-      tGrad.addColorStop(0, pal.abyss);
-      tGrad.addColorStop(0.5, pal.trench);
-      tGrad.addColorStop(1, pal.steelLo);
-    } else {
-      tGrad.addColorStop(0, pal.steelLo);
-      tGrad.addColorStop(0.5, pal.trench);
-      tGrad.addColorStop(1, pal.abyss);
-    }
-    ctx.fillStyle = tGrad;
-    ctx.strokeStyle = pal.seam;
-    ctx.lineWidth = Math.max(0.8, 1.5 * u);
-    drawPolygon(
-      ctx,
-      [
-        [-234, side * 120 - 13.5],
-        [230, side * 120 - 13.5],
-        [238, side * 120 - 7.5],
-        [238, side * 120 + 7.5],
-        [230, side * 120 + 13.5],
-        [-234, side * 120 + 13.5],
-        [-240, side * 120 + 7.5],
-        [-240, side * 120 - 7.5],
-      ],
-      u,
-    );
-    ctx.fill();
-    ctx.stroke();
-
-    // Subtle metallic lip along outer gunwale rail
-    ctx.strokeStyle = pal.bevelSoft;
-    ctx.lineWidth = Math.max(0.5, 1.0 * u);
-    ctx.beginPath();
-    ctx.moveTo(x0 + 6 * u, stripCy - side * (stripH / 2 - 1 * u));
-    ctx.lineTo(x1 - 8 * u, stripCy - side * (stripH / 2 - 1 * u));
-    ctx.stroke();
-
-    // Signature recessed amber-orange hazard-striped gunwale track along the midship waist
-    drawHazardStrip(ctx, -46, 166, side * 98.5, 5.2, u, pal);
-
-    // Subtle micro-amber divider pips flanking hazard strip
-    ctx.fillStyle = pal.amberPip;
-    ctx.fillRect(-52 * u, (side * 98.5 - 1.5) * u, 3 * u, 3 * u);
-    ctx.fillRect(169 * u, (side * 98.5 - 1.5) * u, 3 * u, 3 * u);
-
-    // 16 individual armored recoil pads seated strictly at railgun coordinates
     for (let i = 0; i < 16; i++) {
       const gx = -225 + (i / 15) * 450;
-      if (i > 0) {
-        const divX = (gx - 15) * u;
-        ctx.strokeStyle = pal.seam;
-        ctx.lineWidth = Math.max(0.5, 0.9 * u);
-        ctx.beginPath();
-        ctx.moveTo(divX, stripCy - 11.5 * u);
-        ctx.lineTo(divX, stripCy + 11.5 * u);
-        ctx.stroke();
+      // Only draw projecting waist bay teeth for the recessed midship waist (x between -46 and +160)
+      if (gx < -46 || gx > 160) continue;
 
-        ctx.strokeStyle = pal.bevelSoft;
-        ctx.lineWidth = Math.max(0.4, 0.7 * u);
-        ctx.beginPath();
-        ctx.moveTo(divX + 1 * u, stripCy - 10 * u);
-        ctx.lineTo(divX + 1 * u, stripCy + 10 * u);
-        ctx.stroke();
-      }
-      drawSingleRecoilPad(ctx, gx, side * 120, u, pal);
+      const bayY0 = side < 0 ? -131 : 94;
+      const bayH = 37;
+      ctx.fillStyle = pal.baySteel;
+      ctx.strokeStyle = pal.seam;
+      ctx.lineWidth = Math.max(0.6, 1.15 * u);
+      drawPolygon(
+        ctx,
+        [
+          [gx - 11.5, bayY0 + (side < 0 ? 4 : 0)],
+          [gx - 8, bayY0],
+          [gx + 8, bayY0],
+          [gx + 11.5, bayY0 + (side < 0 ? 4 : 0)],
+          [gx + 11.5, bayY0 + bayH - (side > 0 ? 4 : 0)],
+          [gx + 8, bayY0 + bayH],
+          [gx - 8, bayY0 + bayH],
+          [gx - 11.5, bayY0 + bayH - (side > 0 ? 4 : 0)],
+        ],
+        u,
+      );
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle bevel edge on bay tooth
+      ctx.strokeStyle = pal.bevelSoft;
+      ctx.lineWidth = Math.max(0.4, 0.75 * u);
+      ctx.beginPath();
+      ctx.moveTo((gx - 7.5) * u, (side < 0 ? -130 : 130) * u);
+      ctx.lineTo((gx + 7.5) * u, (side < 0 ? -130 : 130) * u);
+      ctx.stroke();
+
+      // Circular recessed railgun socket at exact hardpoint (gx, ±120)
+      ctx.fillStyle = pal.steelDeep;
+      ctx.strokeStyle = pal.bevelSoft;
+      ctx.lineWidth = Math.max(0.45, 0.85 * u);
+      ctx.beginPath();
+      ctx.arc(gx * u, side * 120 * u, 7.6 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = pal.seam;
+      ctx.lineWidth = Math.max(0.35, 0.65 * u);
+      ctx.beginPath();
+      ctx.arc(gx * u, side * 120 * u, 4.6 * u, 0, Math.PI * 2);
+      ctx.stroke();
     }
   }
-}
 
-function drawPdHardpointCollars(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
-  for (let i = 0; i < 32; i++) {
-    const angle = (i / 32) * Math.PI * 2;
-    const px = Math.cos(angle) * 290 * u;
-    const py = Math.sin(angle) * 145 * u;
+  // 2. Narrow raised central armored waist deck running cleanly from stern to bow block
+  drawDropShadow(ctx, () => drawSymmetricPoly(ctx, WAIST_DECK_UPPER, u), u, 4.5, 9, 0.58);
 
-    ctx.fillStyle = pal.abyss;
-    ctx.strokeStyle = pal.bevelSoft;
-    ctx.lineWidth = Math.max(0.4, 0.8 * u);
-    ctx.beginPath();
-    ctx.arc(px, py, 5.2 * u, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-}
-
-/**
- * Recessed engineering deck, midship spine trench, and armored central longitudinal deck.
- */
-function drawCentralDeckAndSpine(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
-  drawDropShadow(ctx, () => drawSymmetricPoly(ctx, CENTRAL_DECK_UPPER, u), u, 4, 10, 0.56);
-
-  const deckGrad = ctx.createLinearGradient(0, -104 * u, 0, 104 * u);
-  deckGrad.addColorStop(0, pal.steelHi);
-  deckGrad.addColorStop(0.28, pal.steelMid);
-  deckGrad.addColorStop(0.76, pal.steelLo);
+  const deckGrad = ctx.createLinearGradient(0, -106 * u, 0, 106 * u);
+  deckGrad.addColorStop(0, pal.steelTop);
+  deckGrad.addColorStop(0.24, pal.steelHi);
+  deckGrad.addColorStop(0.62, pal.steelMid);
   deckGrad.addColorStop(1, pal.steelDeep);
-  drawSymmetricPoly(ctx, CENTRAL_DECK_UPPER, u);
+  drawSymmetricPoly(ctx, WAIST_DECK_UPPER, u);
   ctx.fillStyle = deckGrad;
   ctx.fill();
-  ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.8, 1.5 * u);
+  ctx.strokeStyle = pal.bevelLo;
+  ctx.lineWidth = Math.max(1.0, 2.0 * u);
   ctx.stroke();
 
-  // Clip interior panel seams and trenches to central deck
+  // Clip interior industrial deck details inside waist deck
   ctx.save();
-  drawSymmetricPoly(ctx, CENTRAL_DECK_UPPER, u);
+  drawSymmetricPoly(ctx, WAIST_DECK_UPPER, u);
   ctx.clip();
 
   // Transverse expansion seams
   ctx.strokeStyle = pal.seam;
   ctx.lineWidth = Math.max(0.5, 1.0 * u);
-  for (const sx of [-202, -148, -94, -36, 18, 72, 126]) {
+  for (const sx of [-196, -152, -96, -46, -4, 38, 80, 122]) {
     ctx.beginPath();
-    ctx.moveTo(sx * u, -104 * u);
-    ctx.lineTo(sx * u, 104 * u);
+    ctx.moveTo(sx * u, -106 * u);
+    ctx.lineTo(sx * u, 106 * u);
     ctx.stroke();
   }
 
-  // Midship armor bays flanking spine (recessed panel blocks resembling heavy slab clamps)
+  // Heavy recessed amber-orange diagonal hazard warning tracks lining both gunwales of waist
   for (const side of [-1, 1]) {
-    for (const bx of [-20, 26, 72, 118]) {
+    drawHazardStrip(ctx, -40, 158, side * 78.5, 4.8, u, pal);
+    ctx.fillStyle = pal.amberPip;
+    ctx.fillRect(-45 * u, (side * 78.5 - 1.5) * u, 3 * u, 3 * u);
+    ctx.fillRect(160 * u, (side * 78.5 - 1.5) * u, 3 * u, 3 * u);
+
+    // 6 chunky armored clamp/coil housings flanking the centerline trench (matches concept!)
+    for (let i = 0; i < 6; i++) {
+      const bx = -22 + i * 29;
       ctx.fillStyle = pal.trench;
       ctx.strokeStyle = pal.seam;
       ctx.lineWidth = Math.max(0.5, 0.9 * u);
-      ctx.fillRect(bx * u, (side * 66 - 11) * u, 34 * u, 22 * u);
-      ctx.strokeRect(bx * u, (side * 66 - 11) * u, 34 * u, 22 * u);
+      ctx.fillRect(bx * u, (side * 46 - 13) * u, 21 * u, 26 * u);
+      ctx.strokeRect(bx * u, (side * 46 - 13) * u, 21 * u, 26 * u);
 
-      // Raised hatch plate inside recess
-      ctx.fillStyle = pal.steelMid;
+      // Raised steel module cap with inner bolt line
+      const mGrad = ctx.createLinearGradient(0, (side * 46 - 10) * u, 0, (side * 46 + 10) * u);
+      mGrad.addColorStop(0, pal.steelTop);
+      mGrad.addColorStop(0.5, pal.steelMid);
+      mGrad.addColorStop(1, pal.steelDeep);
+      ctx.fillStyle = mGrad;
       ctx.strokeStyle = pal.bevelSoft;
       ctx.lineWidth = Math.max(0.4, 0.8 * u);
-      ctx.fillRect((bx + 4) * u, (side * 66 - 7.5) * u, 26 * u, 15 * u);
-      ctx.strokeRect((bx + 4) * u, (side * 66 - 7.5) * u, 26 * u, 15 * u);
+      ctx.fillRect((bx + 2.5) * u, (side * 46 - 9.5) * u, 16 * u, 19 * u);
+      ctx.strokeRect((bx + 2.5) * u, (side * 46 - 9.5) * u, 16 * u, 19 * u);
+
+      ctx.strokeStyle = pal.seam;
+      ctx.lineWidth = Math.max(0.4, 0.75 * u);
+      ctx.beginPath();
+      ctx.moveTo((bx + 10.5) * u, (side * 46 - 8.5) * u);
+      ctx.lineTo((bx + 10.5) * u, (side * 46 + 8.5) * u);
+      ctx.stroke();
     }
 
-    // Twin banks of 3 armored cylindrical coolant/fuel manifolds on rear engineering deck
+    // Twin banks of 3 armored pill-shaped coolant vents flanking rear louver bay
     for (let k = 0; k < 3; k++) {
-      const py = side * (36 + k * 14);
-      const pGrad = ctx.createLinearGradient(0, (py - 4.5) * u, 0, (py + 4.5) * u);
-      pGrad.addColorStop(0, pal.steelHi);
-      pGrad.addColorStop(0.5, pal.steelMid);
-      pGrad.addColorStop(1, pal.abyss);
-      ctx.fillStyle = pGrad;
+      const py = side * (42 + k * 15);
+      ctx.fillStyle = pal.abyss;
       ctx.strokeStyle = pal.seam;
       ctx.lineWidth = Math.max(0.5, 0.9 * u);
       ctx.beginPath();
-      ctx.roundRect(-218 * u, (py - 4.2) * u, 42 * u, 8.4 * u, 2.4 * u);
+      ctx.roundRect(-218 * u, (py - 4.8) * u, 30 * u, 9.6 * u, 3 * u);
       ctx.fill();
       ctx.stroke();
+
+      ctx.fillStyle = pal.steelMid;
+      ctx.beginPath();
+      ctx.roundRect(-215 * u, (py - 2.6) * u, 24 * u, 5.2 * u, 1.8 * u);
+      ctx.fill();
     }
   }
 
-  // Prominent transverse rear engineering radiator/louver grille
-  ctx.fillStyle = pal.abyss;
-  ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.7, 1.2 * u);
-  ctx.fillRect(-236 * u, -26 * u, 52 * u, 52 * u);
-  ctx.strokeRect(-236 * u, -26 * u, 52 * u, 52 * u);
-  for (let gx = -231; gx <= -189; gx += 5.2) {
-    ctx.fillStyle = pal.steelLo;
-    ctx.fillRect(gx * u, -22 * u, 2.6 * u, 44 * u);
-    ctx.strokeStyle = pal.bevelSoft;
-    ctx.lineWidth = Math.max(0.4, 0.65 * u);
-    ctx.beginPath();
-    ctx.moveTo(gx * u, -22 * u);
-    ctx.lineTo(gx * u, 22 * u);
-    ctx.stroke();
-  }
-  ctx.strokeStyle = pal.bevelSoft;
-  ctx.lineWidth = Math.max(0.4, 0.75 * u);
-  ctx.strokeRect(-234 * u, -24 * u, 48 * u, 48 * u);
-
-  // Recessed armored centerline spine trench forward of bunker
+  // Prominent transverse rear engineering louvered radiator grille (aft of bunker)
   ctx.fillStyle = pal.abyss;
   ctx.strokeStyle = pal.seam;
   ctx.lineWidth = Math.max(0.7, 1.3 * u);
-  ctx.fillRect(-16 * u, -22 * u, 206 * u, 44 * u);
-  ctx.strokeRect(-16 * u, -22 * u, 206 * u, 44 * u);
-
-  // Inner raised armored spine rail with heavy transverse clamp bridges
-  const spGrad = ctx.createLinearGradient(0, -11 * u, 0, 11 * u);
-  spGrad.addColorStop(0, pal.steelHi);
-  spGrad.addColorStop(0.5, pal.steelMid);
-  spGrad.addColorStop(1, pal.steelDeep);
-  ctx.fillStyle = spGrad;
-  ctx.fillRect(-8 * u, -9.5 * u, 192 * u, 19 * u);
-  ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.5, 0.9 * u);
-  ctx.strokeRect(-8 * u, -9.5 * u, 192 * u, 19 * u);
-
-  for (const cx of [14, 58, 102, 146]) {
+  ctx.fillRect(-234 * u, -29 * u, 48 * u, 58 * u);
+  ctx.strokeRect(-234 * u, -29 * u, 48 * u, 58 * u);
+  for (let gx = -229; gx <= -191; gx += 4.8) {
     ctx.fillStyle = pal.steelMid;
-    ctx.strokeStyle = pal.seam;
-    ctx.lineWidth = Math.max(0.6, 1.0 * u);
-    ctx.fillRect(cx * u, -24 * u, 16 * u, 48 * u);
-    ctx.strokeRect(cx * u, -24 * u, 16 * u, 48 * u);
-    ctx.strokeStyle = pal.bevelHi;
-    ctx.lineWidth = Math.max(0.4, 0.8 * u);
+    ctx.fillRect(gx * u, -25 * u, 2.3 * u, 50 * u);
+    ctx.strokeStyle = pal.bevelSoft;
+    ctx.lineWidth = Math.max(0.35, 0.6 * u);
     ctx.beginPath();
-    ctx.moveTo((cx + 1) * u, -23 * u);
-    ctx.lineTo((cx + 15) * u, -23 * u);
+    ctx.moveTo(gx * u, -25 * u);
+    ctx.lineTo(gx * u, 25 * u);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = pal.bevelSoft;
+  ctx.lineWidth = Math.max(0.45, 0.8 * u);
+  ctx.strokeRect(-232 * u, -27 * u, 44 * u, 54 * u);
+
+  // Twin heavy steel centerline railgun trench
+  ctx.fillStyle = pal.abyss;
+  ctx.strokeStyle = pal.seam;
+  ctx.lineWidth = Math.max(0.8, 1.4 * u);
+  ctx.fillRect(-28 * u, -22 * u, 198 * u, 44 * u);
+  ctx.strokeRect(-28 * u, -22 * u, 198 * u, 44 * u);
+
+  // Twin parallel heavy steel rails inside the recessed spine trench
+  for (const ry of [-10, 10]) {
+    const rGrad = ctx.createLinearGradient(0, (ry - 4.5) * u, 0, (ry + 4.5) * u);
+    rGrad.addColorStop(0, pal.steelTop);
+    rGrad.addColorStop(0.5, pal.steelMid);
+    rGrad.addColorStop(1, pal.steelDeep);
+    ctx.fillStyle = rGrad;
+    ctx.fillRect(-18 * u, (ry - 4.5) * u, 182 * u, 9 * u);
+    ctx.strokeStyle = pal.seam;
+    ctx.lineWidth = Math.max(0.45, 0.8 * u);
+    ctx.strokeRect(-18 * u, (ry - 4.5) * u, 182 * u, 9 * u);
+  }
+
+  // Heavy transverse clamp bridges locking twin spine rails
+  for (const cx of [10, 56, 102, 146]) {
+    ctx.fillStyle = pal.steelHi;
+    ctx.strokeStyle = pal.seam;
+    ctx.lineWidth = Math.max(0.6, 1.1 * u);
+    ctx.fillRect(cx * u, -25 * u, 14 * u, 50 * u);
+    ctx.strokeRect(cx * u, -25 * u, 14 * u, 50 * u);
+    ctx.strokeStyle = pal.bevelHi;
+    ctx.lineWidth = Math.max(0.45, 0.85 * u);
+    ctx.beginPath();
+    ctx.moveTo((cx + 1) * u, -24 * u);
+    ctx.lineTo((cx + 13) * u, -24 * u);
     ctx.stroke();
   }
 
-  // Crisp upper directional bevel on central deck perimeter
+  // Crisp upper directional bevel along pinched waist perimeter
   ctx.strokeStyle = pal.bevelHi;
-  ctx.lineWidth = Math.max(0.7, 1.5 * u);
+  ctx.lineWidth = Math.max(0.8, 1.6 * u);
   ctx.beginPath();
-  ctx.moveTo(-248 * u, -66 * u);
-  ctx.lineTo(-212 * u, -88 * u);
-  ctx.lineTo(-168 * u, -104 * u);
-  ctx.lineTo(-62 * u, -104 * u);
-  ctx.lineTo(-36 * u, -82 * u);
-  ctx.lineTo(120 * u, -82 * u);
-  ctx.lineTo(148 * u, -72 * u);
-  ctx.lineTo(172 * u, -38 * u);
+  ctx.moveTo(-234 * u, -94 * u);
+  ctx.lineTo(-192 * u, -106 * u);
+  ctx.lineTo(-68 * u, -106 * u);
+  ctx.lineTo(-46 * u, -86 * u);
+  ctx.lineTo(158 * u, -86 * u);
   ctx.stroke();
 
   ctx.restore();
 }
 
 /**
- * Heavy brutalist cross-braced central octagonal armored bunker / citadel.
+ * Heavy cross-braced stepped octagonal armored bunker rising prominently in the stern block.
  */
 function drawArmoredBunker(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
-  // Heavy transverse structural cross-ribs stopping strictly inboard of the railgun trench (|y| <= 104)
-  for (const side of [-1, 1]) {
-    for (const rx of [-110, -76]) {
-      const ribGrad = ctx.createLinearGradient(rx * u, 0, (rx + 16) * u, 0);
+  // Prominent heavy vertical cross-bracing ribs flanking the bunker cleanly inside the wing shoulders
+  for (const rx of [-144, -92]) {
+    for (const side of [-1, 1]) {
+      const yTop = side < 0 ? -136 : 56;
+      const ribH = 80;
+      const ribGrad = ctx.createLinearGradient(rx * u, 0, (rx + 18) * u, 0);
       ribGrad.addColorStop(0, pal.steelLo);
-      ribGrad.addColorStop(0.5, pal.steelHi);
+      ribGrad.addColorStop(0.45, pal.steelTop);
       ribGrad.addColorStop(1, pal.steelLo);
       ctx.fillStyle = ribGrad;
       ctx.strokeStyle = pal.seam;
-      ctx.lineWidth = Math.max(0.7, 1.2 * u);
-      const yTop = side < 0 ? -103 : 48;
-      ctx.fillRect(rx * u, yTop * u, 16 * u, 55 * u);
-      ctx.strokeRect(rx * u, yTop * u, 16 * u, 55 * u);
+      ctx.lineWidth = Math.max(0.7, 1.3 * u);
+      ctx.fillRect(rx * u, yTop * u, 18 * u, ribH * u);
+      ctx.strokeRect(rx * u, yTop * u, 18 * u, ribH * u);
 
-      // End-cap bevel highlight
-      ctx.strokeStyle = pal.bevelSoft;
-      ctx.lineWidth = Math.max(0.4, 0.8 * u);
+      // End-cap bevel highlight & recessed center groove
+      ctx.strokeStyle = pal.bevelHi;
+      ctx.lineWidth = Math.max(0.45, 0.9 * u);
       ctx.beginPath();
-      ctx.moveTo((rx + 1) * u, (side < 0 ? -102 : 102) * u);
-      ctx.lineTo((rx + 15) * u, (side < 0 ? -102 : 102) * u);
+      const capY = side < 0 ? yTop + 1 : yTop + ribH - 1;
+      ctx.moveTo((rx + 1) * u, capY * u);
+      ctx.lineTo((rx + 17) * u, capY * u);
+      ctx.stroke();
+
+      ctx.strokeStyle = pal.seam;
+      ctx.lineWidth = Math.max(0.45, 0.85 * u);
+      ctx.beginPath();
+      ctx.moveTo((rx + 9) * u, (yTop + 4) * u);
+      ctx.lineTo((rx + 9) * u, (yTop + ribH - 4) * u);
       ctx.stroke();
     }
   }
 
-  // Tier 1: Heavy octagonal bunker base with crisp cast shadow
-  drawDropShadow(ctx, () => drawSymmetricPoly(ctx, BUNKER_TIER1_UPPER, u), u, 5, 11, 0.66);
+  // Tier 1: Heavy stepped octagonal bunker base with deep cast shadow
+  drawDropShadow(ctx, () => drawSymmetricPoly(ctx, BUNKER_TIER1_UPPER, u), u, 6, 13, 0.72);
 
-  const b1Grad = ctx.createLinearGradient(0, -64 * u, 0, 64 * u);
-  b1Grad.addColorStop(0, pal.steelHi);
-  b1Grad.addColorStop(0.32, pal.steelMid);
-  b1Grad.addColorStop(0.78, pal.steelLo);
+  const b1Grad = ctx.createLinearGradient(0, -62 * u, 0, 62 * u);
+  b1Grad.addColorStop(0, pal.steelTop);
+  b1Grad.addColorStop(0.28, pal.steelHi);
+  b1Grad.addColorStop(0.68, pal.steelLo);
   b1Grad.addColorStop(1, pal.abyss);
   drawSymmetricPoly(ctx, BUNKER_TIER1_UPPER, u);
   ctx.fillStyle = b1Grad;
   ctx.fill();
-  ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.9, 1.6 * u);
+  ctx.strokeStyle = pal.bevelLo;
+  ctx.lineWidth = Math.max(1.0, 1.9 * u);
   ctx.stroke();
 
-  // Tier 1 top bevel
+  // Tier 1 bold top-lit chamfer bevel
   ctx.strokeStyle = pal.bevelHi;
-  ctx.lineWidth = Math.max(0.7, 1.4 * u);
+  ctx.lineWidth = Math.max(0.8, 1.6 * u);
   ctx.beginPath();
-  ctx.moveTo(-142 * u, -46 * u);
-  ctx.lineTo(-116 * u, -64 * u);
-  ctx.lineTo(-66 * u, -64 * u);
-  ctx.lineTo(-20 * u, -48 * u);
-  ctx.lineTo(-2 * u, -22 * u);
+  ctx.moveTo(-168 * u, -42 * u);
+  ctx.lineTo(-142 * u, -62 * u);
+  ctx.lineTo(-82 * u, -62 * u);
+  ctx.lineTo(-42 * u, -46 * u);
+  ctx.lineTo(-26 * u, -18 * u);
   ctx.stroke();
 
-  // Tier 2: Raised armored command cap
-  drawDropShadow(ctx, () => drawSymmetricPoly(ctx, BUNKER_TIER2_UPPER, u), u, 3.5, 7, 0.58);
+  // Tier 2: Raised armored command citadel cap
+  drawDropShadow(ctx, () => drawSymmetricPoly(ctx, BUNKER_TIER2_UPPER, u), u, 4, 8, 0.62);
 
-  const b2Grad = ctx.createLinearGradient(0, -42 * u, 0, 42 * u);
-  b2Grad.addColorStop(0, pal.steelHi);
+  const b2Grad = ctx.createLinearGradient(0, -40 * u, 0, 40 * u);
+  b2Grad.addColorStop(0, pal.steelTop);
   b2Grad.addColorStop(0.45, pal.steelMid);
   b2Grad.addColorStop(1, pal.steelLo);
   drawSymmetricPoly(ctx, BUNKER_TIER2_UPPER, u);
   ctx.fillStyle = b2Grad;
   ctx.fill();
   ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.8, 1.4 * u);
+  ctx.lineWidth = Math.max(0.9, 1.5 * u);
   ctx.stroke();
 
-  // Armored top crown plate & narrow bridge visor slits
+  // Raised command turret/crown plate
   ctx.fillStyle = pal.steelHi;
   ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.6, 1.1 * u);
+  ctx.lineWidth = Math.max(0.7, 1.2 * u);
   drawPolygon(
     ctx,
     [
-      [-98, -14],
-      [-58, -14],
-      [-50, -8],
-      [-50, 8],
-      [-58, 14],
-      [-98, 14],
-      [-104, 8],
-      [-104, -8],
+      [-126, -15],
+      [-84, -15],
+      [-74, -8],
+      [-74, 8],
+      [-84, 15],
+      [-126, 15],
+      [-132, 8],
+      [-132, -8],
     ],
     u,
   );
   ctx.fill();
   ctx.stroke();
 
-  // Inner recessed bunker crown hatch
+  // Inner recessed crown hatch
   ctx.fillStyle = pal.steelLo;
   ctx.strokeStyle = pal.bevelSoft;
-  ctx.lineWidth = Math.max(0.4, 0.75 * u);
-  ctx.fillRect(-90 * u, -8 * u, 28 * u, 16 * u);
-  ctx.strokeRect(-90 * u, -8 * u, 28 * u, 16 * u);
+  ctx.lineWidth = Math.max(0.45, 0.8 * u);
+  ctx.fillRect(-118 * u, -9 * u, 28 * u, 18 * u);
+  ctx.strokeRect(-118 * u, -9 * u, 28 * u, 18 * u);
 
-  // Recessed armored viewport slits facing bow (+X)
+  // Armored bow-facing bridge visor slits
   ctx.fillStyle = pal.abyss;
-  ctx.fillRect(-38 * u, -14 * u, 9 * u, 28 * u);
+  ctx.fillRect(-62 * u, -15 * u, 9 * u, 30 * u);
   ctx.fillStyle = pal.glowBright;
-  for (const vy of [-9, -3, 3, 9]) {
-    ctx.fillRect(-35 * u, (vy - 1.1) * u, 4.5 * u, 2.2 * u);
+  for (const vy of [-10, -3.5, 3.5, 10]) {
+    ctx.fillRect(-59.5 * u, (vy - 1.1) * u, 4.5 * u, 2.2 * u);
   }
 
-  // Forward armored glacis nose block protruding from bunker onto spine
+  // Forward armored glacis nose block protruding onto centerline railgun trench
   ctx.fillStyle = pal.steelMid;
   ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.6, 1.1 * u);
-  ctx.fillRect(-4 * u, -16 * u, 28 * u, 32 * u);
-  ctx.strokeRect(-4 * u, -16 * u, 28 * u, 32 * u);
+  ctx.lineWidth = Math.max(0.7, 1.2 * u);
+  ctx.fillRect(-30 * u, -16 * u, 30 * u, 32 * u);
+  ctx.strokeRect(-30 * u, -16 * u, 30 * u, 32 * u);
 
-  // Subtle top bevel & rivets on bunker crown
   ctx.strokeStyle = pal.bevelHi;
-  ctx.lineWidth = Math.max(0.5, 1.0 * u);
+  ctx.lineWidth = Math.max(0.55, 1.1 * u);
   ctx.beginPath();
-  ctx.moveTo(-104 * u, -8 * u);
-  ctx.lineTo(-98 * u, -14 * u);
-  ctx.lineTo(-58 * u, -14 * u);
+  ctx.moveTo(-132 * u, -8 * u);
+  ctx.lineTo(-126 * u, -15 * u);
+  ctx.lineTo(-84 * u, -15 * u);
   ctx.stroke();
 
   drawRivets(
     ctx,
     [
-      [-112, -56],
-      [-68, -56],
-      [-112, 56],
-      [-68, 56],
-      [-34, -26],
-      [-34, 26],
+      [-136, -54],
+      [-88, -54],
+      [-136, 54],
+      [-88, 54],
+      [-58, -26],
+      [-58, 26],
     ],
     u,
     pal,
@@ -1001,41 +983,235 @@ function drawArmoredBunker(ctx: CanvasRenderingContext2D, u: number, pal: Palett
 }
 
 /**
- * Massive brutalist chamfered bow ram wrapping around the glowing cyan shield emitter cavity.
+ * Heavy chamfered hammerhead / squared armored bow block (+X) stepping sharply OUT
+ * from the narrow midship waist, wrapping a square-ish recessed cyan shield-dome bay.
  */
-function drawBowRamAndEmitter(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
-  const emitX = 256 * u;
+function drawHammerheadBowAndEmitter(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
+  const emitX = 286 * u;
 
-  // 1. Recessed U-shaped dark armored cavity behind emitter
+  // 1. Massive solid squared/chamfered hammerhead bow armor block (solid steel aft of emitter bay!)
+  drawDropShadow(ctx, () => drawSymmetricPoly(ctx, BOW_HAMMERHEAD_UPPER, u), u, 5, 11, 0.62);
+
+  // Dark recessed cavity strictly INSIDE the forward (+X) prow bay behind the glowing dome
   ctx.fillStyle = pal.abyss;
-  drawSymmetricPoly(
+  ctx.strokeStyle = pal.seam;
+  ctx.lineWidth = Math.max(0.8, 1.4 * u);
+  drawPolygon(
     ctx,
     [
-      [314, -34],
-      [282, -44],
-      [226, -40],
-      [212, -22],
+      [324, -40],
+      [252, -40],
+      [244, -28],
+      [244, 28],
+      [252, 40],
+      [324, 40],
     ],
     u,
   );
   ctx.fill();
+  ctx.stroke();
 
-  // Inner angled bunker ribs reflecting soft cyan light from emitter dome
-  ctx.strokeStyle = rgba(pal.primary, 0.38);
-  ctx.lineWidth = Math.max(0.7, 1.25 * u);
-  for (const r of [18, 28, 38]) {
+  // Solid armored bow hull block wrapping seamlessly behind (x = 154..252) & around the bay
+  const bowGrad = ctx.createLinearGradient(0, -130 * u, 0, 130 * u);
+  bowGrad.addColorStop(0, pal.steelTop);
+  bowGrad.addColorStop(0.22, pal.steelHi);
+  bowGrad.addColorStop(0.68, pal.steelMid);
+  bowGrad.addColorStop(1, pal.steelDeep);
+  drawPolygon(
+    ctx,
+    [
+      [154, -92],
+      [162, -130],
+      [242, -130],
+      [272, -114],
+      [322, -46],
+      [322, -32],
+      [298, -28],
+      [268, -36],
+      [250, -32],
+      [246, -18],
+      [246, 18],
+      [250, 32],
+      [268, 36],
+      [298, 28],
+      [322, 32],
+      [322, 46],
+      [272, 114],
+      [242, 130],
+      [162, 130],
+      [154, 92],
+    ],
+    u,
+  );
+  ctx.fillStyle = bowGrad;
+  ctx.fill();
+  ctx.strokeStyle = pal.bevelLo;
+  ctx.lineWidth = Math.max(1.2, 2.3 * u);
+  ctx.stroke();
+
+  // Clip bow armor seams, chamfer bevel facets & weathered plating
+  ctx.save();
+  drawPolygon(
+    ctx,
+    [
+      [154, -92],
+      [162, -130],
+      [242, -130],
+      [272, -114],
+      [322, -46],
+      [322, -32],
+      [298, -28],
+      [268, -36],
+      [250, -32],
+      [246, -18],
+      [246, 18],
+      [250, 32],
+      [268, 36],
+      [298, 28],
+      [322, 32],
+      [322, 46],
+      [272, 114],
+      [242, 130],
+      [162, 130],
+      [154, 92],
+    ],
+    u,
+  );
+  ctx.clip();
+
+  // Subtle vertical weathered steel shading zones on solid bow bridge
+  ctx.fillStyle = pal.warmMetal;
+  ctx.fillRect(156 * u, -130 * u, 52 * u, 260 * u);
+
+  // Heavy central armored spine-latch block bridging midship railgun trench into solid bow deck
+  ctx.fillStyle = pal.steelHi;
+  ctx.strokeStyle = pal.seam;
+  ctx.lineWidth = Math.max(0.7, 1.3 * u);
+  ctx.fillRect(154 * u, -30 * u, 68 * u, 60 * u);
+  ctx.strokeRect(154 * u, -30 * u, 68 * u, 60 * u);
+
+  // Recessed armored center cap on bow spine bridge
+  ctx.fillStyle = pal.steelMid;
+  ctx.strokeStyle = pal.bevelSoft;
+  ctx.lineWidth = Math.max(0.5, 0.9 * u);
+  ctx.fillRect(166 * u, -18 * u, 42 * u, 36 * u);
+  ctx.strokeRect(166 * u, -18 * u, 42 * u, 36 * u);
+  ctx.strokeStyle = pal.seam;
+  ctx.beginPath();
+  ctx.moveTo(188 * u, -18 * u);
+  ctx.lineTo(188 * u, 18 * u);
+  ctx.moveTo(222 * u, -30 * u);
+  ctx.lineTo(222 * u, 30 * u);
+  ctx.stroke();
+
+  // Heavy vertical armor plate seam joining midship bridge to prow jaw block
+  ctx.fillStyle = pal.steelLo;
+  ctx.strokeStyle = pal.seam;
+  ctx.lineWidth = Math.max(0.6, 1.2 * u);
+  ctx.fillRect(222 * u, -24 * u, 24 * u, 48 * u);
+  ctx.strokeRect(222 * u, -24 * u, 24 * u, 48 * u);
+
+  for (const side of [-1, 1]) {
+    // Bold angled 45° cheek armor bevel facet
+    ctx.fillStyle = side < 0 ? pal.slabLight : pal.slabDark;
+    drawPolygon(
+      ctx,
+      [
+        [162, side * 130],
+        [242, side * 130],
+        [272, side * 114],
+        [322, side * 46],
+        [292, side * 40],
+        [252, side * 90],
+        [226, side * 102],
+        [162, side * 102],
+      ],
+      u,
+    );
+    ctx.fill();
+
+    // Heavy structural armor plating seams
+    ctx.strokeStyle = pal.seam;
+    ctx.lineWidth = Math.max(0.7, 1.35 * u);
     ctx.beginPath();
-    ctx.arc(emitX, 0, r * u, Math.PI * 0.56, Math.PI * 1.44);
+    ctx.moveTo(154 * u, side * 56 * u);
+    ctx.lineTo(314 * u, side * 56 * u);
+    ctx.moveTo(222 * u, side * 130 * u);
+    ctx.lineTo(222 * u, side * 30 * u);
+    ctx.moveTo(246 * u, side * 124 * u);
+    ctx.lineTo(294 * u, side * 56 * u);
+    ctx.moveTo(162 * u, side * 98 * u);
+    ctx.lineTo(222 * u, side * 98 * u);
+    ctx.stroke();
+
+    // Soft bevel highlight alongside main seam
+    ctx.strokeStyle = pal.bevelSoft;
+    ctx.lineWidth = Math.max(0.45, 0.85 * u);
+    ctx.beginPath();
+    ctx.moveTo(156 * u, (side * 56 + 1.4) * u);
+    ctx.lineTo(308 * u, (side * 56 + 1.4) * u);
+    ctx.stroke();
+
+    // Inner cyan reflection glow along squared jaw walls facing emitter bay
+    ctx.strokeStyle = rgba(pal.primary, 0.62);
+    ctx.lineWidth = Math.max(0.9, 1.8 * u);
+    ctx.beginPath();
+    ctx.moveTo(318 * u, side * 32 * u);
+    ctx.lineTo(298 * u, side * 28 * u);
+    ctx.lineTo(268 * u, side * 36 * u);
+    ctx.lineTo(250 * u, side * 32 * u);
+    ctx.stroke();
+
+    // Symmetrical paired amber (aft) & cyan (forward) indicator pips
+    ctx.fillStyle = pal.amberPip;
+    ctx.fillRect(184 * u, (side * 46 - 1.7) * u, 6.6 * u, 3.4 * u);
+    ctx.fillStyle = rgba(pal.primary, 0.96);
+    ctx.fillRect(230 * u, (side * 46 - 1.7) * u, 5.8 * u, 3.4 * u);
+
+    drawRivets(
+      ctx,
+      [
+        [170, side * 120],
+        [214, side * 120],
+        [214, side * 66],
+        [244, side * 112],
+        [278, side * 80],
+        [308, side * 48],
+      ],
+      u,
+      pal,
+    );
+  }
+
+  // Bold top-lit chamfer bevel highlight across squared upper hammerhead bow
+  ctx.strokeStyle = pal.bevelHi;
+  ctx.lineWidth = Math.max(1.0, 2.1 * u);
+  ctx.beginPath();
+  ctx.moveTo(154 * u, -92 * u);
+  ctx.lineTo(162 * u, -130 * u);
+  ctx.lineTo(242 * u, -130 * u);
+  ctx.lineTo(272 * u, -114 * u);
+  ctx.lineTo(322 * u, -46 * u);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Inner stepped cyan-lit armor ribs inside the recessed forward (+X) prow bay
+  ctx.strokeStyle = rgba(pal.primary, 0.48);
+  ctx.lineWidth = Math.max(0.7, 1.3 * u);
+  for (const r of [18, 26, 34]) {
+    ctx.beginPath();
+    ctx.arc(emitX, 0, r * u, Math.PI * 0.58, Math.PI * 1.42);
     ctx.stroke();
   }
 
-  // 2. Radiant cyan bow shield dome emitter core
+  // Radiant cyan shield dome emitter core projecting forward inside the squared bay
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
   const halo = ctx.createRadialGradient(emitX, 0, 2 * u, emitX, 0, 44 * u);
-  halo.addColorStop(0, rgba(mixRgb(pal.primary, [255, 255, 255], 0.94), 0.96));
-  halo.addColorStop(0.24, rgba(pal.primary, 0.68));
-  halo.addColorStop(0.56, rgba(pal.accent, 0.24));
+  halo.addColorStop(0, rgba(mixRgb(pal.primary, [255, 255, 255], 0.96), 0.98));
+  halo.addColorStop(0.24, rgba(pal.primary, 0.74));
+  halo.addColorStop(0.56, rgba(pal.accent, 0.28));
   halo.addColorStop(1, "rgba(0, 0, 0, 0)");
   ctx.fillStyle = halo;
   ctx.beginPath();
@@ -1043,160 +1219,76 @@ function drawBowRamAndEmitter(ctx: CanvasRenderingContext2D, u: number, pal: Pal
   ctx.fill();
   ctx.restore();
 
-  // Emitter machined lens ring & subtle inner cross-reticle arc
+  // Machined emitter lens housing
   ctx.fillStyle = pal.glowBright;
-  ctx.strokeStyle = rgba(pal.primary, 0.95);
-  ctx.lineWidth = Math.max(0.8, 1.5 * u);
+  ctx.strokeStyle = rgba(pal.primary, 0.96);
+  ctx.lineWidth = Math.max(0.9, 1.6 * u);
   ctx.beginPath();
-  ctx.arc(emitX, 0, 11 * u, 0, Math.PI * 2);
+  ctx.arc(emitX, 0, 11.5 * u, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // 3. Thick chamfered armored bow ram wrapping cleanly around cavity
-  drawDropShadow(ctx, () => drawSymmetricPoly(ctx, BOW_RAM_UPPER, u), u, 4, 9, 0.56);
-
-  const ramGrad = ctx.createLinearGradient(0, -144 * u, 0, 144 * u);
-  ramGrad.addColorStop(0, pal.steelHi);
-  ramGrad.addColorStop(0.24, pal.steelMid);
-  ramGrad.addColorStop(0.76, pal.steelLo);
-  ramGrad.addColorStop(1, pal.steelDeep);
-  drawSymmetricPoly(ctx, BOW_RAM_UPPER, u);
-  ctx.fillStyle = ramGrad;
-  ctx.fill();
-  ctx.strokeStyle = pal.seam;
-  ctx.lineWidth = Math.max(0.9, 1.8 * u);
-  ctx.stroke();
-
-  // Clip bow armor seam lines and chamfer bevels inside ram polygon
-  ctx.save();
-  drawSymmetricPoly(ctx, BOW_RAM_UPPER, u);
-  ctx.clip();
-
-  for (const side of [-1, 1]) {
-    // Heavy outer stepped armor bevel facet
-    ctx.fillStyle = side < 0 ? pal.slabLight : pal.slabDark;
-    drawPolygon(
-      ctx,
-      [
-        [176, side * 144],
-        [224, side * 144],
-        [248, side * 126],
-        [288, side * 82],
-        [264, side * 72],
-        [236, side * 102],
-        [220, side * 110],
-        [174, side * 110],
-      ],
-      u,
-    );
-    ctx.fill();
-
-    // Heavy geometric armor plating seams (reset strokeStyle/lineWidth cleanly every iteration!)
-    ctx.strokeStyle = pal.seam;
-    ctx.lineWidth = Math.max(0.6, 1.25 * u);
-    ctx.beginPath();
-    ctx.moveTo(160 * u, side * 56 * u);
-    ctx.lineTo(298 * u, side * 56 * u);
-    ctx.moveTo(220 * u, side * 144 * u);
-    ctx.lineTo(220 * u, side * 30 * u);
-    ctx.moveTo(248 * u, side * 126 * u);
-    ctx.lineTo(288 * u, side * 56 * u);
-    ctx.moveTo(176 * u, side * 104 * u);
-    ctx.lineTo(220 * u, side * 104 * u);
-    ctx.stroke();
-
-    // Soft bevel highlight alongside primary longitudinal seam
-    ctx.strokeStyle = pal.bevelSoft;
-    ctx.lineWidth = Math.max(0.4, 0.8 * u);
-    ctx.beginPath();
-    ctx.moveTo(162 * u, (side * 56 + 1.4) * u);
-    ctx.lineTo(292 * u, (side * 56 + 1.4) * u);
-    ctx.stroke();
-
-    // Inner cyan reflection along the thick jaw edge facing the dome
-    ctx.strokeStyle = rgba(pal.primary, 0.5);
-    ctx.lineWidth = Math.max(0.7, 1.5 * u);
-    ctx.beginPath();
-    ctx.moveTo(296 * u, side * 23 * u);
-    ctx.lineTo(272 * u, side * 30 * u);
-    ctx.lineTo(242 * u, side * 28 * u);
-    ctx.stroke();
-
-    // Crisp recessed micro-pips on bow armor cheek (amber outer, cyan inner matching concept)
-    ctx.fillStyle = pal.amberPip;
-    ctx.fillRect(194 * u, (side * 46 - 1.6) * u, 6.2 * u, 3.2 * u);
-    ctx.fillStyle = rgba(pal.primary, 0.94);
-    ctx.fillRect(236 * u, (side * 46 - 1.6) * u, 5.4 * u, 3.2 * u);
-
-    // Corner armor rivets
-    drawRivets(
-      ctx,
-      [
-        [176, side * 134],
-        [212, side * 134],
-        [212, side * 66],
-        [244, side * 116],
-        [278, side * 78],
-        [308, side * 40],
-      ],
-      u,
-      pal,
-    );
+  // Subtle recessed cyan glow reflection ticks along inner prow lip
+  ctx.fillStyle = rgba(pal.primary, 0.52);
+  for (const py of [-22, 22]) {
+    ctx.fillRect(318 * u, (py - 3.5) * u, 2.2 * u, 7 * u);
   }
 
-  // Bold top-lit chamfer bevel highlight across upper bow ram
-  ctx.strokeStyle = pal.bevelHi;
-  ctx.lineWidth = Math.max(0.9, 2.0 * u);
-  ctx.beginPath();
-  ctx.moveTo(160 * u, -56 * u);
-  ctx.lineTo(160 * u, -106 * u);
-  ctx.lineTo(176 * u, -144 * u);
-  ctx.lineTo(224 * u, -144 * u);
-  ctx.lineTo(248 * u, -126 * u);
-  ctx.lineTo(288 * u, -82 * u);
-  ctx.lineTo(316 * u, -48 * u);
-  ctx.lineTo(322 * u, -26 * u);
-  ctx.stroke();
-
-  ctx.restore();
-
-  // Re-draw recessed sockets + machined recoil pads for the 2 forwardmost railguns per side seated on bow ram
+  // Seat the 2 forwardmost broadside railguns per side (x = 195, 225, y = ±120) cleanly on bow cheeks
   for (const side of [-1, 1]) {
     for (const gx of [195, 225]) {
       ctx.fillStyle = pal.abyss;
       ctx.beginPath();
-      ctx.arc(gx * u, side * 120 * u, 10.2 * u, 0, Math.PI * 2);
+      ctx.arc(gx * u, side * 120 * u, 9.6 * u, 0, Math.PI * 2);
       ctx.fill();
-      drawSingleRecoilPad(ctx, gx, side * 120, u, pal);
+
+      ctx.fillStyle = pal.steelDeep;
+      ctx.strokeStyle = pal.bevelSoft;
+      ctx.lineWidth = Math.max(0.5, 0.9 * u);
+      ctx.beginPath();
+      ctx.arc(gx * u, side * 120 * u, 7.6 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     }
   }
+}
 
-  // Subtle recessed cyan glow reflection ticks along inner prow lip
-  ctx.fillStyle = rgba(pal.primary, 0.42);
-  for (const py of [-14, 14]) {
-    ctx.fillRect(306 * u, (py - 3.5) * u, 2.2 * u, 7 * u);
+/**
+ * Subtle perimeter PD turret collars placed only where they sit cleanly on solid steel armor
+ * (avoids floating dotted circles in the pinched waist empty space).
+ */
+function drawSeatedPdCollars(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
+  const collars: ReadonlyArray<[number, number]> = [
+    // Bow hammerhead armor deck (cleanly inset from bevels)
+    [292, -62],
+    [292, 62],
+    // Stern wing-sponson armor corners
+    [-198, -124],
+    [-198, 124],
+    [-68, -128],
+    [-68, 128],
+  ];
+  for (const [px, py] of collars) {
+    ctx.fillStyle = pal.abyss;
+    ctx.strokeStyle = pal.bevelSoft;
+    ctx.lineWidth = Math.max(0.45, 0.85 * u);
+    ctx.beginPath();
+    ctx.arc(px * u, py * u, 5 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   }
-
-  // Subtle recessed dark steel prow lip seating the bow PD turret (290, 0) without blocking glow
-  ctx.fillStyle = pal.steelDeep;
-  ctx.strokeStyle = pal.bevelSoft;
-  ctx.lineWidth = Math.max(0.5, 0.85 * u);
-  ctx.beginPath();
-  ctx.arc(290 * u, 0, 5.6 * u, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
 }
 
 function drawRunningLights(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
   const pips: ReadonlyArray<[number, number, string, number]> = [
-    [290, -76, pal.amberPip, 1.9],
-    [290, 76, pal.amberPip, 1.9],
-    [186, -142, pal.amberPip, 1.7],
-    [186, 142, pal.amberPip, 1.7],
-    [-254, -108, pal.amberPip, 1.6],
-    [-254, 108, pal.amberPip, 1.6],
-    [232, -134, rgba(pal.primary, 0.85), 1.5],
-    [232, 134, rgba(pal.primary, 0.85), 1.5],
+    [296, -84, pal.amberPip, 1.9],
+    [296, 84, pal.amberPip, 1.9],
+    [168, -122, pal.amberPip, 1.7],
+    [168, 122, pal.amberPip, 1.7],
+    [-238, -96, pal.amberPip, 1.6],
+    [-238, 96, pal.amberPip, 1.6],
+    [242, -122, rgba(pal.primary, 0.88), 1.6],
+    [242, 122, rgba(pal.primary, 0.88), 1.6],
   ];
   for (const [lx, ly, col, r] of pips) {
     ctx.fillStyle = col;
@@ -1218,44 +1310,27 @@ export function drawHumanOberegGiant(
 
   ctx.save();
 
-  // 1. Clean additive blue ion exhaust plumes trailing the quad stern nacelles
+  // 1. Clean tapered blue ion exhaust plumes trailing the 4 distinct stern thruster pods
   drawExhaustPlumes(ctx, u, pal);
 
-  // 2. Heavy brutalist slab outer hull with strong top-to-bottom 3D steel value gradient
-  const hullGrad = ctx.createLinearGradient(0, -162 * u, 0, 162 * u);
-  hullGrad.addColorStop(0, pal.steelHi);
-  hullGrad.addColorStop(0.24, pal.steelMid);
-  hullGrad.addColorStop(0.6, pal.steelLo);
-  hullGrad.addColorStop(1, pal.abyss);
-  drawSymmetricPoly(ctx, OUTER_UPPER, u);
-  ctx.fillStyle = hullGrad;
-  ctx.fill();
-  ctx.strokeStyle = pal.bevelLo;
-  ctx.lineWidth = Math.max(1.2, 2.5 * u);
-  ctx.stroke();
+  // 2. Four distinct heavy blocky stern thruster pods with exposed coolant pipes & collars
+  drawSternThrusterPods(ctx, u, pal);
 
-  drawOuterSlabArmor(ctx, u, pal);
+  // 3. WIDE flared angular rear armored wing-sponsons forming the unmistakable T-silhouette
+  drawSternBlockAndSponsons(ctx, u, pal);
 
-  // 3. Quad heavy armored stern thruster nacelles + aft PD overhang deck
-  drawSternThrusterNacelles(ctx, u, pal);
+  // 4. Pinched recessed midship waist deck, amber hazard gunwales, notched railgun bay ledges
+  //    & twin-rail centerline trench
+  drawMidshipWaistAndGunwales(ctx, u, pal);
 
-  // 4. Wide chamfered brutalist aft flank sponsons
-  drawAftSponsons(ctx, u, pal);
-
-  // 5. Recessed broadside gunwale trenches, amber hazard strips, and PD hardpoint collars
-  drawBroadsideGunwales(ctx, u, pal);
-  drawPdHardpointCollars(ctx, u, pal);
-
-  // 6. Central armored longitudinal deck, rear engineering louvers/manifolds & spine trench
-  drawCentralDeckAndSpine(ctx, u, pal);
-
-  // 7. Heavy cross-braced octagonal central armored bunker / citadel
+  // 5. Heavy cross-braced stepped octagonal armored bunker rising prominently in the stern block
   drawArmoredBunker(ctx, u, pal);
 
-  // 8. Thick chamfered bow ram wrapping around the glowing cyan shield emitter cavity
-  drawBowRamAndEmitter(ctx, u, pal);
+  // 6. Heavy chamfered hammerhead squared bow block wrapping the glowing cyan shield emitter bay
+  drawHammerheadBowAndEmitter(ctx, u, pal);
 
-  // 9. Micro amber & cyan navigation/status pips
+  // 7. Seated perimeter PD collars & micro amber/cyan status pips
+  drawSeatedPdCollars(ctx, u, pal);
   drawRunningLights(ctx, u, pal);
 
   ctx.restore();

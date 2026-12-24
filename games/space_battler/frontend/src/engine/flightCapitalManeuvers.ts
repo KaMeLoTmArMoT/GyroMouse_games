@@ -247,7 +247,21 @@ function updateBroadsideManeuver(
   const relativeY = target.velocity[1] - ship.velocity[1];
   const bearingRate = Math.abs(dx * relativeY - dy * relativeX) / Math.max(1, distance * distance);
   const slot = Number(ship.id.split("_").at(-1)) || 0;
-  const initialSide = ship.broadsideSide ?? (slot % 2 === 0 ? 1 : -1);
+  const fallbackSide = slot % 2 === 0 ? 1 : -1;
+  let initialSide = ship.broadsideSide;
+  if (initialSide === undefined) {
+    if (ship.hullModel === "human_obereg_giant") {
+      const starboardError = Math.abs(
+        normalizeAngle(aimBearing - doctrine.broadside.arcOffset - ship.heading),
+      );
+      const portError = Math.abs(
+        normalizeAngle(aimBearing + doctrine.broadside.arcOffset - ship.heading),
+      );
+      initialSide = portError < starboardError ? -1 : starboardError < portError ? 1 : fallbackSide;
+    } else {
+      initialSide = fallbackSide;
+    }
+  }
   // Import legacy capital state once, then expose reducer output to existing callers.
   const previous =
     ship.broadsideCycle ??
@@ -718,6 +732,7 @@ export function capitalIntent(
     };
   }
   updateBroadsideManeuver(ship, target, gun, aimBearing, doctrine, dx, dy, distance);
+  const noseSniperGiant = ship.hullModel === "alien_monolith_giant";
   const side = ship.broadsideCycle?.side ?? 1;
   let radius: number;
   let standoffThreshold: number;
@@ -733,19 +748,23 @@ export function capitalIntent(
           0,
         )
       : 0;
+    const sniperRange = noseSniperGiant ? (gun?.weapon.range ?? 0) : 0;
     radius = Math.max(
       standoffDistance(ship, target, gun, order, doctrine),
       ship.hullClass === "battleship" && hasHostileDreadnought
         ? (gun?.weapon.range ?? 0) * 0.85
         : 0,
       broadsideGiant ? maxOffensiveRange * 0.9 : 0,
+      noseSniperGiant ? sniperRange * 0.85 : 0,
     );
     const threshold = doctrine.standoffThreshold;
     standoffThreshold = broadsideGiant
       ? maxOffensiveRange
-      : "distance" in threshold
-        ? threshold.distance
-        : radius + threshold.margin;
+      : noseSniperGiant
+        ? sniperRange
+        : "distance" in threshold
+          ? threshold.distance
+          : radius + threshold.margin;
     if (context?.persistentCache) {
       context.cache.capitalIntentDecisions.set(ship, {
         tick: context.tick,
@@ -772,22 +791,25 @@ export function capitalIntent(
   const line = doctrine.formationWeave && !closing && formationWeaveCount > 0;
   const slot = Number(ship.id.split("_").at(-1)) || 0;
   const phase = time * 0.35 + slot * 2.1;
-  const lateralBias = closing
+  const lateralBias = closing || noseSniperGiant
     ? 0
     : line
       ? ship.maxSpeed * 0.25 * Math.cos(phase)
       : boundary * ship.maxSpeed * 0.6 * side;
+  const reverseAlongHull = noseSniperGiant && distance < radius;
   const approach = StandoffApproachBlock(ship, target, radius, lateralBias, {
     ...doctrine.approach,
     standoffThreshold,
     aimBearing,
     reverseScale: doctrine.boundaryRetreatDamping ? 1 - boundary : 1,
-    radialBias: line ? ship.maxSpeed * 0.2 * Math.sin(phase) : 0,
+    radialBias: line && !noseSniperGiant ? ship.maxSpeed * 0.2 * Math.sin(phase) : 0,
+    direction: reverseAlongHull ? [Math.cos(ship.heading), Math.sin(ship.heading)] : undefined,
     dx,
     dy,
     distance,
   });
   const weaving =
+    !noseSniperGiant &&
     !approach.closing &&
     (doctrine.broadside.continuous || ship.broadsideCycle?.phase === "broadside_hold");
   const intent = weaving

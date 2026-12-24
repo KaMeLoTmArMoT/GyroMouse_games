@@ -897,6 +897,9 @@ export class VisualEffectsManager {
           ship.heading + side * Math.PI * 0.5,
         );
       }
+      if (ship.hullModel === "human_obereg_giant" || ship.hullModel === "alien_monolith_giant") {
+        continue;
+      }
       const speed = engineSpeed(ship);
       if (speed < 0.05) continue;
       const nozzles = engineNozzles(ship);

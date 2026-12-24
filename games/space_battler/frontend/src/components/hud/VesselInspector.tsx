@@ -91,15 +91,6 @@ const VETERANCY_BADGE_CLASS: Record<CrewVeterancy, string> = {
   ace: "border-amber-700 bg-amber-950/50 text-amber-300",
 };
 
-const RANGE_LEGEND_ITEMS = [
-  { label: "PD", color: "#f59e0b" },
-  { label: "Rail", color: "#38bdf8" },
-  { label: "Beam", color: "#e879f9" },
-  { label: "Plasma", color: "#34d399" },
-  { label: "Torp", color: "#fb7185" },
-  { label: "Shield", color: "#67e8f9" },
-] as const;
-
 function isShipEwJammed(ship: ShipState, ships: readonly ShipState[]): boolean {
   if (!ship.isAlive || ship.isDebris || ship.isDocked) return false;
   if (ship.team !== 0 && ship.team !== 1) return false;
@@ -187,18 +178,6 @@ export function VesselInspector({
             </span>
           )}
         </div>
-      </div>
-
-      <div className="mb-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded border border-zinc-800/70 bg-zinc-900/50 px-2 py-1 text-[9px] font-mono text-zinc-400">
-        {RANGE_LEGEND_ITEMS.map((item) => (
-          <span key={item.label} className="inline-flex items-center gap-1">
-            <span
-              className="h-1.5 w-1.5 rounded-full shrink-0"
-              style={{ backgroundColor: item.color }}
-            />
-            {item.label}
-          </span>
-        ))}
       </div>
 
       {copiedNotification && (
