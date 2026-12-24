@@ -109,8 +109,8 @@ describe("rework vertical slice profiles", () => {
       );
       expect(turret.weapon.flak!.blastRadius).toBeGreaterThanOrEqual(32);
       expect(turret.weapon.flak!.blastRadius).toBeLessThanOrEqual(36);
-      expect(turret.weapon.flak!.missileDamage).toBeGreaterThanOrEqual(26);
-      expect(turret.weapon.flak!.missileDamage).toBeLessThanOrEqual(30);
+      expect(turret.weapon.flak!.missileDamage).toBeGreaterThanOrEqual(4);
+      expect(turret.weapon.flak!.missileDamage).toBeLessThanOrEqual(10);
       expect(turret.weapon.flak!.spread).toBeGreaterThanOrEqual(0.045);
       expect(turret.weapon.flak!.spread).toBeLessThanOrEqual(0.055);
     }

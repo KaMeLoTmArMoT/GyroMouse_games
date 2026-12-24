@@ -98,10 +98,12 @@ const ALIEN_SECONDARY_PLASMA: WeaponDefinition = {
 const ALIEN_LASER_PD: WeaponDefinition = {
   weaponType: "point_defense",
   name: "Precision Laser PD",
-  damage: 12,
-  cooldown: 0.25,
+  damage: 1,
+  cooldown: 0.7,
   range: 750,
-  projectileSpeed: 0,
+  // Non-zero projectile speed ensures damage & cooldown apply instead of the
+  // continuous 110 DPS laserPD beam path in shipWeaponSystem.ts.
+  projectileSpeed: 2200,
   trackingSpeed: 7.0,
   shieldMultiplier: 0.4,
   armorMultiplier: 0.4,
@@ -124,7 +126,7 @@ const ALIEN_PULSE_PD: WeaponDefinition = {
     lifetime: 1.0,
     triggerRadius: 18,
     blastRadius: 34,
-    missileDamage: 28,
+    missileDamage: 4,
     spread: 0.05,
   },
   cost: 240,

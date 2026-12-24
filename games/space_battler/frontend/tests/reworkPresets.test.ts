@@ -22,6 +22,10 @@ const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; te
   giant_vs_200_mosquitoes: { total: 201, team0: 1, team1: 200 },
   giant_vs_20_bombers: { total: 21, team0: 1, team1: 20 },
   giant_vs_mixed_strike: { total: 179, team0: 1, team1: 178 },
+  alien_vs_100_mosquitoes: { total: 101, team0: 1, team1: 100 },
+  alien_vs_200_mosquitoes: { total: 201, team0: 1, team1: 200 },
+  alien_vs_20_bombers: { total: 21, team0: 1, team1: 20 },
+  alien_vs_mixed_strike: { total: 179, team0: 1, team1: 178 },
 };
 
 function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number): Uint8Array {
@@ -39,13 +43,17 @@ function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number
 }
 
 describe("rework presets", () => {
-  it("exposes all 5 expected preset ids", () => {
+  it("exposes all 9 expected preset ids", () => {
     expect(REWORK_PRESETS).toEqual([
       "giant_vs_giant",
       "giant_vs_100_mosquitoes",
       "giant_vs_200_mosquitoes",
       "giant_vs_20_bombers",
       "giant_vs_mixed_strike",
+      "alien_vs_100_mosquitoes",
+      "alien_vs_200_mosquitoes",
+      "alien_vs_20_bombers",
+      "alien_vs_mixed_strike",
     ]);
   });
 
@@ -95,6 +103,17 @@ describe("rework presets", () => {
     const bombers = ships.filter((s) => s.team === 1 && s.id.startsWith("bomber_"));
     const mosquitoes = ships.filter((s) => s.team === 1 && s.id.startsWith("mosquito_"));
     expect(team0).toHaveLength(1);
+    expect(bombers).toHaveLength(28);
+    expect(mosquitoes).toHaveLength(150);
+  });
+
+  it("alien_vs_mixed_strike mirrors 1 Alien giant vs 28 bombers + 150 mosquitoes", () => {
+    const ships = assembleReworkPreset("alien_vs_mixed_strike", 42);
+    const team0 = ships.filter((s) => s.team === 0);
+    const bombers = ships.filter((s) => s.team === 1 && s.id.startsWith("bomber_"));
+    const mosquitoes = ships.filter((s) => s.team === 1 && s.id.startsWith("mosquito_"));
+    expect(team0).toHaveLength(1);
+    expect(team0[0].hullModel).toBe("alien_monolith_giant");
     expect(bombers).toHaveLength(28);
     expect(mosquitoes).toHaveLength(150);
   });

@@ -12,9 +12,97 @@ export const REWORK_PRESETS = [
   "giant_vs_200_mosquitoes",
   "giant_vs_20_bombers",
   "giant_vs_mixed_strike",
+  "alien_vs_100_mosquitoes",
+  "alien_vs_200_mosquitoes",
+  "alien_vs_20_bombers",
+  "alien_vs_mixed_strike",
 ] as const;
 
 export type ReworkPresetId = (typeof REWORK_PRESETS)[number];
+
+function spawnMosquitoRings(
+  ships: ShipState[],
+  team: number,
+  count: number,
+  rings: readonly number[],
+  jitter: number,
+  rng: () => number,
+): void {
+  let spawned = 0;
+  for (let r = 0; r < rings.length && spawned < count; r++) {
+    const ringCount = rings[r];
+    const baseRadius = 1500 + r * 420;
+    const phaseOffset = rng() * Math.PI * 2;
+    for (let i = 0; i < ringCount && spawned < count; i++) {
+      const angle = phaseOffset + (i / ringCount) * Math.PI * 2 + (rng() - 0.5) * jitter;
+      const radius = baseRadius + (rng() - 0.5) * 140;
+      const x = Math.cos(angle) * radius;
+      const y = Math.sin(angle) * radius;
+      const heading = Math.atan2(-y, -x);
+      const piloted = i % 2 === 0;
+      ships.push(createMosquito(team, [x, y], heading, `mosquito_${spawned}`, piloted));
+      spawned++;
+    }
+  }
+}
+
+function spawnBomberArc(
+  ships: ShipState[],
+  team: number,
+  count: number,
+  originX: number,
+  rng: () => number,
+): void {
+  const arcSpan = Math.PI * 0.72;
+  const baseRadius = 2400;
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    const angle = -arcSpan * 0.5 + t * arcSpan + (rng() - 0.5) * 0.04;
+    const radius = baseRadius + (rng() - 0.5) * 180;
+    const x = originX + Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+    const heading = Math.atan2(-y, originX - x);
+    ships.push(createTorpedoBomber(team, [x, y], heading, `bomber_${i}`));
+  }
+}
+
+function spawnMixedStrike(
+  ships: ShipState[],
+  team: number,
+  mosquitoes: number,
+  bombers: number,
+  rng: () => number,
+): void {
+  const mosqRings = 3;
+  let spawnedM = 0;
+  for (let r = 0; r < mosqRings && spawnedM < mosquitoes; r++) {
+    const remaining = mosquitoes - spawnedM;
+    const ringsLeft = mosqRings - r;
+    const ringCount = Math.ceil(remaining / ringsLeft);
+    const baseRadius = 1520 + r * 260;
+    const phaseOffset = rng() * Math.PI * 2;
+    for (let i = 0; i < ringCount && spawnedM < mosquitoes; i++) {
+      const angle = phaseOffset + (i / ringCount) * Math.PI * 2 + (rng() - 0.5) * 0.08;
+      const radius = baseRadius + (rng() - 0.5) * 100;
+      const x = Math.cos(angle) * radius;
+      const y = Math.sin(angle) * radius;
+      const heading = Math.atan2(-y, -x);
+      const piloted = spawnedM % 2 === 0;
+      ships.push(createMosquito(team, [x, y], heading, `mosquito_${spawnedM}`, piloted));
+      spawnedM++;
+    }
+  }
+
+  const bomberPhase = rng() * Math.PI * 2;
+  for (let i = 0; i < bombers; i++) {
+    const angle = bomberPhase + (i / bombers) * Math.PI * 2 + (rng() - 0.5) * 0.06;
+    const radius = 2300 + (rng() - 0.5) * 320;
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+    const heading = Math.atan2(-y, -x);
+    ships.push(createTorpedoBomber(team, [x, y], heading, `bomber_${i}`));
+  }
+}
 
 /** Small deterministic Mulberry32 PRNG returning values in [0, 1). */
 function createRng(seed: number): () => number {
@@ -144,6 +232,30 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
         ships.push(createTorpedoBomber(1, [x, y], heading, `bomber_${i}`));
       }
 
+      return ships;
+    }
+
+    case "alien_vs_100_mosquitoes": {
+      const ships: ShipState[] = [createAlienNoseSniperGiant(0, [0, 0], 0, "alien_giant_0")];
+      spawnMosquitoRings(ships, 1, 100, [20, 30, 50], 0.08, rng);
+      return ships;
+    }
+
+    case "alien_vs_200_mosquitoes": {
+      const ships: ShipState[] = [createAlienNoseSniperGiant(0, [0, 0], 0, "alien_giant_0")];
+      spawnMosquitoRings(ships, 1, 200, [25, 40, 60, 75], 0.06, rng);
+      return ships;
+    }
+
+    case "alien_vs_20_bombers": {
+      const ships: ShipState[] = [createAlienNoseSniperGiant(0, [-1400, 0], 0, "alien_giant_0")];
+      spawnBomberArc(ships, 1, 20, -1400, rng);
+      return ships;
+    }
+
+    case "alien_vs_mixed_strike": {
+      const ships: ShipState[] = [createAlienNoseSniperGiant(0, [0, 0], 0, "alien_giant_0")];
+      spawnMixedStrike(ships, 1, 150, 28, rng);
       return ships;
     }
   }
