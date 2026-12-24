@@ -109,6 +109,27 @@ const ALIEN_LASER_PD: WeaponDefinition = {
   cost: 150,
 };
 
+const ALIEN_PULSE_PD: WeaponDefinition = {
+  weaponType: "point_defense",
+  name: "Pulse Intercept Array",
+  damage: 3,
+  cooldown: 0.26,
+  range: 1520,
+  projectileSpeed: 2000,
+  trackingSpeed: 6.4,
+  shieldMultiplier: 0.35,
+  armorMultiplier: 0.35,
+  hullMultiplier: 0.4,
+  flak: {
+    lifetime: 1.0,
+    triggerRadius: 18,
+    blastRadius: 34,
+    missileDamage: 28,
+    spread: 0.05,
+  },
+  cost: 240,
+};
+
 const MOSQUITO_PLASMA: WeaponDefinition = {
   weaponType: "plasma",
   name: "Light Pulse Blaster",
@@ -312,6 +333,36 @@ function buildAlienSniperTurrets(shipId: string): TurretMountState[] {
         7,
         3,
         (i % 6) * 0.04,
+      ),
+    );
+  }
+  // 6 long-range pulse intercept PD arrays (3 port + 3 starboard) = 54 total
+  const pulsePdX = [-140, 0, 140];
+  for (let i = 0; i < pulsePdX.length; i++) {
+    const x = pulsePdX[i];
+    const stagger = i * 0.08;
+    turrets.push(
+      makeTurret(
+        `${shipId}_port_pulse_pd_${i}`,
+        [x, -68],
+        [-Math.PI * 0.9, -Math.PI * 0.1],
+        -Math.PI / 2,
+        ALIEN_PULSE_PD,
+        13,
+        5,
+        stagger,
+      ),
+    );
+    turrets.push(
+      makeTurret(
+        `${shipId}_stbd_pulse_pd_${i}`,
+        [x, 68],
+        [Math.PI * 0.1, Math.PI * 0.9],
+        Math.PI / 2,
+        ALIEN_PULSE_PD,
+        13,
+        5,
+        stagger + 0.04,
       ),
     );
   }

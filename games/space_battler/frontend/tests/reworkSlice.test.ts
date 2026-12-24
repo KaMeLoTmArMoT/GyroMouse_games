@@ -58,7 +58,7 @@ describe("rework vertical slice profiles", () => {
     }
   });
 
-  it("creates Alien Nose Sniper Giant with widened nose armor (~35-40%), 48 turrets, and spinal lasers", () => {
+  it("creates Alien Nose Sniper Giant with widened nose armor (~35-40%), 54 turrets, and spinal lasers", () => {
     const giant = createAlienNoseSniperGiant(1, [1500, 0], Math.PI, "alien_giant_0");
 
     expect(giant.team).toBe(1);
@@ -73,21 +73,46 @@ describe("rework vertical slice profiles", () => {
     expect(noseShare).toBeGreaterThanOrEqual(0.35);
     expect(noseShare).toBeLessThanOrEqual(0.4);
 
-    expect(giant.turrets).toHaveLength(48);
-    expect(giant.turretCount).toBe(48);
+    expect(giant.turrets).toHaveLength(54);
+    expect(giant.turretCount).toBe(54);
 
     const spinalLasers = giant.turrets.filter((t) => t.weapon.weaponType === "beam_laser");
     const pdTurrets = giant.turrets.filter((t) => t.weapon.weaponType === "point_defense");
+    const shortPd = pdTurrets.filter((t) => t.id.includes("_pd_") && !t.id.includes("_pulse_pd_"));
+    const pulsePd = pdTurrets.filter((t) => t.id.includes("_pulse_pd_"));
     expect(spinalLasers.length).toBeGreaterThan(0);
-    expect(pdTurrets.length).toBeGreaterThan(0);
+    expect(pdTurrets.length).toBe(30);
+    expect(shortPd.length).toBe(24);
+    expect(pulsePd.length).toBe(6);
     for (const turret of spinalLasers) {
       expect(turret.isSpinalGimbal).toBe(true);
       expect(turret.weapon.range).toBeGreaterThanOrEqual(3800);
       expect(turret.weapon.range).toBeLessThanOrEqual(4500);
     }
-    for (const turret of pdTurrets) {
+    for (const turret of shortPd) {
       expect(turret.weapon.range).toBeGreaterThanOrEqual(650);
       expect(turret.weapon.range).toBeLessThanOrEqual(900);
+    }
+    for (const turret of pulsePd) {
+      expect(turret.weapon.name).toBe("Pulse Intercept Array");
+      expect(turret.weapon.range).toBeGreaterThanOrEqual(1500);
+      expect(turret.weapon.range).toBeLessThanOrEqual(1550);
+      expect(turret.weapon.trackingSpeed).toBeGreaterThan(5.5);
+      expect(turret.weapon.cooldown).toBeGreaterThanOrEqual(0.24);
+      expect(turret.weapon.cooldown).toBeLessThanOrEqual(0.28);
+      expect(turret.weapon.damage).toBeGreaterThanOrEqual(2);
+      expect(turret.weapon.damage).toBeLessThanOrEqual(3);
+      expect(turret.weapon.flak).toBeDefined();
+      expect(turret.weapon.flak!.lifetime).toBeGreaterThanOrEqual(1.0);
+      expect(turret.weapon.flak!.lifetime * turret.weapon.projectileSpeed).toBeGreaterThanOrEqual(
+        turret.weapon.range,
+      );
+      expect(turret.weapon.flak!.blastRadius).toBeGreaterThanOrEqual(32);
+      expect(turret.weapon.flak!.blastRadius).toBeLessThanOrEqual(36);
+      expect(turret.weapon.flak!.missileDamage).toBeGreaterThanOrEqual(26);
+      expect(turret.weapon.flak!.missileDamage).toBeLessThanOrEqual(30);
+      expect(turret.weapon.flak!.spread).toBeGreaterThanOrEqual(0.045);
+      expect(turret.weapon.flak!.spread).toBeLessThanOrEqual(0.055);
     }
   });
 
