@@ -725,14 +725,27 @@ export function capitalIntent(
     radius = cachedDecision!.radius;
     standoffThreshold = cachedDecision!.standoffThreshold;
   } else {
+    const broadsideGiant = ship.hullModel === "human_obereg_giant";
+    const maxOffensiveRange = broadsideGiant
+      ? ship.turrets.reduce(
+          (max, t) =>
+            t.weapon.weaponType === "point_defense" ? max : Math.max(max, t.weapon.range),
+          0,
+        )
+      : 0;
     radius = Math.max(
       standoffDistance(ship, target, gun, order, doctrine),
       ship.hullClass === "battleship" && hasHostileDreadnought
         ? (gun?.weapon.range ?? 0) * 0.85
         : 0,
+      broadsideGiant ? maxOffensiveRange * 0.9 : 0,
     );
     const threshold = doctrine.standoffThreshold;
-    standoffThreshold = "distance" in threshold ? threshold.distance : radius + threshold.margin;
+    standoffThreshold = broadsideGiant
+      ? maxOffensiveRange
+      : "distance" in threshold
+        ? threshold.distance
+        : radius + threshold.margin;
     if (context?.persistentCache) {
       context.cache.capitalIntentDecisions.set(ship, {
         tick: context.tick,

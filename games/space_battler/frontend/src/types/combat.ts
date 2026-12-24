@@ -61,6 +61,11 @@ export interface WeaponDefinition {
   armorMultiplier: number;
   hullMultiplier: number;
   baseCritChance?: number;
+  penetration?: number;
+  aoeRadius?: number;
+  fuseDelay?: number;
+  armingThreshold?: number;
+  ballisticKind?: "railgun" | "ap" | "he" | "torpedo";
   cost: number;
   flak?: { lifetime: number; triggerRadius: number; blastRadius: number; missileDamage: number };
 }

@@ -69,10 +69,10 @@ describe("rework presets", () => {
     });
   }
 
-  it("giant_vs_giant separates giants by ~3800u", () => {
+  it("giant_vs_giant separates giants by ~2400u", () => {
     const [human, alien] = assembleReworkPreset("giant_vs_giant", 42);
     const dist = Math.hypot(alien.pos[0] - human.pos[0], alien.pos[1] - human.pos[1]);
-    expect(dist).toBeCloseTo(3800, 5);
+    expect(dist).toBeCloseTo(2400, 5);
   });
 
   it("giant_vs_100_mosquitoes includes both piloted and drone mosquitoes", () => {

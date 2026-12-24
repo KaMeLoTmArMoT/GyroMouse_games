@@ -29,6 +29,7 @@ import { moveCarrierRecovery, updateCarrierHangars } from "./carrierHangar";
 import { CollisionContactSolver } from "./collisionContactSolver";
 import type { CombatObserver } from "./combatTelemetry";
 import type { CrewVeterancy } from "./crewVeterancy";
+import { tickCrewRepair } from "./damageModel";
 import { FighterMissionSystem, type FighterWingVisual } from "./fighterMissionSystem";
 import { acquireMountTarget, prepareFireControlContext } from "./fireControl";
 import { redeployFleetRemnants } from "./fleetBuilder";
@@ -540,6 +541,9 @@ export class ClientCombatSimulation {
     this.shieldHaven.update(externalShips, this.timeElapsed);
     for (const ship of combatShips) {
       if (!ship.isAlive || ship.isDocked) continue;
+      if (ship.subsystems) {
+        tickCrewRepair(ship, FIXED_STEP, 0.012);
+      }
       for (const turret of ship.turrets)
         if (!this.beamChannels.has(turret))
           turret.cooldownTimer = Math.max(0, turret.cooldownTimer - dt);

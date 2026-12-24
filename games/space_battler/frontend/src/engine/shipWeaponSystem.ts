@@ -2,12 +2,14 @@ import type {
   ArmorSectorIndex,
   ProjectileState,
   ShipState,
+  SubsystemKey,
   TurretMountState,
   Vector2,
   WeaponDefinition,
 } from "../types/combat";
 import type { BeamChannel, BeamLaserSystem } from "./beamLaserSystem";
 import {
+  applySubsystemDamage,
   checkReactorDetonation,
   computeOverpenAndCrit,
   getCrewCooldownMultiplier,
@@ -25,7 +27,7 @@ import {
   vecScale,
   vecSub,
 } from "./math2d";
-import type { ProjectileEngine } from "./projectileEngine";
+import { type ProjectileEngine, setBallisticMeta } from "./projectileEngine";
 import { pointDefenseMode, projectileLifetime, projectileMaxHp } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
 
@@ -50,6 +52,24 @@ type WeaponContext = Pick<
 >;
 
 const FIXED_STEP = 1 / 60;
+
+function sectorToSubsystem(sectorIndex: ArmorSectorIndex): SubsystemKey {
+  switch (sectorIndex) {
+    case 0:
+      return "shieldDeflectors";
+    case 1:
+    case 7:
+      return "crew";
+    case 2:
+    case 6:
+      return "reactor";
+    case 3:
+    case 5:
+      return "thrusters";
+    case 4:
+      return "mainEngines";
+  }
+}
 
 export class ShipWeaponSystem {
   private projectileCounter = 0;
@@ -196,7 +216,7 @@ export class ShipWeaponSystem {
       turret.weapon.projectileSpeed,
     );
     const lifetime = projectileLifetime(turret.weapon);
-    context.projectiles.push({
+    const proj: ProjectileState = {
       id: `proj_${this.projectileCounter}`,
       weaponType: turret.weapon.weaponType,
       weapon: {
@@ -214,7 +234,17 @@ export class ShipWeaponSystem {
       hp: projectileMaxHp(turret.weapon),
       maxHp: projectileMaxHp(turret.weapon),
       isFlakBurst: Boolean(turret.weapon.flak),
-    });
+    };
+    if (turret.weapon.ballisticKind) {
+      setBallisticMeta(proj, {
+        kind: turret.weapon.ballisticKind,
+        aoeRadius: turret.weapon.aoeRadius,
+        aoeDamage: turret.weapon.damage,
+        fuseDelay: turret.weapon.fuseDelay,
+        armingThreshold: turret.weapon.armingThreshold,
+      });
+    }
+    context.projectiles.push(proj);
     context.onProjectileFire?.(turret.weapon.weaponType, [...spawnPos]);
     if (turret.weapon.weaponType === "missile") this.onTorpedoLaunch(ship, turret, spawnPos);
   }
@@ -344,7 +374,7 @@ export class ShipWeaponSystem {
       const sectorArmor = ship.armorSectors[sectorIndex];
       const sectorMax = ship.armorSectorsMax[sectorIndex];
       const effectiveArmor = (sectorMax > 0 ? sectorArmor / sectorMax : 0) * ship.armorRating;
-      const penetration = channel ? weapon.damage : remaining;
+      const penetration = weapon.penetration ?? (channel ? weapon.damage : remaining);
       const { critChance, critMultiplier } = computeOverpenAndCrit(
         penetration,
         effectiveArmor,
@@ -388,6 +418,14 @@ export class ShipWeaponSystem {
         const hullDmg = remaining * weapon.hullMultiplier * (isCrit ? critMultiplier : 1);
         totalAbsorbedOrDealt += Math.min(ship.hullCurrent, hullDmg);
         ship.hullCurrent = Math.max(0, ship.hullCurrent - hullDmg);
+        if (ship.subsystems && hullDmg > 0) {
+          const damageRatio = (hullDmg / Math.max(ship.hullMax, 1)) * (isCrit ? 1.8 : 0.7);
+          const subsystemKey = sectorToSubsystem(sectorIndex);
+          applySubsystemDamage(ship, subsystemKey, damageRatio);
+          if (isCrit && (sectorIndex === 2 || sectorIndex === 6)) {
+            applySubsystemDamage(ship, "crew", damageRatio * 0.25);
+          }
+        }
         if (ship.hullCurrent <= 0) this.destroyShip(ship, attackerTeam);
       }
       this.recordAttackerDamage(attackerTeam, totalAbsorbedOrDealt);
@@ -396,7 +434,7 @@ export class ShipWeaponSystem {
 
     if (ship.armorCurrent > 0 && remaining > 0) {
       // A beam's armor penetration is based on its full pulse, not the tiny tick size.
-      const penetration = channel ? weapon.damage : remaining;
+      const penetration = weapon.penetration ?? (channel ? weapon.damage : remaining);
       const mitigation = penetration / (penetration + ship.armorRating);
       const mitigated = remaining * weapon.armorMultiplier * mitigation;
       if (ship.armorCurrent >= mitigated) {
