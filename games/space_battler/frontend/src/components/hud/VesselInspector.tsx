@@ -1,4 +1,5 @@
-import { Copy, Shield, Target } from "lucide-react";
+import { Check, Copy, Shield, Target } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { CARRIER_FABRICATION_INTERVAL, carrierFabricationProgress } from "../../engine/carrierHangar";
 import type { CrewVeterancy } from "../../engine/crewVeterancy";
 import {
@@ -90,6 +91,15 @@ const VETERANCY_BADGE_CLASS: Record<CrewVeterancy, string> = {
   ace: "border-amber-700 bg-amber-950/50 text-amber-300",
 };
 
+const RANGE_LEGEND_ITEMS = [
+  { label: "PD", color: "#f59e0b" },
+  { label: "Rail", color: "#38bdf8" },
+  { label: "Beam", color: "#e879f9" },
+  { label: "Plasma", color: "#34d399" },
+  { label: "Torp", color: "#fb7185" },
+  { label: "Shield", color: "#67e8f9" },
+] as const;
+
 function isShipEwJammed(ship: ShipState, ships: readonly ShipState[]): boolean {
   if (!ship.isAlive || ship.isDebris || ship.isDocked) return false;
   if (ship.team !== 0 && ship.team !== 1) return false;
@@ -123,6 +133,30 @@ export function VesselInspector({
   onCopyTelemetry,
 }: VesselInspectorProps) {
   const ewJammed = selectedShip ? isShipEwJammed(selectedShip, sim.ships) : false;
+  const [copiedShipId, setCopiedShipId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const idCopied = selectedShip !== undefined && copiedShipId === selectedShip.id;
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyShipId = () => {
+    if (!selectedShip) return;
+    void navigator.clipboard?.writeText(selectedShip.id);
+    setCopiedShipId(selectedShip.id);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedShipId(null);
+      copyTimerRef.current = null;
+    }, 1200);
+  };
 
   return (
     <div className="flex-1 border border-zinc-800/80 rounded-lg p-3 bg-zinc-950/50 flex flex-col overflow-y-auto select-text">
@@ -155,6 +189,18 @@ export function VesselInspector({
         </div>
       </div>
 
+      <div className="mb-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded border border-zinc-800/70 bg-zinc-900/50 px-2 py-1 text-[9px] font-mono text-zinc-400">
+        {RANGE_LEGEND_ITEMS.map((item) => (
+          <span key={item.label} className="inline-flex items-center gap-1">
+            <span
+              className="h-1.5 w-1.5 rounded-full shrink-0"
+              style={{ backgroundColor: item.color }}
+            />
+            {item.label}
+          </span>
+        ))}
+      </div>
+
       {copiedNotification && (
         <div className="text-[10px] text-emerald-400 font-mono mb-2 bg-emerald-950/30 p-1 rounded border border-emerald-800 text-center">
           Telemetry copied to clipboard!
@@ -165,7 +211,34 @@ export function VesselInspector({
         <div className="space-y-3 text-xs select-text">
           <div>
             <div className="font-semibold text-zinc-200 select-all">{selectedShip.name}</div>
-            <div className="text-[10px] text-zinc-500 font-mono flex items-center justify-between mt-0.5">
+            <div className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded border border-zinc-800 bg-zinc-900/90 px-1.5 py-0.5 text-[10px] font-mono">
+              <span className="truncate text-zinc-400 select-all" title={selectedShip.id}>
+                #{selectedShip.id}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyShipId}
+                title="Copy Ship ID"
+                className={`inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide transition-colors cursor-pointer ${
+                  idCopied
+                    ? "bg-emerald-950/70 text-emerald-400"
+                    : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                }`}
+              >
+                {idCopied ? (
+                  <>
+                    <Check className="w-2.5 h-2.5" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-2.5 h-2.5" />
+                    Copy
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="text-[10px] text-zinc-500 font-mono flex items-center justify-between mt-1">
               <span>
                 Class:{" "}
                 <span className="uppercase text-zinc-300 select-all">{selectedShip.hullClass}</span>

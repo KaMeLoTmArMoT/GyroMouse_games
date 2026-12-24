@@ -4,7 +4,7 @@ import { circleContactFraction, type MapObstacle, mapObstacleHitFraction } from 
 import { guidedObstacleAvoidanceAngle, sweptHit } from "./fireControl";
 import { clamp, normalizeAngle, vecAdd, vecScale, vecSub } from "./math2d";
 import { EW_JAM_RADIUS_SQ, isJammedByEnemyEw, navigationContext } from "./navigationContext";
-import { activeShieldRadius, shieldEnvelopeRadius } from "./shieldGeometry";
+import { activeShieldRadius, hullEllipseAxes, shieldEnvelopeRadius } from "./shieldGeometry";
 import { isHeavyTorpedo, pointDefenseMode } from "./shipProfiles";
 import { SPATIAL_CELL_SIZE } from "./spatialGridConstants";
 import type { TeamIntel } from "./teamIntel";
@@ -21,6 +21,25 @@ function missileIdHash(id: string): number {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
   return h;
+}
+
+/** Exact swept-segment hit fraction against an oriented local-space ellipse (unit-circle transform). */
+function sweptEllipseHit(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  heading: number,
+  rx: number,
+  ry: number,
+): number | null {
+  const cos = Math.cos(heading);
+  const sin = Math.sin(heading);
+  const lx0 = (x0 * cos + y0 * sin) / rx;
+  const ly0 = (-x0 * sin + y0 * cos) / ry;
+  const lx1 = (x1 * cos + y1 * sin) / rx;
+  const ly1 = (-x1 * sin + y1 * cos) / ry;
+  return sweptHit([lx0, ly0], [lx1, ly1], 1);
 }
 
 export type FlakBurstCallback = (pos: Vector2, radius: number, ownerTeam: number) => void;
@@ -545,7 +564,7 @@ export class ProjectileEngine {
 
       const flak = p.weapon.flak;
       const fraction = step / dt;
-      const victimIndex = hotLoops.findProjectileShipHitWasm(
+      let victimIndex = hotLoops.findProjectileShipHitWasm(
         shipCount,
         start[0],
         start[1],
@@ -557,6 +576,26 @@ export class ProjectileEngine {
         shipIndices.get(p.targetId ?? "") ?? -1,
       );
       let first = hotLoops.first;
+      if (
+        victimIndex !== -1 &&
+        aliveShips[victimIndex].shieldCurrent <= 0 &&
+        hullEllipseAxes(aliveShips[victimIndex])
+      ) {
+        const refined = this.findProjectileShipHitExact(
+          aliveShips,
+          shipSweeps,
+          start[0],
+          start[1],
+          end[0],
+          end[1],
+          fraction,
+          flak?.triggerRadius ?? 0,
+          p.ownerTeam,
+          shipIndices.get(p.targetId ?? "") ?? -1,
+        );
+        victimIndex = refined.victim;
+        first = refined.first;
+      }
       let victim: ShipState | null = victimIndex === -1 ? null : aliveShips[victimIndex];
       let intercepted: ProjectileState | null = null;
       let blocked = false;
@@ -775,6 +814,58 @@ export class ProjectileEngine {
     this.context.onFlakAudio(flak);
   }
 
+  private findProjectileShipHitExact(
+    aliveShips: ShipState[],
+    shipSweeps: Float64Array,
+    sx: number,
+    sy: number,
+    ex: number,
+    ey: number,
+    fraction: number,
+    trigger: number,
+    team: number,
+    target: number,
+  ): { victim: number; first: number } {
+    let victim = -1;
+    let first = Infinity;
+    let bestDistance = Infinity;
+    for (let i = 0; i < aliveShips.length; i++) {
+      const ship = aliveShips[i];
+      if (!ship.isAlive || ship.team === team) continue;
+      const offset = i * 5;
+      const ox = shipSweeps[offset];
+      const oy = shipSweeps[offset + 1];
+      const x0 = sx - ox;
+      const y0 = sy - oy;
+      const x1 = ex - (ox + shipSweeps[offset + 2] * fraction);
+      const y1 = ey - (oy + shipSweeps[offset + 3] * fraction);
+      const radius = shipSweeps[offset + 4] + trigger;
+      if (
+        (x0 > radius && x1 > radius) ||
+        (x0 < -radius && x1 < -radius) ||
+        (y0 > radius && y1 > radius) ||
+        (y0 < -radius && y1 < -radius)
+      ) {
+        continue;
+      }
+      const axes = ship.shieldCurrent <= 0 ? hullEllipseAxes(ship) : null;
+      const t = axes
+        ? sweptEllipseHit(x0, y0, x1, y1, ship.heading, axes[0] + trigger, axes[1] + trigger)
+        : sweptHit([x0, y0], [x1, y1], radius);
+      if (t === null) continue;
+      const distance = Math.sqrt(x0 * x0 + y0 * y0);
+      if (
+        t < first ||
+        (t === first && (i === target || (victim !== -1 && distance < bestDistance)))
+      ) {
+        first = t;
+        victim = i;
+        bestDistance = distance;
+      }
+    }
+    return { victim, first };
+  }
+
   private collectPiercingHits(
     start: Vector2,
     end: Vector2,
@@ -839,7 +930,10 @@ export class ProjectileEngine {
         ) {
           continue;
         }
-        const t = sweptHit([x0, y0], [x1, y1], radius);
+        const axes = ship.shieldCurrent <= 0 ? hullEllipseAxes(ship) : null;
+        const t = axes
+          ? sweptEllipseHit(x0, y0, x1, y1, ship.heading, axes[0], axes[1])
+          : sweptHit([x0, y0], [x1, y1], radius);
         if (t !== null) hits.push({ index: i, t });
       }
     }

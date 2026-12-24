@@ -15,6 +15,7 @@ import {
   getCrewCooldownMultiplier,
   getReactorCooldownMultiplier,
   resolveArmorSector,
+  SUBSYSTEM_KEYS,
 } from "./damageModel";
 import type { FighterMissionSystem } from "./fighterMissionSystem";
 import { inMountArc, mountPosition, slewTurret } from "./fireControl";
@@ -419,9 +420,27 @@ export class ShipWeaponSystem {
         totalAbsorbedOrDealt += Math.min(ship.hullCurrent, hullDmg);
         ship.hullCurrent = Math.max(0, ship.hullCurrent - hullDmg);
         if (ship.subsystems && hullDmg > 0) {
-          const damageRatio = (hullDmg / Math.max(ship.hullMax, 1)) * (isCrit ? 1.8 : 0.7);
+          const hullFrac = hullDmg / Math.max(ship.hullMax, 1);
+          const damageRatio = hullFrac * (isCrit ? 1.8 : 0.7);
           const subsystemKey = sectorToSubsystem(sectorIndex);
           applySubsystemDamage(ship, subsystemKey, damageRatio);
+          // Structural bleed-through / shock damage propagates to remaining subsystems.
+          const isForwardOrMid =
+            sectorIndex === 0 ||
+            sectorIndex === 1 ||
+            sectorIndex === 2 ||
+            sectorIndex === 6 ||
+            sectorIndex === 7;
+          const shockBase = hullFrac * (isCrit ? 0.55 : 0.25);
+          const coreShock = hullFrac * (isCrit ? 0.55 : isForwardOrMid ? 0.4 : 0.25);
+          for (const key of SUBSYSTEM_KEYS) {
+            if (key === subsystemKey) continue;
+            applySubsystemDamage(
+              ship,
+              key,
+              key === "crew" || key === "reactor" ? coreShock : shockBase,
+            );
+          }
           if (isCrit && (sectorIndex === 2 || sectorIndex === 6)) {
             applySubsystemDamage(ship, "crew", damageRatio * 0.25);
           }

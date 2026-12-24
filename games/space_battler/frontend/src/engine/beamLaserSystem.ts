@@ -8,7 +8,7 @@ import type {
 import { type MapObstacle, mapObstacleHitFraction } from "./battleMaps";
 import { inMountArc, mountPosition } from "./fireControl";
 import { vecAdd, vecDistance, vecNormalize, vecScale, vecSub } from "./math2d";
-import { activeShieldRadius } from "./shieldGeometry";
+import { directionalSurfaceRadius } from "./shieldGeometry";
 
 const BEAM_TICK_FRAMES = 6;
 const BEAM_TICKS = 12;
@@ -127,7 +127,13 @@ export class BeamLaserSystem {
       const from = mountPosition(channel.ship, channel.turret);
       const distance = vecDistance(from, channel.target.pos);
       const targetRadius =
-        channel.kind === "ship" ? activeShieldRadius(channel.target as ShipState) : 0;
+        channel.kind === "ship"
+          ? directionalSurfaceRadius(
+              channel.target as ShipState,
+              from[0] - channel.target.pos[0],
+              from[1] - channel.target.pos[1],
+            )
+          : 0;
       const obstacles = this.context.getMapObstacles?.();
       const blocked =
         obstacles &&
@@ -171,8 +177,11 @@ export class BeamLaserSystem {
       Math.cos(angle) * turret.barrelLength,
       Math.sin(angle) * turret.barrelLength,
     ]);
-    const radius = kind === "ship" ? activeShieldRadius(target as ShipState) : 0;
     const direction = vecNormalize(vecSub(from, target.pos));
+    const radius =
+      kind === "ship"
+        ? directionalSurfaceRadius(target as ShipState, direction[0], direction[1])
+        : 0;
     const to = vecAdd(
       target.pos,
       vecScale(direction, Math.min(radius, vecDistance(from, target.pos))),

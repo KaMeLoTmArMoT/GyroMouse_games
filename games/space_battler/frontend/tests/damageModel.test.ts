@@ -231,6 +231,49 @@ describe("reactor shield shutoff, detonation, and weapon integration", () => {
     expect(target.hullCurrent).toBeLessThan(hullBefore);
   });
 
+  it("propagates shock bleed-through damage to all subsystems on Nose hull breach", () => {
+    const sim = new ClientCombatSimulation();
+    const attacker = makeShip("cruiser", 0);
+    const target = makeShip("cruiser", 1);
+    target.heading = 0;
+    initShipDamageModel(target, 8);
+    target.shieldCurrent = 0;
+    target.armorSectors?.fill(0);
+    target.armorCurrent = 0;
+    sim.addShip(attacker);
+    sim.addShip(target);
+
+    const weapon = {
+      ...attacker.turrets[0].weapon,
+      weaponType: "plasma" as const,
+      shieldMultiplier: 1,
+      armorMultiplier: 1,
+      hullMultiplier: 1,
+      baseCritChance: 0,
+      penetration: 0,
+    };
+    (sim as unknown as { weapons: ShipWeaponSystem }).weapons.applyDamage(
+      target,
+      target.hullMax * 0.4,
+      weapon,
+      0,
+      attacker.id,
+      attacker.turrets[0].id,
+      [target.pos[0] + target.size, target.pos[1]],
+    );
+
+    const subs = target.subsystems!;
+    // Primary sector 0 (Nose) is shieldDeflectors (0.4 * 0.7 = 0.28).
+    expect(subs.shieldDeflectors.health).toBeLessThan(0.75);
+    // Forward/mid deep breach gives crew & reactor higher shock (0.4 * 0.4 = 0.16) than aft engines/thrusters (0.4 * 0.25 = 0.10).
+    expect(subs.crew.health).toBeLessThan(1);
+    expect(subs.reactor.health).toBeLessThan(1);
+    expect(subs.mainEngines.health).toBeLessThan(1);
+    expect(subs.thrusters.health).toBeLessThan(1);
+    expect(subs.crew.health).toBeLessThan(subs.mainEngines.health);
+    expect(subs.reactor.health).toBeLessThan(subs.thrusters.health);
+  });
+
   it("applies crew and reactor cooldown multipliers in ShipWeaponSystem.fireWeapon", () => {
     const sim = new ClientCombatSimulation();
     const shooter = makeShip("cruiser", 0);

@@ -362,7 +362,7 @@ export function createMosquito(
   piloted = true,
 ): ShipState {
   const turrets = [
-    makeTurret(`${id}_gun`, [3, 0], [-Math.PI / 4, Math.PI / 4], 0, MOSQUITO_PLASMA, 4, 1.5),
+    makeTurret(`${id}_gun`, [3, 0], [-Math.PI / 3, Math.PI / 3], 0, MOSQUITO_PLASMA, 4, 1.5),
   ];
   const ship: ShipState = {
     id,

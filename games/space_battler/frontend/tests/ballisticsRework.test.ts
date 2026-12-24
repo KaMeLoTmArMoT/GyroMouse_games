@@ -312,4 +312,52 @@ describe("Wave 2B ballistics rework", () => {
       expect(hits[0].damage).toBe(75);
     });
   });
+
+  describe("elongated giant hull hit detection (shields down)", () => {
+    it("lets broadside shots pass empty space outside the hull ellipse instead of hitting r=size", () => {
+      const { engine, hits } = makeHarness();
+      const giant = makeShip("obereg", [0, 0], 400, 1, {
+        hullModel: "human_obereg_giant",
+        hullClass: "dreadnought",
+        heading: 0,
+        shieldCurrent: 0,
+        shieldMax: 24000,
+      });
+      // Ellipse semi-axes are rx = 328, ry = 168. A shot along y = 280 passes well inside r=400
+      // but clearly outside the hull ellipse (ry = 168).
+      const missShot = makeProjectile("miss_broadside", [-500, 280], [6000, 0], 100, "plasma");
+      engine.projectiles.push(missShot);
+      for (let i = 0; i < 10; i++) {
+        engine.updateProjectiles(STEP, [giant], previousMap([giant]));
+      }
+      expect(hits).toHaveLength(0);
+      expect(missShot.hp).toBeGreaterThan(0);
+
+      // A shot aimed straight at the broadside hits at the hull surface (y ≈ 168), not y = 400.
+      const hitShot = makeProjectile("hit_broadside", [0, 450], [0, -6000], 100, "plasma");
+      engine.projectiles.push(hitShot);
+      for (let i = 0; i < 4; i++) {
+        engine.updateProjectiles(STEP, [giant], previousMap([giant]));
+      }
+      expect(hits).toHaveLength(1);
+      expect(hits[0].origin[1]).toBeCloseTo(168, 0);
+    });
+
+    it("keeps shield-up hits stopping on the shield bubble radius", () => {
+      const { engine, hits } = makeHarness();
+      const giant = makeShip("obereg_shielded", [0, 0], 400, 1, {
+        hullModel: "human_obereg_giant",
+        hullClass: "dreadnought",
+        heading: 0,
+        shieldCurrent: 5000,
+        shieldMax: 24000,
+      });
+      // Shield envelope radius = 400 * 1.68 = 672.
+      const hitShot = makeProjectile("shield_hit", [0, 720], [0, -6000], 100, "plasma");
+      engine.projectiles.push(hitShot);
+      engine.updateProjectiles(STEP, [giant], previousMap([giant]));
+      expect(hits).toHaveLength(1);
+      expect(hits[0].origin[1]).toBeCloseTo(672, 0);
+    });
+  });
 });
