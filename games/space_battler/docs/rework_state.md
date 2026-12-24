@@ -75,3 +75,62 @@ Reproduce via the single unified CLI: `npm run bench:rework` (stress bench: `npm
 ## Next Decision
 
 Choose next vertical slice: **intermediate ship classes** (corvette / frigate / destroyer / cruiser) vs **Phase 2 Alien exotic weapons** (Graviton beam/singularity pulse without turn-rate debuff; Quark disruptor).
+
+
+## Baseline before pacing pass (cap 300s)
+
+`npm run bench:rework` (default seeds). Metrics: LdChg=lead changes (HP-share, 0.03 deadband), Doubt%=samples with |share-0.5|<0.15, Swing=max 20s share swing, Comeback=winner's max deficit below 0.5, Late%=time of last lead flip / match time.
+
+~~~text
+Preset                       | Seed | Winner  | Time   | Def SH/AR/HU%    | Atk Left | LdChg | Doubt% | Swing | Comeback | Late%
+---------------------------- | ---- | ------- | ------ | ---------------- | -------- | ----- | ------ | ----- | -------- | -----
+giant_vs_giant               |   42 | Human   | 121.7s | 0.0/87.4/19.3%   | 0/1      |     1 |    100 |  0.15 |     0.05 |    88
+giant_vs_100_mosquitoes      |   42 | Giant   |  47.6s | 70.3/100.0/100.0% | 0/100    |     0 |      0 |  0.03 |     0.00 |     0
+giant_vs_200_mosquitoes      |   42 | Giant   |  76.0s | 22.1/100.0/100.0% | 0/200    |     0 |      0 |  0.04 |     0.00 |     0
+giant_vs_20_bombers          |   42 | Giant   |  96.8s | 53.7/100.0/100.0% | 0/20     |     0 |      0 |  0.03 |     0.00 |     0
+giant_vs_mixed_strike        |    1 | Strike  |  57.6s | 0.0/0.0/0.0%     | 27/178   |     0 |      0 |  0.07 |     0.41 |     0
+giant_vs_mixed_strike        |    7 | Strike  |  36.1s | 0.0/0.0/0.0%     | 70/178   |     0 |      6 |  0.33 |     0.36 |     0
+giant_vs_mixed_strike        |   19 | Giant   | 223.9s | 14.4/43.1/4.9%   | 0/178    |     0 |      0 |  0.11 |     0.00 |     0
+giant_vs_mixed_strike        |   42 | Giant   | 226.1s | 9.9/80.1/90.8%   | 0/178    |     0 |      0 |  0.06 |     0.00 |     0
+giant_vs_mixed_strike        |   99 | Timeout | 300.0s | 91.2/69.5/87.5%  | 1/178    |     0 |      0 |  0.07 |     0.00 |     0
+alien_vs_100_mosquitoes      |   42 | Alien   | 138.6s | 100.0/100.0/100.0% | 0/100    |     0 |      0 |  0.02 |     0.00 |     0
+alien_vs_200_mosquitoes      |   42 | Alien   | 177.6s | 99.5/100.0/100.0% | 0/200    |     0 |      0 |  0.03 |     0.00 |     0
+alien_vs_20_bombers          |   42 | Alien   |  39.9s | 0.0/77.2/100.0%  | 0/20     |     0 |      0 |  0.03 |     0.00 |     0
+alien_vs_mixed_strike        |    1 | Alien   | 189.2s | 20.7/46.0/43.3%  | 0/178    |     0 |      0 |  0.04 |     0.00 |     0
+alien_vs_mixed_strike        |    7 | Strike  |  90.2s | 0.0/0.0/0.0%     | 65/178   |     0 |     12 |  0.22 |     0.37 |     0
+alien_vs_mixed_strike        |   19 | Alien   | 192.9s | 21.2/53.5/62.2%  | 0/178    |     0 |      0 |  0.04 |     0.00 |     0
+alien_vs_mixed_strike        |   42 | Strike  |  60.8s | 0.0/0.0/0.0%     | 97/178   |     0 |      1 |  0.23 |     0.37 |     0
+alien_vs_mixed_strike        |   99 | Alien   | 212.6s | 7.0/62.4/70.8%   | 0/178    |     0 |      0 |  0.04 |     0.00 |     0
+mosquito_vs_mosquito         |   42 | Red     |  15.8s | 0.0/0.0/0.0%     | 15/50    |     0 |     55 |  0.00 |     0.00 |     0
+bomber_vs_bomber             |   42 | Red     | 152.2s | 0.0/0.0/0.0%     | 8/20     |     0 |     29 |  0.17 |     0.01 |     0
+mixed_strike_vs_mixed_strike |    1 | Red     |  31.6s | 0.0/0.0/0.0%     | 21/64    |     0 |     52 |  0.48 |     0.01 |     0
+mixed_strike_vs_mixed_strike |    7 | Blue    |  28.7s | 0.0/0.0/0.0%     | 0/64     |     0 |     65 |  0.50 |     0.01 |     0
+mixed_strike_vs_mixed_strike |   19 | Red     |  31.8s | 0.0/0.0/0.0%     | 15/64    |     0 |     75 |  0.40 |     0.01 |     0
+mixed_strike_vs_mixed_strike |   42 | Blue    |  27.7s | 0.0/0.0/0.0%     | 0/64     |     0 |     40 |  0.48 |     0.01 |     0
+mixed_strike_vs_mixed_strike |   99 | Blue    |  49.7s | 0.0/0.0/0.0%     | 0/64     |     2 |     91 |  0.52 |     0.10 |    84
+fleet_vs_fleet               |   42 | Human   |  82.4s | 0.0/86.4/80.3%   | 0/65     |     0 |     95 |  0.22 |     0.01 |     0
+
+Tension (avg over seeds)
+Preset                       | Runs | LdChg | Doubt% | Swing | Comeback | Late%
+giant_vs_giant               |    1 |   1.0 |    100 |  0.15 |     0.05 |    88
+giant_vs_100_mosquitoes      |    1 |   0.0 |      0 |  0.03 |     0.00 |     0
+giant_vs_200_mosquitoes      |    1 |   0.0 |      0 |  0.04 |     0.00 |     0
+giant_vs_20_bombers          |    1 |   0.0 |      0 |  0.03 |     0.00 |     0
+giant_vs_mixed_strike        |    5 |   0.0 |      1 |  0.13 |     0.15 |     0
+alien_vs_100_mosquitoes      |    1 |   0.0 |      0 |  0.02 |     0.00 |     0
+alien_vs_200_mosquitoes      |    1 |   0.0 |      0 |  0.03 |     0.00 |     0
+alien_vs_20_bombers          |    1 |   0.0 |      0 |  0.03 |     0.00 |     0
+alien_vs_mixed_strike        |    5 |   0.0 |      3 |  0.11 |     0.15 |     0
+mosquito_vs_mosquito         |    1 |   0.0 |     55 |  0.00 |     0.00 |     0
+bomber_vs_bomber             |    1 |   0.0 |     29 |  0.17 |     0.01 |     0
+mixed_strike_vs_mixed_strike |    5 |   0.4 |     65 |  0.48 |     0.03 |    17
+fleet_vs_fleet               |    1 |   0.0 |     95 |  0.22 |     0.01 |     0
+
+Group                 | Runs | Wins | Losses | Timeouts
+---------------------- | ---- | ---- | ------ | --------
+Human Giant Defending  |    8 |    5 |      2 |        1
+Alien Giant Defending  |    8 |    6 |      2 |        0
+Giant vs Giant         |    1 |    1 |      0 |        0
+Fleet vs Fleet         |    1 |    1 |      0 |        0
+Mirrored Strike        |    7 |    3 |      4 |        0
+~~~

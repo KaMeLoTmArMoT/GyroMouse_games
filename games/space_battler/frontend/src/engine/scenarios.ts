@@ -61,7 +61,7 @@ const matrix: ScenarioDefinition[] = classes.flatMap((blue) =>
     tags: blue === red ? ["golden", "smoke", "mirror"] : ["golden"],
     blue: [fleet(blue.hullClass, 3)],
     red: [fleet(red.hullClass, 3)],
-    durationLimit: 180,
+    durationLimit: 300,
     expectations: [],
   })),
 );
@@ -104,7 +104,7 @@ const curated: ScenarioDefinition[] = [
     tags: isThreeKnives ? ["curated", "budget", "smoke"] : ["curated", "budget"],
     blue,
     red: preset.composition,
-    durationLimit: 180,
+    durationLimit: 300,
     expectations: [],
   };
 });
@@ -119,7 +119,7 @@ export const SCENARIOS: ScenarioDefinition[] = [
     tags: ["budget"],
     blue: [fleet("corvette", 3)],
     red: [fleet("cruiser", 1)],
-    durationLimit: 180,
+    durationLimit: 300,
     expectations: [],
   },
   {
@@ -129,7 +129,7 @@ export const SCENARIOS: ScenarioDefinition[] = [
     tags: ["budget", "stress"],
     blue: [fleet("corvette", 9)],
     red: [fleet("strike_craft", 26)],
-    durationLimit: 180,
+    durationLimit: 300,
     expectations: [],
   },
   {
@@ -139,7 +139,7 @@ export const SCENARIOS: ScenarioDefinition[] = [
     tags: ["budget", "stress"],
     blue: [fleet("battleship", 1)],
     red: [fleet("strike_craft", 27)],
-    durationLimit: 180,
+    durationLimit: 300,
     expectations: [],
   },
   {
@@ -158,7 +158,7 @@ export const SCENARIOS: ScenarioDefinition[] = [
       fleet("corvette", 3, 3),
       fleet("strike_craft", 3, 4),
     ],
-    durationLimit: 180,
+    durationLimit: 300,
     expectations: [],
   },
 ];

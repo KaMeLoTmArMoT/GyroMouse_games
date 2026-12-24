@@ -16,7 +16,11 @@ import {
 
 const FIXED_STEP = 1 / 60;
 const STRESS_TICKS = 300; // 5 seconds at 60 Hz
-const DEFAULT_MAX_TIME_S = 180;
+const DEFAULT_MAX_TIME_S = 300;
+const SAMPLE_TICKS = 30; // 0.5s
+const SWING_WINDOW = 40; // 20s in samples
+const LEAD_DEADBAND = 0.03;
+const DOUBT_BAND = 0.15;
 const MIXED_STRIKE_SEEDS = [1, 7, 19, 42, 99];
 const DEFAULT_SEEDS = [42];
 
@@ -42,6 +46,11 @@ interface PresetRunResult {
   defHullPct: number;
   atkAlive: number;
   atkTotal: number;
+  leadChanges: number;
+  timeInDoubtPct: number;
+  maxSwing: number;
+  comebackDepth: number;
+  lateDecisionPct: number;
 }
 
 interface RollupRow {
@@ -163,6 +172,46 @@ function pct(current: number, max: number): number {
   return max > 0 ? Math.max(0, Math.min(100, (current / max) * 100)) : 0;
 }
 
+function computeTension(
+  shares: number[],
+  times: number[],
+  outcome: "win" | "loss" | "timeout",
+  tEnd: number,
+): Pick<PresetRunResult, "leadChanges" | "timeInDoubtPct" | "maxSwing" | "comebackDepth" | "lateDecisionPct"> {
+  let leader = 0;
+  let leadChanges = 0;
+  let tLastFlip = 0;
+  let doubt = 0;
+  let maxSwing = 0;
+  for (let i = 0; i < shares.length; i++) {
+    const d = shares[i] - 0.5;
+    if (Math.abs(d) < DOUBT_BAND) doubt++;
+    if (Math.abs(d) > LEAD_DEADBAND) {
+      const side = d > 0 ? 1 : -1;
+      if (leader !== 0 && side !== leader) {
+        leadChanges++;
+        tLastFlip = times[i];
+      }
+      leader = side;
+    }
+    if (i >= SWING_WINDOW) maxSwing = Math.max(maxSwing, Math.abs(shares[i] - shares[i - SWING_WINDOW]));
+  }
+  let comebackDepth = 0;
+  if (outcome !== "timeout" && shares.length > 0) {
+    const winnerShares = outcome === "win" ? shares : shares.map((s) => 1 - s);
+    comebackDepth = Math.max(0, 0.5 - Math.min(...winnerShares));
+  }
+  // High = the final lead was established late in the match.
+  const lateDecisionPct = tEnd > 0 ? (tLastFlip / tEnd) * 100 : 0;
+  return {
+    leadChanges,
+    timeInDoubtPct: shares.length ? (doubt / shares.length) * 100 : 0,
+    maxSwing: Number(maxSwing.toFixed(3)),
+    comebackDepth: Number(comebackDepth.toFixed(3)),
+    lateDecisionPct: Number(lateDecisionPct.toFixed(1)),
+  };
+}
+
 function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): PresetRunResult {
   configureArena(DEFAULT_ARENA_RADIUS);
   const sim = new ClientCombatSimulation("empty_void");
@@ -175,15 +224,29 @@ function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): Prese
   const atkTotal = ships.filter((s) => s.team === 1).length;
   let team0Alive = 1;
   let team1Alive = atkTotal;
+  const shares: number[] = [];
+  const sampleTimes: number[] = [];
 
   for (let tick = 0; tick < maxTicks; tick++) {
     sim.update(FIXED_STEP);
     team0Alive = 0;
     team1Alive = 0;
+    let hp0 = 0;
+    let hp1 = 0;
     for (const s of sim.ships) {
       if (!s.isAlive || s.isDebris) continue;
-      if (s.team === 0) team0Alive++;
-      else if (s.team === 1) team1Alive++;
+      const hp = s.shieldCurrent + s.armorCurrent + s.hullCurrent;
+      if (s.team === 0) {
+        team0Alive++;
+        hp0 += hp;
+      } else if (s.team === 1) {
+        team1Alive++;
+        hp1 += hp;
+      }
+    }
+    if ((tick + 1) % SAMPLE_TICKS === 0 && hp0 + hp1 > 0) {
+      shares.push(hp0 / (hp0 + hp1));
+      sampleTimes.push(sim.timeElapsed);
     }
     if (team0Alive === 0 || team1Alive === 0) break;
   }
@@ -214,6 +277,8 @@ function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): Prese
     winner = atkLabel;
   }
 
+  const tension = computeTension(shares, sampleTimes, outcome, sim.timeElapsed);
+
   return {
     preset,
     seed,
@@ -225,6 +290,7 @@ function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): Prese
     defHullPct: Number((defAlive && def ? pct(def.hullCurrent, def.hullMax) : 0).toFixed(1)),
     atkAlive: team1Alive,
     atkTotal,
+    ...tension,
   };
 }
 
@@ -257,18 +323,33 @@ function buildRollup(runs: PresetRunResult[]): RollupRow[] {
     .filter((row) => row.runs > 0);
 }
 
+function printTensionAverages(runs: PresetRunResult[], pW: number): void {
+  console.log("\nTension (avg over seeds)");
+  console.log(`${"Preset".padEnd(pW)} | Runs | LdChg | Doubt% | Swing | Comeback | Late%`);
+  const byPreset = new Map<string, PresetRunResult[]>();
+  for (const r of runs) byPreset.set(r.preset, [...(byPreset.get(r.preset) ?? []), r]);
+  const avg = (rs: PresetRunResult[], f: (r: PresetRunResult) => number) =>
+    rs.reduce((a, r) => a + f(r), 0) / rs.length;
+  for (const [preset, rs] of byPreset) {
+    console.log(
+      `${preset.padEnd(pW)} | ${String(rs.length).padStart(4)} | ${avg(rs, (r) => r.leadChanges).toFixed(1).padStart(5)} | ${avg(rs, (r) => r.timeInDoubtPct).toFixed(0).padStart(6)} | ${avg(rs, (r) => r.maxSwing).toFixed(2).padStart(5)} | ${avg(rs, (r) => r.comebackDepth).toFixed(2).padStart(8)} | ${avg(rs, (r) => r.lateDecisionPct).toFixed(0).padStart(5)}`,
+    );
+  }
+}
+
 function printTable(runs: PresetRunResult[], rollup: RollupRow[]): void {
   const pW = Math.max(6, ...runs.map((r) => r.preset.length));
-  const sep = `${"-".repeat(pW)} | ---- | ------- | ------ | ---------------- | --------`;
-  console.log(`${"Preset".padEnd(pW)} | Seed | Winner  | Time   | Def SH/AR/HU%    | Atk Left`);
+  const sep = `${"-".repeat(pW)} | ---- | ------- | ------ | ---------------- | -------- | ----- | ------ | ----- | -------- | -----`;
+  console.log(`${"Preset".padEnd(pW)} | Seed | Winner  | Time   | Def SH/AR/HU%    | Atk Left | LdChg | Doubt% | Swing | Comeback | Late%`);
   console.log(sep);
   for (const r of runs) {
     const def = `${r.defShieldPct.toFixed(1)}/${r.defArmorPct.toFixed(1)}/${r.defHullPct.toFixed(1)}%`;
     console.log(
-      `${r.preset.padEnd(pW)} | ${String(r.seed).padStart(4)} | ${r.winner.padEnd(7)} | ${`${r.timeS.toFixed(1)}s`.padStart(6)} | ${def.padEnd(16)} | ${r.atkAlive}/${r.atkTotal}`,
+      `${r.preset.padEnd(pW)} | ${String(r.seed).padStart(4)} | ${r.winner.padEnd(7)} | ${`${r.timeS.toFixed(1)}s`.padStart(6)} | ${def.padEnd(16)} | ${`${r.atkAlive}/${r.atkTotal}`.padEnd(8)} | ${String(r.leadChanges).padStart(5)} | ${r.timeInDoubtPct.toFixed(0).padStart(6)} | ${r.maxSwing.toFixed(2).padStart(5)} | ${r.comebackDepth.toFixed(2).padStart(8)} | ${r.lateDecisionPct.toFixed(0).padStart(5)}`,
     );
   }
 
+  printTensionAverages(runs, pW);
   console.log("\nGroup                 | Runs | Wins | Losses | Timeouts");
   console.log("---------------------- | ---- | ---- | ------ | --------");
   for (const row of rollup) {
