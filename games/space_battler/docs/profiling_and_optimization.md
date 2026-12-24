@@ -2,23 +2,39 @@
 
 Run commands from `games/space_battler/frontend`. Compare timings under identical hardware and load.
 
-## CLI Swarm & Archetype Benchmarks
+## Benchmark & Balance Scripts
+
+Run npm scripts from the repo root (or direct `tsx` paths from `games/space_battler/frontend`).
+
+| Command | Purpose |
+|---|---|
+| `npm run bench:rework` | Unified Phase 1 rework balance table (all 9 presets) and stress bench (`--preset <id\|all\|stress>`, `--seeds <csv>`, `--max-time <sec>`, `--format table\|json`) |
+| `npm run bench:scenarios` | Scenario benchmarks in parallel (`worker_threads`), or sequential regression gate with `--check` (`--breakdown`, `--save-baseline`, `--check`) |
+| `npm run bench:swarm` | Parameterized `strike_craft` swarm profiling (`--size`, `--ticks`, `--passes`) with phase/subphase timings |
+| `npm run bench:diag` | Focused engine diagnostic micro-benchmark (`bench/diag.ts`) |
+| `npx tsx games/space_battler/frontend/bench/run.ts` | Standalone benchmark runner (`bench/run.ts`) |
+| `npx tsx games/space_battler/frontend/bench/drift.ts` | Determinism / drift check (`bench/drift.ts`) |
 
 ```powershell
+# All 9 rework presets (mixed_strike runs seeds 1,7,19,42,99; others seed 42)
+npm run bench:rework
+
+# Single preset, custom seeds, JSON output
+npm run bench:rework -- --preset alien_vs_mixed_strike --seeds 1,42 --max-time 180 --format json
+
+# 300-tick stress & snapshot byte-size benchmark
+npm run bench:rework -- --preset stress
+
+# Scenario & swarm benchmarks
 npm run bench:scenarios
 npm run bench:swarm -- --size 500 --ticks 600 --passes 3
-npx tsx bench/swarm.ts
-npx tsx bench/archetypes.ts --output bench/archetypes.results.json
+npx tsx games/space_battler/frontend/bench/swarm.ts
 ```
 
-- `npm run bench:scenarios` runs scenario benchmarks in parallel (`worker_threads`) in interactive mode, or sequentially as a regression gate with `--check` (supports `--breakdown`, `--save-baseline`, `--check`).
-- `npm run bench:swarm` runs parameterized `strike_craft` swarm profiling (`--size`, `--ticks`, `--passes`) with phase/subphase timing breakdowns.
 - `bench/swarm.ts` runs directly through `tsx` (no Vitest interception) and tests three 200-ship
   scenarios (Corvettes / Strike craft per team: `0/100`, `50/50`, `100/0`) with enlarged hulls,
   warming up 30 ticks and measuring 300 updates at `1/60` s. Reports `corvettesPerTeam`, `ticks`,
   `mean`, `p50`, `p95`, `max` (ms), final alive count, and peak projectile count.
-- `bench/archetypes.ts` benchmarks stock-timestep swarm, capital, and missile workloads and
-  verifies hash equality across three passes. See [archetypes_report.md](../frontend/bench/archetypes_report.md).
 
 ## Vitest Profiling Suite
 

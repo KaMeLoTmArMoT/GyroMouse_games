@@ -1,6 +1,6 @@
 # Space Battler Rework — Phase 1 State
 
-Branch: `feat/space-battler-rework-p1` · HEAD: `46040c7`
+Branch: `feat/space-battler-rework-p1` · HEAD: `17bb527`
 
 ## Completed (Phase 1 Vertical Slice + Polish)
 
@@ -13,9 +13,13 @@ Branch: `feat/space-battler-rework-p1` · HEAD: `46040c7`
   - `46040c7`: added 4 mirrored Alien presets (`alien_vs_100_mosquitoes`, `alien_vs_200_mosquitoes`, `alien_vs_20_bombers`, `alien_vs_mixed_strike` with exact mirrored `150M + 28B` counts; defender Giant is always `team: 0`, attackers `team: 1`) and fixed the root cause of Alien PD dominance:
     - Root cause: `point_defense` weapons with `projectileSpeed <= 0` (`pointDefenseMode === "laser"`) in `shipWeaponSystem.ts` bypass `weapon.damage` and `weapon.cooldown` and fire a hardcoded `110 DPS` hitscan beam (`24 × 110 = 2,640 DPS`, ~18.5× Human PD).
     - Fix (no change to `shipWeaponSystem.ts`): `ALIEN_LASER_PD` switched to `projectileSpeed: 2200`, `damage: 1`, `cooldown: 0.7`; `ALIEN_PULSE_PD.flak.missileDamage`: `28 → 4`.
-- **Tests (`fb4646d`, `0858417`):** `fleetBuilder.test.ts` & `fleetBuilderMatchups.test.ts` updated to Phase 1 UI (49/49 passed); `0858417` fixed 4 legacy echelon-stagger tests (`renderingAndCamera.test.ts` (1), `simulation.test.ts` (3)) to match `PARALLEL_WINGS_PER_WAVE = 3` and `WING_WAVE_DELAY = 0.5s` (`30` frames).
+- **Tests (`fb4646d`, `0858417`, `17bb527`):** `fleetBuilder.test.ts` & `fleetBuilderMatchups.test.ts` updated to Phase 1 UI (49/49 passed); `0858417` fixed 4 legacy echelon-stagger tests (`renderingAndCamera.test.ts` (1), `simulation.test.ts` (3)) to match `PARALLEL_WINGS_PER_WAVE = 3` and `WING_WAVE_DELAY = 0.5s` (`30` frames); `17bb527` scoped mosquito standoff in `fighterMissionSystem.ts` to the `isMosquito` hull and updated the Triple Threat test.
+  - `npm run test:fast`: **100% green (912 passed, 0 failed)**.
+  - `simulation.test.ts` heavy suite: **131/131 passed**.
 
 ## Current 9-Preset Balance Snapshot
+
+Reproduce via the single unified CLI: `npm run bench:rework` (stress bench: `npm run bench:rework -- --preset stress`).
 
 `empty_void` · `configureArena(7000)` · `180 s` cap · commit `46040c7`
 
@@ -33,7 +37,6 @@ Branch: `feat/space-battler-rework-p1` · HEAD: `46040c7`
 
 ## Known Gaps / Tech Debt
 
-- 3 unrelated legacy failures remain in `simulation.test.ts` (first-pass short-range nose guns T0/T1, Triple Threat fighter containment).
 - Hardcoded `110 DPS` laser PD branch in `shipWeaponSystem.ts` still exists (worked around via `projectileSpeed: 2200` on `ALIEN_LASER_PD`).
 - 16 pre-existing React warnings in `oxlint` (`0` errors).
 
