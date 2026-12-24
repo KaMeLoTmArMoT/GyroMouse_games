@@ -134,3 +134,36 @@ Giant vs Giant         |    1 |    1 |      0 |        0
 Fleet vs Fleet         |    1 |    1 |      0 |        0
 Mirrored Strike        |    7 |    3 |      4 |        0
 ~~~
+
+
+## Pacing pass A: stats (`0b4709a`)
+
+Stat changes in `reworkProfiles.ts`:
+- Mosquito: hull `35→90`, shield `30→70` (regen `5→8`), armor `20→40`
+- Bomber: shield `100→160`, hull `140→200`; `BOMBER_TORPEDO.projectileHp` `180→140` (`cd: 4.2` unchanged)
+- Giants: Human hull `64000→80000` (`shieldRechargeDelay` `4.0→6.0`); Alien hull `58000→72000` (`shieldRechargeDelay` `3.5→5.5`)
+- `MOSQUITO_PLASMA`: `projectileSpeed` `1050→450`, `damage` `28→30` (`cd: 0.28`, `range: 750` unchanged)
+- PD: `HUMAN_FLAK_PD.cooldown` `0.9→1.1`; `HUMAN_SUPPRESSION_FLAK` `cd` `0.22→0.23`, `missileDamage` `28→26`; `ALIEN_PULSE_PD` `cd` `0.26→0.3`, `missileDamage` `4→16`
+
+Before (`300s` cap) vs after (`0b4709a`, `300s` cap, avg over default seeds):
+
+| Preset | Runs | Time (before → after) | Def SH/AR/HU% (after) | Outcome (before → after) | LdChg | Doubt% | Swing | Late% |
+|---|---:|---|---|---|---|---|---|---|
+| `giant_vs_giant` | 1 | `121.7s → 128.7s` | `0.0/87.4/31.7%` | `H → H` | `1.0 → 1.0` | `100 → 96` | `0.15 → 0.15` | `88 → 83` |
+| `giant_vs_100_mosquitoes` | 1 | `47.6s → 67.3s` | `70.1/100.0/100.0%` | `G → G` | `0.0 → 0.0` | `0 → 0` | `0.03 → 0.06` | `0 → 0` |
+| `giant_vs_200_mosquitoes` | 1 | `76.0s → 82.7s` | `9.4/100.0/100.0%` | `G → G` | `0.0 → 0.0` | `0 → 0` | `0.04 → 0.08` | `0 → 0` |
+| `giant_vs_20_bombers` | 1 | `96.8s → 58.5s` | `32.3/100.0/100.0%` | `G → G` | `0.0 → 0.0` | `0 → 0` | `0.03 → 0.04` | `0 → 0` |
+| `giant_vs_mixed_strike` | 5 | `36–300s → 91–140s` | `10.8–30.4 / 58.7–81.0 / 58.9–95.2%` | `2G/2S/1T → 5G/0S/0T` | `0.0 → 0.0` | `1 → 0` | `0.13 → 0.09` | `0 → 0` |
+| `alien_vs_100_mosquitoes` | 1 | `138.6s → 194.1s` | `100.0/100.0/100.0%` | `A → A` | `0.0 → 0.0` | `0 → 0` | `0.02 → 0.03` | `0 → 0` |
+| `alien_vs_200_mosquitoes` | 1 | `177.6s → 238.4s` | `85.8/100.0/100.0%` | `A → A` | `0.0 → 0.0` | `0 → 0` | `0.03 → 0.03` | `0 → 0` |
+| `alien_vs_20_bombers` | 1 | `39.9s → 46.0s` | `0.4/89.9/100.0%` | `A → A` | `0.0 → 0.0` | `0 → 0` | `0.03 → 0.03` | `0 → 0` |
+| `alien_vs_mixed_strike` | 5 | `61–213s → 66–263s` | `17.7–25.4 / 53.2–53.8 / 40.1–89.5%` (wins) | `3A/2S/0T → 2A/3S/0T` | `0.0 → 0.2` | `3 → 7` | `0.11 → 0.15` | `0 → 19` |
+| `mosquito_vs_mosquito` | 1 | `15.8s → 107.7s` | `0.0/0.0/0.0%` | `R → R` | `0.0 → 0.0` | `55 → 50` | `0.00 → 0.26` | `0 → 0` |
+| `bomber_vs_bomber` | 1 | `152.2s → 89.9s` | `0.0/0.0/0.0%` | `R → R` | `0.0 → 0.0` | `29 → 56` | `0.17 → 0.31` | `0 → 0` |
+| `mixed_strike_vs_mixed_strike` | 5 | `28–50s → 89–134s` | `0.0/0.0/0.0%` (1 win `100/34.8/100%`) | `3B/2R → 3B/2R` | `0.4 → 0.0` | `65 → 51` | `0.48 → 0.23` | `17 → 0` |
+| `fleet_vs_fleet` | 1 | `82.4s → 109.3s` | `1.5/87.5/64.9%` | `H → H` | `0.0 → 0.0` | `95 → 76` | `0.22 → 0.41` | `0 → 0` |
+
+**Remaining imbalances:**
+- `HUMAN_SUPPRESSION_FLAK` has a sharp cliff on `giant_vs_mixed_strike`: `cd: 0.25 / missileDamage: 24` yielded `0G/5S` (seeds 1 & 99 ended with 9/178 & 12/178 left), while `cd: 0.23 / missileDamage: 26` yields `5G/0S` (all 91–140s with 11–30% SH and 59–81% AR remaining).
+- `alien_vs_100_mosquitoes` still ends at `100%` shields and `alien_vs_200_mosquitoes` at `85.8%` shields because Alien's `shieldRegen: 260` outpaces thinned mosquitoes once `ALIEN_PULSE_PD` wears them down.
+- `giant_vs_100_mosquitoes` (`70.1%` SH left) and `giant_vs_20_bombers` (`58.5s`, `32.3%` SH left) remain Giant-favored.
