@@ -132,15 +132,53 @@ function spawnMirroredGrid(
   jitter: number,
   rng: () => number,
   createShip: (team: number, pos: [number, number], heading: number, index: number) => ShipState,
+  groups = 1,
 ): void {
-  const rows = Math.ceil(countPerTeam / cols);
-  for (let i = 0; i < countPerTeam; i++) {
-    const col = i % cols;
-    const row = Math.floor(i / cols);
-    const dx = col * colSpacing + (rng() - 0.5) * jitter;
-    const dy = (row - (rows - 1) * 0.5) * rowSpacing + (rng() - 0.5) * jitter;
-    ships.push(createShip(0, [-(centerOffsetX + dx), dy], 0, i));
-    ships.push(createShip(1, [centerOffsetX + dx, dy], Math.PI, i));
+  if (groups <= 1) {
+    const rows = Math.ceil(countPerTeam / cols);
+    for (let i = 0; i < countPerTeam; i++) {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const dx = col * colSpacing + (rng() - 0.5) * jitter;
+      const dy = (row - (rows - 1) * 0.5) * rowSpacing + (rng() - 0.5) * jitter;
+      ships.push(createShip(0, [-(centerOffsetX + dx), dy], 0, i));
+      ships.push(createShip(1, [centerOffsetX + dx, dy], Math.PI, i));
+    }
+    return;
+  }
+
+  const groupCount = Math.min(groups, countPerTeam);
+  const baseSize = Math.floor(countPerTeam / groupCount);
+  const remainder = countPerTeam % groupCount;
+  const groupSizes: number[] = [];
+  const groupRows: number[] = [];
+  for (let g = 0; g < groupCount; g++) {
+    const size = baseSize + (g < remainder ? 1 : 0);
+    groupSizes.push(size);
+    groupRows.push(Math.ceil(size / cols));
+  }
+
+  const groupGap = rowSpacing * 2.5;
+  let totalHeight = 0;
+  for (let g = 0; g < groupCount; g++) {
+    totalHeight += Math.max(0, groupRows[g] - 1) * rowSpacing;
+    if (g > 0) totalHeight += groupGap;
+  }
+
+  let cursorY = -totalHeight * 0.5;
+  let index = 0;
+  for (let g = 0; g < groupCount; g++) {
+    const size = groupSizes[g];
+    const rows = groupRows[g];
+    for (let local = 0; local < size; local++, index++) {
+      const col = local % cols;
+      const row = Math.floor(local / cols);
+      const dx = col * colSpacing + (rng() - 0.5) * jitter;
+      const dy = cursorY + row * rowSpacing + (rng() - 0.5) * jitter;
+      ships.push(createShip(0, [-(centerOffsetX + dx), dy], 0, index));
+      ships.push(createShip(1, [centerOffsetX + dx, dy], Math.PI, index));
+    }
+    cursorY += Math.max(0, rows - 1) * rowSpacing + groupGap;
   }
 }
 
@@ -456,6 +494,7 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
         rng,
         (team, pos, heading, i) =>
           createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+        3,
       );
       spawnMirroredGrid(
         ships,
@@ -467,6 +506,7 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
         24,
         rng,
         (team, pos, heading, i) => createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
+        3,
       );
       return ships;
     }

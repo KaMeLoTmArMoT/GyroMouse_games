@@ -239,3 +239,20 @@ Mirrored Strike        |    8 |    4 |      4 |        0
 - Both mixed-strike presets swung hard to Strike (**`0` timeouts across all 26 runs**): `giant_vs_mixed_strike` flipped `5G/0S → 0G/5S` in **`13.1–21.0s`** (`98–114/178` left), and `alien_vs_mixed_strike` flipped `2A/3S → 0A/5S` in `79.0–148.5s` (`82–113/178` left). Healthy wings staying in continuous attack (`f5405a2`) plus the shield collapse window (`17d29ec`) overwhelm both Giants quickly.
 - Solo-swarm presets still favor Giants: `giant_vs_20_bombers` ends at `69.8/82.5/100.0%` (`126.7s`); `alien_vs_100_mosquitoes` (`227.8s`, `78.6%` SH) and `alien_vs_200_mosquitoes` (`272.9s`, `17.9%` SH) remain long Alien wins near the `300s` cap.
 - `fleet_vs_fleet` still favors Human (`107.2s`, `0.0/86.9/50.9%` left, `0/65` Alien fleet), though `Doubt%` stays high (`91%`).
+
+## Mosquito Option A + `fleet_vs_fleet` 3-band wings
+
+Changes: `MOSQUITO_PLASMA` set to `projectileSpeed: 1300`, `damage: 20`, `armorMultiplier: 0.55`, `penetration: 14`; `spawnMirroredGrid` accepts optional `groups` param (default `1`, `3` for `fleet_vs_fleet` mosquitoes/bombers; `bomber_vs_bomber` unchanged at `centerOffsetX = 1400`).
+
+`npm run bench:rework` (`300s` cap, `0` timeouts across 26 runs):
+
+- **Good:**
+  - Mosquito anti-Giant shredding curbed: `giant_vs_200_mosquitoes` defender HU `72.2% → 100.0%` (AR `57.3% → 86.5%`); `alien_vs_100_mosquitoes` SH `78.6% → 90.8%`; `alien_vs_200_mosquitoes` SH `17.9% → 27.5%` / AR `98.0% → 100.0%`.
+  - Faster craft-vs-craft pacing with higher hit rate: `mosquito_vs_mosquito` `131.8s → 56.8s` (`Doubt% 58%`); `mixed_strike_vs_mixed_strike` `75.6–138.6s → 43.5–108.3s` (`Doubt% 51% → 55%`, `Swing 0.24 → 0.31`).
+  - `fleet_vs_fleet` closer with 3-band wings: Human HU `50.9% → 37.4%` (`113.2s`, `Doubt% 91% → 96%`).
+  - `giant_vs_giant` stays tense (`134.6s`, HU `26.4%`, `Doubt% 99%`); `bomber_vs_bomber` unchanged (`96.6s`).
+- **Not Good (still imbalanced):**
+  - Both mixed-strike presets remain `0/5` for Giants (`giant_vs_mixed_strike` `16.9–42.5s`, `63–122/178` left; `alien_vs_mixed_strike` `55.2–176.4s`, `62–143/178` left).
+  - Solo-mosquito vs Alien remains long/one-sided (`alien_vs_100_mosquitoes` `231.5s`, `90.8%` SH; `alien_vs_200_mosquitoes` `280.9s`, `27.5%` SH).
+  - `giant_vs_20_bombers` still favors Giant (`126.7s`, `69.8/82.5/100.0%`).
+  - `mixed_strike_vs_mixed_strike` went `1B/4R` on the 5 default seeds (Red won 4/5).

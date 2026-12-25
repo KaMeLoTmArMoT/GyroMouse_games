@@ -176,6 +176,27 @@ describe("rework presets", () => {
     expect(ships.filter((s) => s.team === 0 && s.hullModel === "torpedo_bomber")).toHaveLength(14);
     expect(ships.filter((s) => s.team === 1 && s.hullModel === "mosquito")).toHaveLength(50);
     expect(ships.filter((s) => s.team === 1 && s.hullModel === "torpedo_bomber")).toHaveLength(14);
+
+    // 3 vertical wing bands (top / center / bottom) with gaps > row spacing, mirrored West vs East
+    for (const [hullModel, minGap] of [
+      ["mosquito", 200],
+      ["torpedo_bomber", 280],
+    ] as const) {
+      const blue = ships.filter((s) => s.team === 0 && s.hullModel === hullModel);
+      const red = ships.filter((s) => s.team === 1 && s.hullModel === hullModel);
+      const blueYs = blue.map((s) => s.pos[1]).sort((a, b) => a - b);
+      const redYs = red.map((s) => s.pos[1]).sort((a, b) => a - b);
+      let blueBands = 1;
+      for (let i = 1; i < blueYs.length; i++) {
+        if (blueYs[i] - blueYs[i - 1] > minGap) blueBands++;
+      }
+      expect(blueBands).toBe(3);
+      expect(redYs).toEqual(blueYs);
+      for (let i = 0; i < blue.length; i++) {
+        expect(red[i].pos[0]).toBeCloseTo(-blue[i].pos[0], 5);
+        expect(red[i].pos[1]).toBeCloseTo(blue[i].pos[1], 5);
+      }
+    }
   });
 
   it("assembleReworkStressScenario spawns 4 giants + 250 mosquitoes = 498 turrets inside arena", () => {

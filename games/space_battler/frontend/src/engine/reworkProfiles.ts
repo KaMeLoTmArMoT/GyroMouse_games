@@ -135,15 +135,15 @@ const ALIEN_PULSE_PD: WeaponDefinition = {
 const MOSQUITO_PLASMA: WeaponDefinition = {
   weaponType: "plasma",
   name: "Light Pulse Blaster",
-  damage: 30,
+  damage: 20,
   cooldown: 0.28,
   range: 750,
-  projectileSpeed: 450,
+  projectileSpeed: 1300,
   trackingSpeed: 2.5,
   shieldMultiplier: 1.0,
-  armorMultiplier: 0.8,
+  armorMultiplier: 0.55,
   hullMultiplier: 1.0,
-  penetration: 22,
+  penetration: 14,
   cost: 60,
 };
 

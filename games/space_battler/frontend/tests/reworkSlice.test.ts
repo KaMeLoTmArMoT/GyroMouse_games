@@ -134,6 +134,12 @@ describe("rework vertical slice profiles", () => {
     expect(piloted.maxLateralG).toBeGreaterThanOrEqual(900);
     expect(piloted.maxLateralG).toBeLessThanOrEqual(1400);
     expect(drone.maxLateralG).toBe(Infinity);
+
+    const gun = piloted.turrets[0].weapon;
+    expect(gun.projectileSpeed).toBe(1300);
+    expect(gun.damage).toBe(20);
+    expect(gun.armorMultiplier).toBe(0.55);
+    expect(gun.penetration).toBe(14);
   });
 
   it("creates Torpedo Bomber with spec size and torpedo speed", () => {
