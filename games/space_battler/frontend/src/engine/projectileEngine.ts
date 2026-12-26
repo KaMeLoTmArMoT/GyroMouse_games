@@ -127,6 +127,14 @@ export class ProjectileEngine {
   private gridWordCount = 0;
   private maxShipExtent = 0;
 
+  // Missile spatial grid scratch storage (rebuilt lazily per tick when needed).
+  private missileGridBuilt = false;
+  private missileGridHeads = new Int32Array(0);
+  private missileGridNext = new Int32Array(256);
+  private missileGridCandidates = new Uint32Array(8);
+  private missileGridWordCount = 0;
+  private maxMissileExtent = 0;
+
   constructor(context: ProjectileContext) {
     this.context = context;
   }
@@ -170,6 +178,70 @@ export class ProjectileEngine {
       if (extent > maxExtent) maxExtent = extent;
     }
     this.maxShipExtent = maxExtent;
+  }
+
+  private ensureMissileGrid(activeMissiles: ProjectileState[], dt: number): void {
+    if (this.missileGridBuilt) return;
+    this.missileGridBuilt = true;
+    const missileCount = activeMissiles.length;
+    const origin = ARENA_RADIUS;
+    const width = Math.max(1, Math.ceil((2 * origin) / SPATIAL_CELL_SIZE));
+    if (width !== this.gridWidth) {
+      this.gridWidth = width;
+      this.gridHeads = new Int32Array(width * width);
+      this.missileGridHeads = new Int32Array(width * width);
+    } else if (this.missileGridHeads.length !== width * width) {
+      this.missileGridHeads = new Int32Array(width * width);
+    }
+    this.gridOrigin = origin;
+    if (missileCount > this.missileGridNext.length) {
+      const capacity = Math.max(missileCount, this.missileGridNext.length * 2);
+      this.missileGridNext = new Int32Array(capacity);
+      this.missileGridCandidates = new Uint32Array(Math.ceil(capacity / 32));
+    }
+    this.missileGridWordCount = Math.ceil(missileCount / 32);
+    this.missileGridHeads.fill(-1);
+    let maxExtent = 0;
+    const starts = this.starts;
+    for (let i = 0; i < missileCount; i++) {
+      const m = activeMissiles[i];
+      const old = starts.get(m.id) ?? m.pos;
+      const cell = this.gridCell(old[1]) * width + this.gridCell(old[0]);
+      this.missileGridNext[i] = this.missileGridHeads[cell];
+      this.missileGridHeads[cell] = i;
+      const curSpeed = Math.hypot(m.velocity[0], m.velocity[1]);
+      const maxSpeed = m.weapon?.missileMaxSpeed
+        ? Math.max(curSpeed, m.weapon.missileMaxSpeed)
+        : curSpeed + (m.weapon?.missileAccel ?? 0) * dt;
+      const extent = maxSpeed * Math.min(dt, m.lifetime) + (m.weapon?.hitRadius ?? 0);
+      if (extent > maxExtent) maxExtent = extent;
+    }
+    this.maxMissileExtent = maxExtent;
+  }
+
+  private queryMissileCandidates(
+    minWorldX: number,
+    maxWorldX: number,
+    minWorldY: number,
+    maxWorldY: number,
+  ): void {
+    const minX = this.gridCell(minWorldX);
+    const maxX = this.gridCell(maxWorldX);
+    const minY = this.gridCell(minWorldY);
+    const maxY = this.gridCell(maxWorldY);
+    const candidates = this.missileGridCandidates;
+    candidates.fill(0, 0, this.missileGridWordCount);
+    const width = this.gridWidth;
+    const heads = this.missileGridHeads;
+    const next = this.missileGridNext;
+    for (let y = minY; y <= maxY; y++) {
+      const rowOffset = y * width;
+      for (let x = minX; x <= maxX; x++) {
+        for (let idx = heads[rowOffset + x]; idx !== -1; idx = next[idx]) {
+          candidates[idx >>> 5] |= 1 << (idx & 31);
+        }
+      }
+    }
   }
 
   private reacquireMissileTarget(
@@ -302,6 +374,7 @@ export class ProjectileEngine {
     const shipIndices = this.shipIndices;
     shipIndices.clear();
     this.gridBuilt = false;
+    this.missileGridBuilt = false;
     for (let i = 0; i < shipCount; i++) {
       const ship = aliveShips[i];
       shipById.set(ship.id, ship);
@@ -618,18 +691,39 @@ export class ProjectileEngine {
       let victim: ShipState | null = victimIndex === -1 ? null : aliveShips[victimIndex];
       let intercepted: ProjectileState | null = null;
       let blocked = false;
-      if (flak || pointDefenseMode(p.weapon) === "rotary") {
-        for (const missile of activeMissiles) {
-          if (missile.ownerTeam === p.ownerTeam || missile.hp <= 0 || missile.lifetime <= 0)
-            continue;
-          const old = starts.get(missile.id) ?? missile.pos;
-          const finish = vecAdd(old, vecScale(missile.velocity, Math.min(step, missile.lifetime)));
-          const hitRadius = (flak?.triggerRadius ?? 5) + (missile.weapon?.hitRadius ?? 0);
-          const t = sweptHit(vecSub(start, old), vecSub(end, finish), hitRadius);
-          if (t !== null && t < first) {
-            first = t;
-            victim = null;
-            intercepted = missile;
+      if ((flak || pointDefenseMode(p.weapon) === "rotary") && activeMissiles.length > 0) {
+        this.ensureMissileGrid(activeMissiles, dt);
+        const pad = (flak?.triggerRadius ?? 5) + this.maxMissileExtent;
+        this.queryMissileCandidates(
+          Math.min(start[0], end[0]) - pad,
+          Math.max(start[0], end[0]) + pad,
+          Math.min(start[1], end[1]) - pad,
+          Math.max(start[1], end[1]) + pad,
+        );
+        const candidates = this.missileGridCandidates;
+        const wordCount = this.missileGridWordCount;
+        for (let word = 0; word < wordCount; word++) {
+          let bits = candidates[word];
+          const base = word << 5;
+          while (bits !== 0) {
+            const lsb = bits & -bits;
+            const i = base + (31 - Math.clz32(lsb));
+            bits ^= lsb;
+            const missile = activeMissiles[i];
+            if (missile.ownerTeam === p.ownerTeam || missile.hp <= 0 || missile.lifetime <= 0)
+              continue;
+            const old = starts.get(missile.id) ?? missile.pos;
+            const finish = vecAdd(
+              old,
+              vecScale(missile.velocity, Math.min(step, missile.lifetime)),
+            );
+            const hitRadius = (flak?.triggerRadius ?? 5) + (missile.weapon?.hitRadius ?? 0);
+            const t = sweptHit(vecSub(start, old), vecSub(end, finish), hitRadius);
+            if (t !== null && t < first) {
+              first = t;
+              victim = null;
+              intercepted = missile;
+            }
           }
         }
       }
@@ -806,27 +900,47 @@ export class ProjectileEngine {
       }
     }
 
-    for (const other of activeMissiles) {
-      if (other.ownerTeam === flak.ownerTeam || other.hp <= 0 || other.lifetime <= 0) continue;
-      const old = starts.get(other.id) ?? other.pos;
-      const dx = flak.pos[0] - (old[0] + other.velocity[0] * elapsed);
-      const dy = flak.pos[1] - (old[1] + other.velocity[1] * elapsed);
-      const radius = profile.blastRadius + (other.weapon?.hitRadius ?? 0);
-      if (dx > radius || dx < -radius || dy > radius || dy < -radius) continue;
-      if (Math.sqrt(dx * dx + dy * dy) <= radius) {
-        if (!isHeavyTorpedo(other)) {
-          // Light missiles retain their stable dispersion cap; armored torpedoes take every hit.
-          let dispersion = 2166136261;
-          for (let i = 0; i < other.id.length; i++)
-            dispersion = Math.imul(dispersion ^ other.id.charCodeAt(i), 16777619);
-          dispersion ^= dispersion >>> 16;
-          dispersion = Math.imul(dispersion, 0x85ebca6b);
-          dispersion ^= dispersion >>> 13;
-          dispersion = Math.imul(dispersion, 0xc2b2ae35);
-          dispersion ^= dispersion >>> 16;
-          if ((dispersion >>> 0) / 0x100000000 >= 0.9) continue;
+    if (activeMissiles.length > 0) {
+      this.ensureMissileGrid(activeMissiles, dt);
+      const queryRadius = profile.blastRadius + this.maxMissileExtent;
+      this.queryMissileCandidates(
+        flak.pos[0] - queryRadius,
+        flak.pos[0] + queryRadius,
+        flak.pos[1] - queryRadius,
+        flak.pos[1] + queryRadius,
+      );
+      const candidates = this.missileGridCandidates;
+      const wordCount = this.missileGridWordCount;
+      for (let word = 0; word < wordCount; word++) {
+        let bits = candidates[word];
+        const base = word << 5;
+        while (bits !== 0) {
+          const lsb = bits & -bits;
+          const i = base + (31 - Math.clz32(lsb));
+          bits ^= lsb;
+          const other = activeMissiles[i];
+          if (other.ownerTeam === flak.ownerTeam || other.hp <= 0 || other.lifetime <= 0) continue;
+          const old = starts.get(other.id) ?? other.pos;
+          const dx = flak.pos[0] - (old[0] + other.velocity[0] * elapsed);
+          const dy = flak.pos[1] - (old[1] + other.velocity[1] * elapsed);
+          const radius = profile.blastRadius + (other.weapon?.hitRadius ?? 0);
+          if (dx > radius || dx < -radius || dy > radius || dy < -radius) continue;
+          if (Math.sqrt(dx * dx + dy * dy) <= radius) {
+            if (!isHeavyTorpedo(other)) {
+              // Light missiles retain their stable dispersion cap; armored torpedoes take every hit.
+              let dispersion = 2166136261;
+              for (let c = 0; c < other.id.length; c++)
+                dispersion = Math.imul(dispersion ^ other.id.charCodeAt(c), 16777619);
+              dispersion ^= dispersion >>> 16;
+              dispersion = Math.imul(dispersion, 0x85ebca6b);
+              dispersion ^= dispersion >>> 13;
+              dispersion = Math.imul(dispersion, 0xc2b2ae35);
+              dispersion ^= dispersion >>> 16;
+              if ((dispersion >>> 0) / 0x100000000 >= 0.9) continue;
+            }
+            this.damageProjectile(other, profile.missileDamage, flak.ownerTeam, "flak burst");
+          }
         }
-        this.damageProjectile(other, profile.missileDamage, flak.ownerTeam, "flak burst");
       }
     }
 

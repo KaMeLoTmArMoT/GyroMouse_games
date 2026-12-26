@@ -57,6 +57,155 @@ function sizedWorld(worldDim: number, minScreenPx: number, invZoom: number): num
   return worldDim > minWorld ? worldDim : minWorld;
 }
 
+/** Deterministic per-projectile hash in [0, 1) so visual micro-salvos stay rock-solid. */
+function projectileSeed(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
+}
+
+function drawPlasmaBolt(
+  ctx: CanvasRenderingContext2D,
+  sprite: HTMLCanvasElement | null,
+  ox: number,
+  oy: number,
+  len: number,
+  wid: number,
+  isBlue: boolean,
+  isHeavy: boolean,
+): void {
+  const headX = ox + len * 0.36;
+  const tailX = ox - len * 0.64;
+
+  if (sprite) {
+    const haloLen = len * (isHeavy ? 1.38 : 1.45);
+    const haloH = wid * (isHeavy ? 2.55 : 3.0);
+    ctx.drawImage(sprite, headX - haloLen * 0.88, oy - haloH * 0.5, haloLen, haloH);
+  }
+
+  // Crisp tapered bolt core
+  ctx.fillStyle = isBlue ? "#7dd3fc" : "#fca5a5";
+  ctx.beginPath();
+  ctx.moveTo(headX, oy);
+  ctx.lineTo(headX - len * 0.24, oy - wid * 0.5);
+  ctx.lineTo(tailX, oy);
+  ctx.lineTo(headX - len * 0.24, oy + wid * 0.5);
+  ctx.closePath();
+  ctx.fill();
+
+  // White-hot inner tip
+  ctx.fillStyle = isBlue ? "#ffffff" : "#fff1f2";
+  ctx.beginPath();
+  ctx.moveTo(ox + len * 0.36 * 0.94, oy);
+  ctx.lineTo(headX - len * 0.2, oy - wid * 0.25);
+  ctx.lineTo(headX - len * 0.56, oy);
+  ctx.lineTo(headX - len * 0.2, oy + wid * 0.25);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawRailTracer(
+  ctx: CanvasRenderingContext2D,
+  sprite: HTMLCanvasElement | null,
+  ox: number,
+  oy: number,
+  len: number,
+  wid: number,
+  isBlue: boolean,
+): void {
+  const headX = ox + len * 0.24;
+  const tailX = ox - len * 0.76;
+
+  // Pre-baked ionized wake & nose flare sprite
+  if (sprite) {
+    const wakeLen = len * 1.15;
+    const wakeH = wid * 4.2;
+    ctx.drawImage(sprite, headX - wakeLen * 0.9, oy - wakeH * 0.5, wakeLen, wakeH);
+  }
+
+  // Tapered razor-sharp ionized wake (avoids blunt pill line caps)
+  ctx.fillStyle = isBlue ? "rgba(56, 189, 248, 0.58)" : "rgba(249, 115, 22, 0.62)";
+  ctx.beginPath();
+  ctx.moveTo(headX + wid * 0.2, oy);
+  ctx.lineTo(headX - wid * 0.5, oy - wid * 0.42);
+  ctx.lineTo(tailX, oy);
+  ctx.lineTo(headX - wid * 0.5, oy + wid * 0.42);
+  ctx.closePath();
+  ctx.fill();
+
+  // Inner bright core wake streak
+  ctx.fillStyle = isBlue ? "rgba(186, 230, 253, 0.72)" : "rgba(254, 215, 170, 0.72)";
+  ctx.beginPath();
+  ctx.moveTo(headX + wid * 0.2, oy);
+  ctx.lineTo(headX - len * 0.14, oy - wid * 0.22);
+  ctx.lineTo(ox - len * 0.76 * 0.68, oy);
+  ctx.lineTo(headX - len * 0.14, oy + wid * 0.22);
+  ctx.closePath();
+  ctx.fill();
+
+  // Solid high-velocity kinetic slug core
+  const slugTail = headX - len * 0.28;
+  ctx.fillStyle = isBlue ? "#f1f5f9" : "#fed7aa";
+  ctx.beginPath();
+  ctx.moveTo(headX + wid * 0.45, oy);
+  ctx.lineTo(headX - wid * 0.35, oy - wid * 0.42);
+  ctx.lineTo(slugTail, oy - wid * 0.24);
+  ctx.lineTo(slugTail - wid * 0.8, oy);
+  ctx.lineTo(slugTail, oy + wid * 0.24);
+  ctx.lineTo(headX - wid * 0.35, oy + wid * 0.42);
+  ctx.closePath();
+  ctx.fill();
+
+  // White-hot leading ridge
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(headX + wid * 0.35, oy);
+  ctx.lineTo(headX - len * 0.08, oy - wid * 0.18);
+  ctx.lineTo(headX - len * 0.22, oy);
+  ctx.lineTo(headX - len * 0.08, oy + wid * 0.18);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawPdTracer(
+  ctx: CanvasRenderingContext2D,
+  sprite: HTMLCanvasElement | null,
+  ox: number,
+  oy: number,
+  len: number,
+  wid: number,
+  isBlue: boolean,
+  isFlak: boolean,
+): void {
+  const headX = ox + len * 0.34;
+  const tailX = ox - len * 0.66;
+
+  if (sprite) {
+    const glowLen = len * 1.26;
+    const glowH = wid * (isFlak ? 2.9 : 2.6);
+    ctx.drawImage(sprite, headX - glowLen * 0.88, oy - glowH * 0.5, glowLen, glowH);
+  }
+
+  // Tapered sharp needle tracer body (no blunt pill cap)
+  ctx.fillStyle = isBlue ? "#fb923c" : "#f43f5e";
+  ctx.beginPath();
+  ctx.moveTo(headX + wid * 0.2, oy);
+  ctx.lineTo(headX - wid * 0.35, oy - wid * 0.48);
+  ctx.lineTo(tailX, oy);
+  ctx.lineTo(headX - wid * 0.35, oy + wid * 0.48);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp incandescent tip
+  ctx.fillStyle = isBlue ? "#fef08a" : "#ffe4e6";
+  ctx.beginPath();
+  ctx.arc(headX, oy, wid * 0.46, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 export function renderProjectile(
   ctx: CanvasRenderingContext2D,
   p: ProjectileState,
@@ -69,6 +218,8 @@ export function renderProjectile(
     zoom !== undefined ? zoom : Math.hypot(ctx.getTransform().a, ctx.getTransform().b);
   const invZoom = 1 / Math.max(0.02, effectiveZoom);
   const angle = Math.atan2(p.velocity[1], p.velocity[0]);
+  const seed = projectileSeed(p.id);
+  const side = seed < 0.5 ? -1 : 1;
 
   ctx.save();
   ctx.translate(x, y);
@@ -80,35 +231,21 @@ export function renderProjectile(
       const isHeavy = p.damage >= 60;
       const len = isHeavy ? sizedWorld(18.5, 9.0, invZoom) : sizedWorld(2.2, 4.2, invZoom);
       const wid = isHeavy ? sizedWorld(2.7, 2.2, invZoom) : sizedWorld(0.65, 1.5, invZoom);
-      const headX = len * 0.36;
-      const tailX = -len * 0.64;
-
       const sprite = projectileStreakSprite(isBlue ? "plasma_blue" : "plasma_red");
-      if (sprite) {
-        const haloLen = len * (isHeavy ? 1.38 : 1.45);
-        const haloH = wid * (isHeavy ? 2.55 : 3.0);
-        ctx.drawImage(sprite, headX - haloLen * 0.88, -haloH * 0.5, haloLen, haloH);
+
+      if (isHeavy) {
+        // Twin staggered capital plasma micro-salvo (zero extra sim state).
+        const lag = len * (0.34 + 0.14 * seed);
+        const lat = wid * (0.95 + 0.25 * seed);
+        const prevAlpha = ctx.globalAlpha;
+        ctx.globalAlpha = prevAlpha * 0.82;
+        drawPlasmaBolt(ctx, sprite, -lag, -side * lat, len * 0.82, wid * 0.8, isBlue, true);
+        ctx.globalAlpha = prevAlpha;
+        drawPlasmaBolt(ctx, sprite, 0, side * lat * 0.45, len, wid, isBlue, true);
+      } else {
+        // Keep mosquito / strike-craft plasma strictly tiny and single.
+        drawPlasmaBolt(ctx, sprite, 0, 0, len, wid, isBlue, false);
       }
-
-      // Crisp tapered bolt core
-      ctx.fillStyle = isBlue ? "#7dd3fc" : "#fca5a5";
-      ctx.beginPath();
-      ctx.moveTo(headX, 0);
-      ctx.lineTo(headX - len * 0.24, -wid * 0.5);
-      ctx.lineTo(tailX, 0);
-      ctx.lineTo(headX - len * 0.24, wid * 0.5);
-      ctx.closePath();
-      ctx.fill();
-
-      // White-hot inner tip
-      ctx.fillStyle = isBlue ? "#ffffff" : "#fff1f2";
-      ctx.beginPath();
-      ctx.moveTo(headX * 0.94, 0);
-      ctx.lineTo(headX - len * 0.2, -wid * 0.25);
-      ctx.lineTo(headX - len * 0.56, 0);
-      ctx.lineTo(headX - len * 0.2, wid * 0.25);
-      ctx.closePath();
-      ctx.fill();
       break;
     }
 
@@ -117,59 +254,29 @@ export function renderProjectile(
       const isMainCaliber = p.damage >= 180;
       const len = isMainCaliber ? sizedWorld(48.0, 14.0, invZoom) : sizedWorld(25.0, 9.0, invZoom);
       const wid = isMainCaliber ? sizedWorld(2.5, 2.2, invZoom) : sizedWorld(1.45, 1.5, invZoom);
-      const headX = len * 0.24;
-      const tailX = -len * 0.76;
-
-      // Pre-baked ionized wake & nose flare sprite
       const sprite = projectileStreakSprite(isBlue ? "rail_blue" : "rail_red");
-      if (sprite) {
-        const wakeLen = len * 1.15;
-        const wakeH = wid * 4.2;
-        ctx.drawImage(sprite, headX - wakeLen * 0.9, -wakeH * 0.5, wakeLen, wakeH);
+      const prevAlpha = ctx.globalAlpha;
+
+      if (isMainCaliber) {
+        // Bold triple hyper-velocity broadside streak cluster (dominant slug + 2 staggered flankers).
+        const lagA = len * (0.2 + 0.08 * seed);
+        const lagB = len * (0.36 + 0.1 * (1 - seed));
+        const lat = wid * (1.75 + 0.35 * seed);
+        ctx.globalAlpha = prevAlpha * 0.72;
+        drawRailTracer(ctx, sprite, -lagB, side * lat * 1.05, len * 0.66, wid * 0.62, isBlue);
+        ctx.globalAlpha = prevAlpha * 0.84;
+        drawRailTracer(ctx, sprite, -lagA, -side * lat, len * 0.78, wid * 0.72, isBlue);
+        ctx.globalAlpha = prevAlpha;
+        drawRailTracer(ctx, sprite, 0, 0, len, wid, isBlue);
+      } else {
+        // Twin staggered kinetic railgun tracers.
+        const lag = len * (0.26 + 0.1 * seed);
+        const lat = wid * (1.35 + 0.3 * seed);
+        ctx.globalAlpha = prevAlpha * 0.78;
+        drawRailTracer(ctx, sprite, -lag, -side * lat, len * 0.74, wid * 0.7, isBlue);
+        ctx.globalAlpha = prevAlpha;
+        drawRailTracer(ctx, sprite, 0, side * lat * 0.35, len, wid, isBlue);
       }
-
-      // Tapered razor-sharp ionized wake (avoids blunt pill line caps)
-      ctx.fillStyle = isBlue ? "rgba(56, 189, 248, 0.58)" : "rgba(249, 115, 22, 0.62)";
-      ctx.beginPath();
-      ctx.moveTo(headX + wid * 0.2, 0);
-      ctx.lineTo(headX - wid * 0.5, -wid * 0.42);
-      ctx.lineTo(tailX, 0);
-      ctx.lineTo(headX - wid * 0.5, wid * 0.42);
-      ctx.closePath();
-      ctx.fill();
-
-      // Inner bright core wake streak
-      ctx.fillStyle = isBlue ? "rgba(186, 230, 253, 0.72)" : "rgba(254, 215, 170, 0.72)";
-      ctx.beginPath();
-      ctx.moveTo(headX + wid * 0.2, 0);
-      ctx.lineTo(headX - len * 0.14, -wid * 0.22);
-      ctx.lineTo(tailX * 0.68, 0);
-      ctx.lineTo(headX - len * 0.14, wid * 0.22);
-      ctx.closePath();
-      ctx.fill();
-
-      // Solid high-velocity kinetic slug core
-      const slugTail = headX - len * 0.28;
-      ctx.fillStyle = isBlue ? "#f1f5f9" : "#fed7aa";
-      ctx.beginPath();
-      ctx.moveTo(headX + wid * 0.45, 0);
-      ctx.lineTo(headX - wid * 0.35, -wid * 0.42);
-      ctx.lineTo(slugTail, -wid * 0.24);
-      ctx.lineTo(slugTail - wid * 0.8, 0);
-      ctx.lineTo(slugTail, wid * 0.24);
-      ctx.lineTo(headX - wid * 0.35, wid * 0.42);
-      ctx.closePath();
-      ctx.fill();
-
-      // White-hot leading ridge
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.moveTo(headX + wid * 0.35, 0);
-      ctx.lineTo(headX - len * 0.08, -wid * 0.18);
-      ctx.lineTo(headX - len * 0.22, 0);
-      ctx.lineTo(headX - len * 0.08, wid * 0.18);
-      ctx.closePath();
-      ctx.fill();
       break;
     }
 
@@ -177,31 +284,29 @@ export function renderProjectile(
       const isFlak = Boolean(p.isFlakBurst || p.weapon?.flak);
       const len = isFlak ? sizedWorld(10.0, 5.2, invZoom) : sizedWorld(6.8, 4.2, invZoom);
       const wid = isFlak ? sizedWorld(1.35, 1.4, invZoom) : sizedWorld(0.75, 1.1, invZoom);
-      const headX = len * 0.34;
-      const tailX = -len * 0.66;
-
       const sprite = projectileStreakSprite(isBlue ? "flak_blue" : "flak_red");
-      if (sprite) {
-        const glowLen = len * 1.26;
-        const glowH = wid * (isFlak ? 2.9 : 2.6);
-        ctx.drawImage(sprite, headX - glowLen * 0.88, -glowH * 0.5, glowLen, glowH);
+      const prevAlpha = ctx.globalAlpha;
+
+      if (isFlak) {
+        // Triple staggered flak tracer micro-burst.
+        const lagA = len * (0.48 + 0.18 * seed);
+        const lagB = len * (0.86 + 0.22 * (1 - seed));
+        const lat = wid * (1.6 + 0.5 * seed);
+        ctx.globalAlpha = prevAlpha * 0.7;
+        drawPdTracer(ctx, sprite, -lagB, side * lat * 1.15, len * 0.72, wid * 0.75, isBlue, true);
+        ctx.globalAlpha = prevAlpha * 0.85;
+        drawPdTracer(ctx, sprite, -lagA, -side * lat, len * 0.84, wid * 0.85, isBlue, true);
+        ctx.globalAlpha = prevAlpha;
+        drawPdTracer(ctx, sprite, 0, 0, len, wid, isBlue, true);
+      } else {
+        // Twin staggered PD / autocannon tracer pair.
+        const lag = len * (0.58 + 0.22 * seed);
+        const lat = wid * (1.15 + 0.35 * seed);
+        ctx.globalAlpha = prevAlpha * 0.78;
+        drawPdTracer(ctx, sprite, -lag, -side * lat, len * 0.82, wid * 0.85, isBlue, false);
+        ctx.globalAlpha = prevAlpha;
+        drawPdTracer(ctx, sprite, 0, side * lat * 0.3, len, wid, isBlue, false);
       }
-
-      // Tapered sharp needle tracer body (no blunt pill cap)
-      ctx.fillStyle = isBlue ? "#fb923c" : "#f43f5e";
-      ctx.beginPath();
-      ctx.moveTo(headX + wid * 0.2, 0);
-      ctx.lineTo(headX - wid * 0.35, -wid * 0.48);
-      ctx.lineTo(tailX, 0);
-      ctx.lineTo(headX - wid * 0.35, wid * 0.48);
-      ctx.closePath();
-      ctx.fill();
-
-      // Crisp incandescent tip
-      ctx.fillStyle = isBlue ? "#fef08a" : "#ffe4e6";
-      ctx.beginPath();
-      ctx.arc(headX, 0, wid * 0.46, 0, Math.PI * 2);
-      ctx.fill();
       break;
     }
 

@@ -8,7 +8,7 @@ import { INTEL_GHOST, INTEL_SPOTTED } from "./teamIntel";
 // Float32 render values back into the double-precision authoritative simulation.
 export const SIMULATION_SNAPSHOT_VERSION = 3;
 export const MAX_WORKER_SHIPS = 2048;
-export const MAX_WORKER_PROJECTILES = 4096;
+export const MAX_WORKER_PROJECTILES = 6144;
 export const MAX_WORKER_EVENTS = 1024;
 export const MAX_WORKER_MOUNTS = 32768;
 

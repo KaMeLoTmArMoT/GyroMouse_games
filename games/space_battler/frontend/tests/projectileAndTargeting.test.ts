@@ -8,6 +8,7 @@ import { FLEET_PRESETS } from "../src/engine/fleetPresets";
 import { capitalIntent } from "../src/engine/flightControl";
 import { normalizeAngle } from "../src/engine/math2d";
 import { prepareNavigationContext } from "../src/engine/navigationContext";
+import { ProjectileEngine } from "../src/engine/projectileEngine";
 import { SCENARIOS } from "../src/engine/scenarios";
 import { findNavigationTarget } from "../src/engine/shipNavigationSystem";
 import { HULL_PROFILES, projectileMaxHp } from "../src/engine/shipProfiles";
@@ -1012,5 +1013,105 @@ describe("opportunistic mount side targets", () => {
     );
     expect(turret.sideTargetId).toBe(side.id);
     expect(findNavigationTarget(ship, priorityOrder, [ship, primary, side], primary.id)).toBe(primary);
+  });
+});
+
+describe("missile spatial grid", () => {
+  it("preserves ascending index tie-breaking for rotary PD and catches flak splashes across cell boundaries", () => {
+    const intercepted: string[] = [];
+    const engine = new ProjectileEngine({
+      applyShipDamage: () => {},
+      onMissileIntercept: (projectile) => intercepted.push(projectile.id),
+      onDetonate: () => {},
+      onFlakAudio: () => {},
+    });
+    const makeMissile = (id: string, pos: Vector2): ProjectileState => ({
+      id,
+      weaponType: "missile",
+      weapon: {
+        id: "m",
+        name: "Missile",
+        weaponType: "missile",
+        damage: 10,
+        range: 1000,
+        cooldown: 1,
+        projectileSpeed: 0,
+        projectileHp: 120,
+        hitRadius: 5,
+        shieldMultiplier: 1,
+        armorMultiplier: 1,
+        hullMultiplier: 1,
+        arc: Math.PI,
+      },
+      ownerId: "e1",
+      ownerTeam: 1,
+      targetId: null,
+      pos,
+      velocity: [0, 0],
+      lifetime: 5,
+      hp: 15,
+      maxHp: 120,
+      damage: 10,
+    });
+    const first = makeMissile("m_first", [510, 0]);
+    const second = makeMissile("m_second", [510, 0]);
+    const acrossCell = makeMissile("m_across", [518, 100]);
+    const rotaryPd: ProjectileState = {
+      id: "pd",
+      weaponType: "point_defense",
+      weapon: {
+        id: "pd_w",
+        name: "Rotary PD",
+        weaponType: "point_defense",
+        damage: 5,
+        range: 300,
+        cooldown: 0.1,
+        projectileSpeed: 600,
+        shieldMultiplier: 1,
+        armorMultiplier: 1,
+        hullMultiplier: 1,
+        arc: Math.PI,
+      },
+      ownerId: "b1",
+      ownerTeam: 0,
+      targetId: null,
+      pos: [510, 0],
+      velocity: [0, 0],
+      lifetime: 1,
+      hp: 1,
+      maxHp: 1,
+      damage: 5,
+    };
+    const flakBurst: ProjectileState = {
+      id: "flak",
+      weaponType: "point_defense",
+      weapon: {
+        id: "flak_w",
+        name: "Flak",
+        weaponType: "point_defense",
+        damage: 5,
+        range: 300,
+        cooldown: 0.5,
+        projectileSpeed: 0,
+        shieldMultiplier: 1,
+        armorMultiplier: 1,
+        hullMultiplier: 1,
+        arc: Math.PI,
+        flak: { triggerRadius: 15, blastRadius: 30, missileDamage: 20 },
+      },
+      ownerId: "b2",
+      ownerTeam: 0,
+      targetId: null,
+      pos: [508, 100],
+      velocity: [0, 0],
+      lifetime: 0.01,
+      hp: 1,
+      maxHp: 1,
+      damage: 5,
+    };
+    engine.projectiles = [first, second, acrossCell, rotaryPd, flakBurst];
+    engine.updateProjectiles(1 / 60, [], new Map());
+    expect(intercepted).toEqual(["m_first", "m_across"]);
+    expect(second.hp).toBe(15);
   });
 });

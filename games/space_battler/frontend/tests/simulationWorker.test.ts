@@ -492,12 +492,12 @@ describe("transferable simulation snapshot protocol", () => {
     const buffer = createSimulationSnapshotBuffer();
     const views = prepareSimulationSnapshotBuffer(buffer);
     expect(MAX_WORKER_SHIPS).toBe(2048);
-    expect(MAX_WORKER_PROJECTILES).toBe(4096);
+    expect(MAX_WORKER_PROJECTILES).toBe(6144);
     expect(MAX_WORKER_MOUNTS).toBe(32768);
     expect(MAX_WORKER_EVENTS).toBe(1024);
     expect(SIMULATION_SNAPSHOT_VERSION).toBe(3);
     expect(SHIP_STRIDE).toBe(24);
-    expect(SIMULATION_SNAPSHOT_BYTE_LENGTH).toBe(917568);
+    expect(SIMULATION_SNAPSHOT_BYTE_LENGTH).toBe(983104);
     expect(SHIP_BYTE_OFFSET).toBe(HEADER_WORDS * 4);
     expect(MOUNT_BYTE_OFFSET).toBe(SHIP_BYTE_OFFSET + MAX_WORKER_SHIPS * SHIP_STRIDE * 4);
     expect(PROJECTILE_BYTE_OFFSET).toBe(MOUNT_BYTE_OFFSET + MAX_WORKER_MOUNTS * MOUNT_STRIDE * 4);

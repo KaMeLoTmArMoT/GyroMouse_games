@@ -379,3 +379,39 @@ Added `cruiser` hull model (`hullClass: "cruiser"`, `cost: 6000`) in `cruiserHul
 | `cruiser_vs_cruiser` | `2 vs 2` (`12k / 12k`) | **`5/0`** | `120.2s` | `23.6/98.0/100.0%` | `1.0 / 65% / 0.19 / 37%` |
 | `cruisers_vs_frigates` | `2H vs 5A` (`12k / 12k`) | **`5/0`** | `87.7s` | `5.0/0.0/43.5%` | `0.0 / 75% / 0.31 / 0%` |
 | `fleet_line_battle` | `1G+1Cr+2F+3C` mirrored | **`5/0`** | `118.0s` | `0.0/87.5/44.3%` | `0.0 / 89% / 0.22 / 0%` |
+
+## Cruiser Standoff, Missile Spatial Grid & X4/Warhammer Firing FX
+
+- **Cruiser standoff & spinal-gimbal reverse (`shipDoctrines.ts`, `flightCapitalManeuvers.ts`, `tests/flightControl.test.ts`):**
+  - Updated `cruiser` doctrine from `1050/1150/750` (`primaryMount: "missile"`) to **`2100/2450/1500`** (`primaryMount: "spinal"`).
+  - Broadened `reverseAlongHull` in `flightCapitalManeuvers.ts` so any capital with `doctrine.primaryMount === "spinal"` and an `isSpinalGimbal` turret reverses bow-on when `distance < radius` (preventing Alien Cruiser 180° retreat spins).
+  - Lifted the hardcoded `1500` `max_range` cap in `standoffDistance()` to `Math.max(1500, doctrine.optimalDistanceLimit ?? 1500)`.
+  - Updated 3 cruiser doctrine/drift tests in `tests/flightControl.test.ts`.
+- **Torpedo cadence (+20% fire frequency, same DPS) & Alien cruiser PD (`reworkProfiles.ts`):**
+  - `HUMAN_SIEGE_TORPEDO`: `damage 1600 → 1333`, `cooldown 7.5 → 6.25`.
+  - `ALIEN_VOID_TORPEDO`: `damage 1450 → 1208`, `cooldown 7.0 → 5.83`.
+  - `BOMBER_TORPEDO`: `damage 900 → 750`, `cooldown 3.9 → 3.25`.
+  - `ALIEN_CRUISER_PD.flak.blastRadius`: `36 → 44`.
+- **Missile spatial grid & worker projectile cap (`projectileEngine.ts`, `simulationWorkerProtocol.ts`):**
+  - Added `512u` zero-churn bitset spatial grid for missile/torpedo queries with deterministic LSB-first tie-breaking.
+  - Raised `MAX_WORKER_PROJECTILES`: `4096 → 6144` (+64 KiB/snapshot).
+- **Zero-sim-cost Warhammer/X4 firing FX (`turretRenderer.ts`, `projectileRenderer.ts`, `shipRenderer.ts`):**
+  - `lastFiredTime`-driven recoil/muzzle flashes and deterministic twin/triple tracer clusters (no ripple stagger).
+
+`npm run bench:rework -- --preset cruiser_vs_cruiser,cruisers_vs_frigates,fleet_line_battle,frigate_vs_frigate,frigates_vs_corvettes,giant_vs_20_bombers --seeds 1,7,19,42,99 --jobs 4`:
+
+| Preset | `T0/T1` | Time | Def SH/AR/HU% | Avg LdChg / Doubt% / Swing / Late% |
+|---|---|---|---|---|
+| `cruiser_vs_cruiser` | **`5/0`** | `112.9s` | `59.4/94.4/100.0%` | `1.0 / 69% / 0.24 / 40%` |
+| `cruisers_vs_frigates` | **`5/0`** | `67.4s` | `0.8/0.0/60.9%` | `0.0 / 83% / 0.33 / 0%` |
+| `fleet_line_battle` | **`5/0`** | `98.2s` | `0.0/87.5/80.7%` | `0.0 / 86% / 0.21 / 0%` |
+| `frigate_vs_frigate` | **`1/4`** | `37.9–61.3s` | `0.0/0.0/0.0%` (T0 win s7) | `3.4 / 80% / 0.42 / 73%` |
+| `frigates_vs_corvettes` | **`5/0`** | `23.3–35.3s` | `0.0/70.9–88.5/100.0%` | `0.0 / 42% / 0.37 / 0%` |
+| `giant_vs_20_bombers` | **`5/0`** | `55.3–202.9s` | `1.3–80.0 / 14.2–48.7 / 5.7–65.1%` | `0.0 / 0% / 0.07 / 0%` |
+
+- Note: `cruiser_vs_cruiser` remains heavily Human-favored (`5/0`, `59.4/94.4/100.0%` left); stats kept clean for review.
+- **Remaining stale `shipDoctrines.ts` distance limits (Support/Carrier pass):**
+  - `carrier`: inherits `BATTLESHIP_FLIGHT` (`optimalDistanceLimit: 1025`, `brawlDistance: 800`), `standoffThreshold: { distance: 1050 }`, doc `"~1025u"`.
+  - `corvette`: `"550u forward screen; up to 600u from target"`.
+  - `strike_craft`: `"520u rally, extended to avoid point defense"`.
+  - (Also `ew_frigate`: `360/600u`, `tender`: `425/500/800u`, `scout`: `780u`.)

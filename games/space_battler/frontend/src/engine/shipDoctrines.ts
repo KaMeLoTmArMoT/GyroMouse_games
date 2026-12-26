@@ -134,11 +134,11 @@ export const SHIP_DOCTRINES: Record<HullClass, ShipDoctrine> = {
   cruiser: {
     flight: {
       kind: "capital",
-      primaryMount: "missile",
+      primaryMount: "spinal",
       approach: CAPITAL_APPROACH,
-      standoffThreshold: { distance: 1050 },
-      brawlDistance: 750,
-      optimalDistanceLimit: 1150,
+      standoffThreshold: { distance: 2100 },
+      brawlDistance: 1500,
+      optimalDistanceLimit: 2450,
       broadside: {
         arcOffset: (40 * Math.PI) / 180,
         bearing: "target",
@@ -150,14 +150,14 @@ export const SHIP_DOCTRINES: Record<HullClass, ShipDoctrine> = {
       avoidTorpedoes: false,
       lateralSpeedRatio: 0.35,
     },
-    standoff: "~990u (optimal stance)",
+    standoff: "~2450u (optimal stance)",
     targetPriority: "Nearest enemy by default; group orders can change priority",
     states: [
       { name: "Oblique Approach (Bow-first)" },
-      { name: "Torpedo Launch", trigger: "Target in range and launcher arc; weapon ready" },
-      { name: "Broadside Beam Laser Burn", trigger: "Torpedo fired; within 1050u" },
+      { name: "Spinal / Forward Battery Alignment", trigger: "Target in range; weapon ready" },
+      { name: "Broadside Weave", trigger: "Primary shot fired; within 2100u" },
     ],
-    note: "Reacquires bow alignment as the torpedo reload approaches completion.",
+    note: "Aligns bow for direct-fire spinal/forward batteries and holds line-of-battle standoff range.",
   },
   missile_frigate: {
     flight: {

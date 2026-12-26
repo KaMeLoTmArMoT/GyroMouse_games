@@ -306,7 +306,7 @@ function standoffDistance(
   secondaryRange ||= primaryRange;
   const nominal =
     order.stance === "max_range"
-      ? Math.min(primaryRange * 0.85, 1500)
+      ? Math.min(primaryRange * 0.85, Math.max(1500, doctrine.optimalDistanceLimit ?? 1500))
       : order.stance === "brawl"
         ? doctrine.brawlDistance
         : Math.min(secondaryRange * 0.9, doctrine.optimalDistanceLimit);
@@ -799,7 +799,9 @@ export function capitalIntent(
         ? ship.maxSpeed * 0.25 * Math.cos(phase)
         : boundary * ship.maxSpeed * 0.6 * side;
   const lateralBias = broadsideGiant ? rawLateralBias * 0.5 : rawLateralBias;
-  const reverseAlongHull = noseSniperGiant && distance < radius;
+  const hasSpinalGimbal =
+    doctrine.primaryMount === "spinal" && ship.turrets.some((mount) => mount.isSpinalGimbal);
+  const reverseAlongHull = (noseSniperGiant || hasSpinalGimbal) && distance < radius;
   const curvedFlank =
     broadsideGiant &&
     closing &&

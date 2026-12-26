@@ -1393,6 +1393,8 @@ describe("tactical maneuvers", () => {
 
   it("keeps cruiser torpedoes active during oblique transits", () => {
     const cruiser = ship("cruiser", 0, [0, 0]);
+    const main = cruiser.turrets.find((t) => t.weapon.weaponType === "missile");
+    if (main) main.isSpinalGimbal = true;
     const target = stationary(ship("battleship", 1, [740, 0]));
     target.turrets = [];
     const sim = simulate([cruiser, target]);
@@ -1412,7 +1414,14 @@ describe("tactical maneuvers", () => {
     "uses both weapon roles across a three-%s line",
     (hull) => {
       const hulls = Array<HullClass>(3).fill(hull);
-      const ships = [...fleet(hulls, 0, -800), ...fleet(hulls, 1, 800)];
+      const offsetX = hull === "cruiser" ? 1000 : 800;
+      const ships = [...fleet(hulls, 0, -offsetX), ...fleet(hulls, 1, offsetX)];
+      if (hull === "cruiser") {
+        for (const s of ships) {
+          const main = s.turrets.find((t) => t.weapon.weaponType === "missile");
+          if (main) main.isSpinalGimbal = true;
+        }
+      }
       const sim = simulate(ships);
       const fired = new Set<string>();
       // Proportional standoff preserves the line; allow its advance to expose both broadsides.
@@ -1923,6 +1932,8 @@ describe("arena containment and matchup rebalance", () => {
     ];
     // Fix the opening duel geometry independently of spawn formation centering.
     ships.slice(1).forEach((cruiser, i) => {
+      const main = cruiser.turrets.find((t) => t.weapon.weaponType === "missile");
+      if (main) main.isSpinalGimbal = true;
       cruiser.pos = [900, [140, -140, 250][i]];
     });
     const sim = simulate(ships);

@@ -307,7 +307,7 @@ export function renderShipPreview(
     }
     ctx.restore();
     for (const turret of ship.turrets) {
-      renderTurret(ctx, ship, turret, isBlue ? "#38bdf8" : "#f87171");
+      renderTurret(ctx, ship, turret, isBlue ? "#38bdf8" : "#f87171", undefined, time);
     }
     return;
   }
@@ -368,7 +368,7 @@ export function renderShipPreview(
       ctx.restore();
       ctx.save();
       ctx.translate(0, -previewTerraceHeight(ship, element.turret) * depth);
-      renderTurret(ctx, ship, element.turret, isBlue ? "#38bdf8" : "#f87171", depth);
+      renderTurret(ctx, ship, element.turret, isBlue ? "#38bdf8" : "#f87171", depth, time);
       ctx.restore();
     } else if (element.detail) {
       ctx.save();
