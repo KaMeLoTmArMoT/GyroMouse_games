@@ -259,7 +259,7 @@ function runStress(
   }
 
   const buffer = createSimulationSnapshotBuffer();
-  const metadataPacker = collectProfile ? new SimulationPresentationMetadataPacker() : null;
+  const metadataPacker = collectProfile ? new SimulationPresentationMetadataPacker(false) : null;
   if (metadataPacker) metadataPacker.pack(sim);
 
   const durations: number[] = [];

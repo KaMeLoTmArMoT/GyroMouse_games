@@ -111,7 +111,8 @@ and visible) and 160 fixed simulation-step durations:
   - `bench:rework --preset stress` (254 ships, 498 turrets, `maxProjectiles=415`):
     - Baseline → Wave 1 → Wave 2: `avg 8.345 → 5.279 → 5.007 ms`, `p95 13.030 → 8.463 → 7.440 ms`, `max 65.795 → 43.639 → 39.932 ms`.
   - `bench:rework --preset proj-stress --profile` (488 ships, 1,792 turrets, 60 warmup + 300 ticks, `avgProj=701.6`, `maxProj=894`, `maxMissiles=296`, `maxNonMissiles=762`):
-    - Wave 2: `avg 30.121 ms`, `p95 40.510 ms`, `p99 46.615 ms`, `proj.step 1.775 ms avg / 2.877 ms p95`, `snapshotPack 0.329 ms`, `metadataPack 4.786 ms` (next target: Wave 3 worker transport).
+    - Wave 2: `avg 30.121 ms`, `p95 40.510 ms`, `p99 46.615 ms`, `proj.step 1.775 ms avg / 2.877 ms p95`, `snapshotPack 0.329 ms`, `metadataPack 4.786 ms`.
+    - Wave 3 (worker `MessageChannel` yield + coalesced `publish()` + fixed-schema `SimulationPresentationMetadataPacker` + flat turret/missile arrays + 4 Hz `FleetBreakdown`): `metadataPack 4.786 → 0.228 ms/tick` (**21.0×** faster), `snapshotPack 0.329 → 0.349 ms/tick` (combined transport `5.115 → 0.577 ms/tick`, under the `1.0 ms/tick` gate); on `stress` (254 ships, 498 turrets): `snapshotPack 0.089 ms`, `metadataPack 0.083 ms` (`0.172 ms/tick` combined).
 
 ## TeamIntel Fog-of-War & Presentation Throttles
 

@@ -26,12 +26,15 @@ export class SimulationWorkerHost {
   private snapshotSequence = 0;
   private commandSequence = 0;
   private eventSequence = 0;
-  private readonly presentation = new SimulationPresentationMetadataPacker();
+  private readonly presentation: SimulationPresentationMetadataPacker;
   private stepDurationMs = 0;
   private events: SimulationWorkerEvent[] = [];
   private buffers: ArrayBuffer[] = [];
   private steps: Array<{ requestId: number; remaining: number }> = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private channel: MessageChannel | null = null;
+  private scheduled = false;
+  private lastPublishAtMs = -1;
   private dirty = false;
   private disposed = false;
   private readonly send: (message: SimulationWorkerResponse, transfer?: ArrayBuffer[]) => void;
@@ -43,6 +46,20 @@ export class SimulationWorkerHost {
   ) {
     this.send = send;
     this.synchronous = synchronous;
+    this.presentation = new SimulationPresentationMetadataPacker(synchronous);
+    if (!synchronous && typeof MessageChannel !== "undefined") {
+      this.channel = new MessageChannel();
+      this.channel.port1.onmessage = () => {
+        if (!this.scheduled || this.disposed) return;
+        this.scheduled = false;
+        try {
+          this.advance();
+          this.schedule();
+        } catch (error) {
+          this.fail(error);
+        }
+      };
+    }
   }
 
   receive(message: SimulationWorkerRequest): void {
@@ -117,6 +134,7 @@ export class SimulationWorkerHost {
           } else this.schedule();
           break;
         case "CANCEL_STEPS":
+          this.scheduled = false;
           if (this.timer !== null) clearTimeout(this.timer);
           this.timer = null;
           for (const step of this.steps) {
@@ -148,8 +166,15 @@ export class SimulationWorkerHost {
 
   dispose(): void {
     this.disposed = true;
+    this.scheduled = false;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
+    if (this.channel) {
+      this.channel.port1.onmessage = null;
+      this.channel.port1.close();
+      this.channel.port2.close();
+      this.channel = null;
+    }
     this.steps = [];
     this.events = [];
     this.buffers = [];
@@ -181,7 +206,12 @@ export class SimulationWorkerHost {
   }
 
   private schedule(): void {
-    if (this.disposed || this.timer !== null || this.steps.length === 0) return;
+    if (this.disposed || this.scheduled || this.timer !== null || this.steps.length === 0) return;
+    if (this.channel) {
+      this.scheduled = true;
+      this.channel.port2.postMessage(null);
+      return;
+    }
     this.timer = setTimeout(() => {
       this.timer = null;
       try {
@@ -204,8 +234,20 @@ export class SimulationWorkerHost {
       });
       this.dirty = true;
     }
-    this.publish();
-    if (--step.remaining === 0 || sim.winner === -1) {
+    const remainingAfter = --step.remaining;
+    const finished = remainingAfter === 0 || sim.winner === -1;
+    const now = performance.now();
+    // Coalesce intermediate ticks in multi-tick batches; always publish the last
+    // two ticks (for interpolation endpoints), battle end, or every >= 12 ms.
+    if (
+      finished ||
+      remainingAfter <= 1 ||
+      this.lastPublishAtMs < 0 ||
+      now - this.lastPublishAtMs >= 12
+    ) {
+      this.publish();
+    }
+    if (finished) {
       this.steps.shift();
       this.send({ type: "ACK", epoch: this.epoch, requestId: step.requestId, tick: this.tick });
     }
@@ -242,6 +284,7 @@ export class SimulationWorkerHost {
     header[SnapshotHeader.nextEventSequence] = this.eventSequence + 1;
     const { byteLength } = packSimulationSnapshot(this.simulation, buffer);
     this.dirty = false;
+    this.lastPublishAtMs = performance.now();
     this.send(
       {
         type: "SNAPSHOT",

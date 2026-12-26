@@ -268,9 +268,10 @@ describe("simulation worker host and client", () => {
     expect(oldBuffer?.byteLength).toBe(0);
     expect(client.latestSnapshot?.timeElapsed).toBe(4 / 60);
     expect(client.previousSnapshot?.views?.buffer.byteLength).toBe(SIMULATION_SNAPSHOT_BYTE_LENGTH);
+    expect(client.previousSnapshot?.views?.header[SnapshotHeader.tick]).toBe(3);
     expect(client.latestSnapshot?.views?.header[SnapshotHeader.tick]).toBe(4);
     expect(client.latestSnapshot?.views?.header[SnapshotHeader.lastCommandSequence]).toBe(2);
-    expect(worker.snapshots).toBe(7);
+    expect(worker.snapshots).toBe(5);
     expect(worker.detachedSnapshots).toBe(worker.snapshots);
     await client.dispose();
     expect(client.status).toBe("disposed");
