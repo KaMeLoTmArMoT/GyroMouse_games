@@ -332,7 +332,7 @@ function selectNavigationTarget(
     ship.hullClass === "dreadnought" ||
     ship.hullClass === "battleship" ||
     ship.hullClass === "cruiser";
-  const spatialScale = navigationSpatialScale(ship);
+  const spatialScale = navigationSpatialScale(ship, context);
   let range = 360 * spatialScale;
   let mainGun: ShipState["turrets"][number] | undefined;
   for (const turret of ship.turrets) {

@@ -23,7 +23,6 @@ import { inMountArc, mountPosition, slewTurret } from "./fireControl";
 import {
   normalizeAngle,
   rotatePoint,
-  vecAdd,
   vecDistance,
   vecNormalize,
   vecScale,
@@ -115,15 +114,20 @@ export class ShipWeaponSystem {
     ship: ShipState,
     targetPos: Vector2 | null,
     ewJammed = false,
+    cosH?: number,
+    sinH?: number,
   ): boolean {
     if (!targetPos) return false;
-    const rotatedOffset = rotatePoint(turret.offset, ship.heading);
-    const turretWorldPos = vecAdd(ship.pos, rotatedOffset);
-    const toTarget = vecSub(targetPos, turretWorldPos);
-    const desiredWorldAngle = Math.atan2(toTarget[1], toTarget[0]);
+    const c = cosH ?? Math.cos(ship.heading);
+    const s = sinH ?? Math.sin(ship.heading);
+    const ox = turret.offset[0];
+    const oy = turret.offset[1];
+    const turretWorldX = ship.pos[0] + (ox * c - oy * s);
+    const turretWorldY = ship.pos[1] + (ox * s + oy * c);
+    const desiredWorldAngle = Math.atan2(targetPos[1] - turretWorldY, targetPos[0] - turretWorldX);
     const desiredLocal = normalizeAngle(desiredWorldAngle - ship.heading);
     slewTurret(turret, desiredLocal, ewJammed ? dt * 0.8 : dt);
-    const isInArc = inMountArc(ship, turret, targetPos);
+    const isInArc = inMountArc(ship, turret, targetPos, c, s);
     const alignTolerance = turret.isSpinalGimbal ? 0.08 : 0.15;
     const isAligned =
       Math.abs(normalizeAngle(desiredLocal - turret.currentLocalAngle)) < alignTolerance;

@@ -50,16 +50,22 @@ function unwrapArcAngle(angle: number, minArc: number, wrapped: boolean): number
   return wrapped && normalized < minArc ? normalized + Math.PI * 2 : normalized;
 }
 
-export function inMountArc(ship: ShipState, turret: TurretMountState, point: Vector2): boolean {
+export function inMountArc(
+  ship: ShipState,
+  turret: TurretMountState,
+  point: Vector2,
+  cosH?: number,
+  sinH?: number,
+): boolean {
   const minArc = turret.baseArc[0];
   const maxArc = turret.baseArc[1];
   if (maxArc - minArc >= Math.PI * 2 - 1e-6) return true;
-  const cosH = Math.cos(ship.heading);
-  const sinH = Math.sin(ship.heading);
+  const c = cosH ?? Math.cos(ship.heading);
+  const s = sinH ?? Math.sin(ship.heading);
   const ox = turret.offset[0];
   const oy = turret.offset[1];
-  const dx = point[0] - (ship.pos[0] + (ox * cosH - oy * sinH));
-  const dy = point[1] - (ship.pos[1] + (ox * sinH + oy * cosH));
+  const dx = point[0] - (ship.pos[0] + (ox * c - oy * s));
+  const dy = point[1] - (ship.pos[1] + (ox * s + oy * c));
   const span = minArc > maxArc ? Math.PI * 2 - minArc + maxArc : maxArc - minArc;
   const halfArc = span * 0.5;
   const midAngle = ship.heading + minArc + halfArc;
@@ -1424,6 +1430,8 @@ export function acquireMountTarget(
   tick?: number,
   softTargetLoads?: Map<string, number>,
   shipPrecomputed?: AcquireShipPrecomputed,
+  out?: FireSolution,
+  outAim?: Vector2,
 ): FireSolution | null {
   const cosH = shipPrecomputed ? shipPrecomputed.cosH : Math.cos(ship.heading);
   const sinH = shipPrecomputed ? shipPrecomputed.sinH : Math.sin(ship.heading);
@@ -1580,6 +1588,20 @@ export function acquireMountTarget(
           );
           if (state.bestTarget === existingTarget) {
             if (existingTarget.id !== primaryId) turret.sideTargetId = existingTarget.id;
+            if (out) {
+              out.kind = "ship";
+              out.target = existingTarget;
+              if (weapon.projectileSpeed > 0) {
+                const aimBuf = outAim ?? [0, 0];
+                aimBuf[0] = state.bestAimX;
+                aimBuf[1] = state.bestAimY;
+                out.aim = aimBuf;
+              } else {
+                out.aim = existingTarget.pos;
+              }
+              out.score = state.bestScore;
+              return out;
+            }
             return {
               kind: "ship",
               target: existingTarget,
@@ -2106,6 +2128,21 @@ export function acquireMountTarget(
   const target = retainCurrent && state.currentTarget ? state.currentTarget : bestTarget;
   const kind = retainCurrent ? state.currentKind : bestKind;
   if (kind === "ship" && target.id !== primaryId) turret.sideTargetId = target.id;
+  const finalScore = retainCurrent ? currentScore : bestScore;
+  if (out) {
+    out.kind = kind;
+    out.target = target;
+    if (weapon.projectileSpeed > 0) {
+      const aimBuf = outAim ?? [0, 0];
+      aimBuf[0] = retainCurrent ? state.currentAimX : bestAimX;
+      aimBuf[1] = retainCurrent ? state.currentAimY : bestAimY;
+      out.aim = aimBuf;
+    } else {
+      out.aim = target.pos;
+    }
+    out.score = finalScore;
+    return out;
+  }
   return {
     kind,
     target,
@@ -2116,6 +2153,6 @@ export function acquireMountTarget(
             retainCurrent ? state.currentAimY : bestAimY,
           ]
         : target.pos,
-    score: retainCurrent ? currentScore : bestScore,
+    score: finalScore,
   };
 }

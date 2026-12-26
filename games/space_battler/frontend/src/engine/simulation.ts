@@ -580,13 +580,14 @@ export class ClientCombatSimulation {
     }
     // Observe broken shields before this step's regeneration can obscure the entry trigger.
     this.shieldHaven.update(externalShips, this.timeElapsed);
+    const hasBeamChannels = this.beamChannels.size > 0;
     for (const ship of combatShips) {
       if (!ship.isAlive || ship.isDocked) continue;
       if (ship.subsystems) {
         tickCrewRepair(ship, FIXED_STEP, 0.012);
       }
       for (const turret of ship.turrets)
-        if (!this.beamChannels.has(turret))
+        if (!hasBeamChannels || !this.beamChannels.has(turret))
           turret.cooldownTimer = Math.max(0, turret.cooldownTimer - dt);
       if (ship.shieldOfflineTimer) {
         ship.shieldOfflineTimer = Math.max(0, ship.shieldOfflineTimer - dt);
@@ -755,19 +756,31 @@ export class ClientCombatSimulation {
       ewJammed: false,
       navCtx,
     };
+    const hasBeamChannels = this.beamChannels.size > 0;
+    const solutionAimScratch: Vector2 = [0, 0];
+    const solutionScratch = {
+      kind: "ship" as "ship" | "missile",
+      target: null as unknown as ShipState | ProjectileState,
+      aim: solutionAimScratch,
+      score: 0,
+    };
+    const teamIntelArg = this.intelEnabled ? this.teamIntel : undefined;
     for (const ship of aliveShips) {
       if (!ship.isAlive) continue;
+      const primaryTarget = navigationTargets.get(ship.id) ?? null;
       const trackSoftTargets = ship.turrets.length >= 6;
       const softTargetLoads = trackSoftTargets ? this.softTargetLoads : undefined;
       if (softTargetLoads) softTargetLoads.clear();
       const ewJammed =
         ship.hullClass === "strike_craft" &&
         isJammedByEnemyEw(ship.pos[0], ship.pos[1], ship.team, navCtx);
-      shipPrecomputed.cosH = Math.cos(ship.heading);
-      shipPrecomputed.sinH = Math.sin(ship.heading);
+      const cosH = Math.cos(ship.heading);
+      const sinH = Math.sin(ship.heading);
+      shipPrecomputed.cosH = cosH;
+      shipPrecomputed.sinH = sinH;
       shipPrecomputed.ewJammed = ewJammed;
       for (const turret of ship.turrets) {
-        const channel = this.beamChannels.get(turret);
+        const channel = hasBeamChannels ? this.beamChannels.get(turret) : undefined;
         if (channel) {
           if (this.beamLaserSystem.prepareBeam(channel, dt)) {
             const shot = this.acquirePendingShot();
@@ -780,15 +793,17 @@ export class ClientCombatSimulation {
         const solution = acquireMountTarget(
           ship,
           turret,
-          navigationTargets.get(ship.id) ?? null,
+          primaryTarget,
           aliveShips,
           this.projectiles,
           missileLocks,
           this.mapObstacles,
-          this.intelEnabled ? this.teamIntel : undefined,
+          teamIntelArg,
           this.tickCount,
           softTargetLoads,
           shipPrecomputed,
+          solutionScratch,
+          solutionAimScratch,
         );
         if (
           softTargetLoads &&
@@ -800,13 +815,14 @@ export class ClientCombatSimulation {
         }
         turret.currentTargetId = solution?.target.id ?? null;
         turret.currentTargetKind = solution?.kind;
-        const trackingTarget = navigationTargets.get(ship.id);
         const aimed = this.weapons.updateTurretAim(
           turret,
           dt,
           ship,
-          solution?.aim ?? trackingTarget?.pos ?? null,
+          solution?.aim ?? primaryTarget?.pos ?? null,
           ewJammed,
+          cosH,
+          sinH,
         );
         if (this.observer && (turret.id.endsWith("_port") || turret.id.endsWith("_stbd")))
           this.observer.onMountDecision(ship, turret, Boolean(solution), aimed, dt);

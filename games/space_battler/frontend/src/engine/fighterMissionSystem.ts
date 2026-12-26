@@ -1193,7 +1193,7 @@ export class FighterMissionSystem {
     const projectileGrid = navigation.projectileGrid;
     let useProjectileGrid = false;
     let runProjectileScan = projectiles.length > 0;
-    if (projectileGrid && runProjectileScan && projectiles.length >= 64) {
+    if (projectileGrid && runProjectileScan) {
       projectileGrid.ensureBuilt(projectiles);
       runProjectileScan = projectileGrid.queryBounds(ship.pos[0], ship.pos[1], 650, 650);
       useProjectileGrid = true;

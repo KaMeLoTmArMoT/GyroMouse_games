@@ -1198,15 +1198,16 @@ function torpedoEscape(
   const escapeRadius = activeShieldRadius(ship) + 25;
   const escapeRadiusSquared = escapeRadius ** 2;
   let useGrid = false;
-  if (projectileGrid && !retained && projectiles.length >= 64) {
+  if (projectileGrid && !retained && projectiles.length > 0) {
     projectileGrid.ensureBuilt(projectiles);
+    if (projectileGrid.missileCount === 0) return velocity;
     const maxHorizon = skirmisher ? 2 : 1.5;
     if (
-      !projectileGrid.queryBounds(
+      !projectileGrid.queryMissiles(
         ship.pos[0],
         ship.pos[1],
-        escapeRadius + (Math.abs(ship.velocity[0]) + projectileGrid.maxVelX) * maxHorizon,
-        escapeRadius + (Math.abs(ship.velocity[1]) + projectileGrid.maxVelY) * maxHorizon,
+        escapeRadius + (Math.abs(ship.velocity[0]) + projectileGrid.missileMaxVelX) * maxHorizon,
+        escapeRadius + (Math.abs(ship.velocity[1]) + projectileGrid.missileMaxVelY) * maxHorizon,
       )
     ) {
       return velocity;
@@ -1293,18 +1294,18 @@ export function OrdnanceAvoidanceBlock(
   let closestBeam = Infinity;
   const beamVulnerable = ship.hullClass === "corvette" || ship.hullClass === "strike_craft";
   const strikeCraft = ship.hullClass === "strike_craft";
-  const enemies =
-    nav?.spinalOrBeamEnemiesByTeam.get(ship.team) ?? nav?.teamEnemies.get(ship.team) ?? ships;
-  for (const enemy of enemies) {
-    if (!enemy.isAlive || enemy.team === ship.team) continue;
-    const forwardX = Math.cos(enemy.heading);
-    const forwardY = Math.sin(enemy.heading);
-    for (const turret of enemy.turrets) {
-      if (
-        beamVulnerable &&
-        (enemy.hullClass === "cruiser" || enemy.hullClass === "battleship") &&
-        turret.weapon.weaponType === "beam_laser"
-      ) {
+  const indexedTurrets = nav?.spinalOrBeamTurretsByTeam.get(ship.team);
+  if (indexedTurrets) {
+    let lastEnemy: ShipState | undefined;
+    let forwardX = 1;
+    let forwardY = 0;
+    for (let i = 0; i < indexedTurrets.length; i++) {
+      const entry = indexedTurrets[i];
+      if (!entry.isSpinal && !beamVulnerable) continue;
+      const enemy = entry.enemy;
+      if (!enemy.isAlive || enemy.team === ship.team) continue;
+      const turret = entry.turret;
+      if (beamVulnerable && entry.isBeam) {
         const beam = beamEscape(ship, enemy, turret);
         const distance = vecDistance(ship.pos, mountPosition(enemy, turret));
         if (vecDot(beam, beam) > 0 && distance < closestBeam) {
@@ -1313,7 +1314,12 @@ export function OrdnanceAvoidanceBlock(
           beamAvoidanceY = beam[1];
         }
       }
-      if (!turret.isSpinalGimbal) continue;
+      if (!entry.isSpinal) continue;
+      if (enemy !== lastEnemy) {
+        lastEnemy = enemy;
+        forwardX = Math.cos(enemy.heading);
+        forwardY = Math.sin(enemy.heading);
+      }
       const lateralX = -forwardY;
       const lateralY = forwardX;
       const muzzleX = enemy.pos[0] + (turret.offset[0] * forwardX - turret.offset[1] * forwardY);
@@ -1355,20 +1361,96 @@ export function OrdnanceAvoidanceBlock(
       avoidanceX += lateralX * strength;
       avoidanceY += lateralY * strength;
     }
+  } else {
+    const enemies = nav?.teamEnemies.get(ship.team) ?? ships;
+    for (const enemy of enemies) {
+      if (!enemy.isAlive || enemy.team === ship.team) continue;
+      const forwardX = Math.cos(enemy.heading);
+      const forwardY = Math.sin(enemy.heading);
+      for (const turret of enemy.turrets) {
+        if (
+          beamVulnerable &&
+          (enemy.hullClass === "cruiser" || enemy.hullClass === "battleship") &&
+          turret.weapon.weaponType === "beam_laser"
+        ) {
+          const beam = beamEscape(ship, enemy, turret);
+          const distance = vecDistance(ship.pos, mountPosition(enemy, turret));
+          if (vecDot(beam, beam) > 0 && distance < closestBeam) {
+            closestBeam = distance;
+            beamAvoidanceX = beam[0];
+            beamAvoidanceY = beam[1];
+          }
+        }
+        if (!turret.isSpinalGimbal) continue;
+        const lateralX = -forwardY;
+        const lateralY = forwardX;
+        const muzzleX = enemy.pos[0] + (turret.offset[0] * forwardX - turret.offset[1] * forwardY);
+        const muzzleY = enemy.pos[1] + (turret.offset[0] * forwardY + turret.offset[1] * forwardX);
+        const relX = ship.pos[0] - muzzleX;
+        const relY = ship.pos[1] - muzzleY;
+        const x = relX * forwardX + relY * forwardY;
+        const arrival =
+          Math.max(0, turret.cooldownTimer) + Math.max(0, x) / turret.weapon.projectileSpeed;
+        if (arrival > 1.5) continue;
+        const predictionTime = clamp(arrival, 0.2, 1.5);
+        const predictedX = relX + (ship.velocity[0] - enemy.velocity[0]) * predictionTime;
+        const predictedY = relY + (ship.velocity[1] - enemy.velocity[1]) * predictionTime;
+        const futureX = predictedX * forwardX + predictedY * forwardY;
+        const y = relX * lateralX + relY * lateralY;
+        const futureY = predictedX * lateralX + predictedY * lateralY;
+        const lateralDistance = y * futureY < 0 ? 0 : Math.min(Math.abs(y), Math.abs(futureY));
+        const width =
+          shieldEnvelopeRadius(ship) +
+          35 +
+          Math.max(x, futureX) *
+            Math.tan(Math.max(Math.abs(turret.baseArc[0]), Math.abs(turret.baseArc[1])) + 0.05);
+        if (
+          Math.max(x, futureX) <= 0 ||
+          Math.min(x, futureX) > turret.weapon.range + ship.size ||
+          lateralDistance > width + 50
+        )
+          continue;
+        if ((ship.escapeUntil ?? 0) <= time) {
+          ship.escapeSide =
+            Math.abs(y) > 5
+              ? Math.sign(y)
+              : (Number(ship.id.split("_").at(-1)) || 0) % 2 === 0
+                ? 1
+                : -1;
+          ship.escapeUntil = time + 1;
+        }
+        const strength = (ship.escapeSide ?? 1) * ship.maxSpeed * 2;
+        avoidanceX += lateralX * strength;
+        avoidanceY += lateralY * strength;
+      }
+    }
   }
   const escapeRadius = ship.size + 45;
   const escapeRadiusSquared = escapeRadius ** 2;
   const projectileGrid = nav?.projectileGrid;
   let useGrid = false;
   let runProjectileScan = projectiles.length > 0;
-  if (projectileGrid && runProjectileScan && projectiles.length >= 64) {
+  if (projectileGrid && runProjectileScan) {
     projectileGrid.ensureBuilt(projectiles);
-    runProjectileScan = projectileGrid.queryBounds(
-      ship.pos[0],
-      ship.pos[1],
-      escapeRadius + (Math.abs(ship.velocity[0]) + projectileGrid.maxVelX) * 1.5,
-      escapeRadius + (Math.abs(ship.velocity[1]) + projectileGrid.maxVelY) * 1.5,
-    );
+    const shipAbsVx = Math.abs(ship.velocity[0]);
+    const shipAbsVy = Math.abs(ship.velocity[1]);
+    if (strikeCraft) {
+      runProjectileScan = projectileGrid.queryRailgunsAndMissiles(
+        ship.pos[0],
+        ship.pos[1],
+        escapeRadius + (shipAbsVx + projectileGrid.railgunMaxVelX) * 1.5,
+        escapeRadius + (shipAbsVy + projectileGrid.railgunMaxVelY) * 1.5,
+        escapeRadius + (shipAbsVx + projectileGrid.missileMaxVelX) * 1.5,
+        escapeRadius + (shipAbsVy + projectileGrid.missileMaxVelY) * 1.5,
+      );
+    } else {
+      runProjectileScan = projectileGrid.queryRailguns(
+        ship.pos[0],
+        ship.pos[1],
+        escapeRadius + (shipAbsVx + projectileGrid.railgunMaxVelX) * 1.5,
+        escapeRadius + (shipAbsVy + projectileGrid.railgunMaxVelY) * 1.5,
+      );
+    }
     useGrid = true;
   }
   if (runProjectileScan) {
