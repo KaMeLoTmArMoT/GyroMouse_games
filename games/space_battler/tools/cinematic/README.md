@@ -11,9 +11,18 @@ games/space_battler/tools/cinematic/
   analyze_beats.py          # Static librosa analyzer -> maps/<slug>.json
   maps/
     the_chant_rekkt.json    # Committed beat map (metadata + timings only)
+    push_up_techno.json     # Short 2:07 techno beat map (161.5 BPM)
+  timelines/
+    giant_vs_giant_push_up_demo.json  # Compact 34s demo clip DNA (10s..44s)
 
 scratch/cinematic_audio/    # Git-ignored raw WAV cache (delete after analysis when desired)
+scratch/cinematic_renders/  # Git-ignored optional local video exports (.mp4/.webm)
 ```
+
+## Storage Policy (Lightweight & Deterministic)
+
+- **Commit to git:** only compact JSON files (`maps/*.json` + `timelines/*.json`, a few KB each) — they are the deterministic **DNA** of a clip (`preset`, `seed`, `beatMap`, `window`, camera/fx `cues`).
+- **Never commit to git:** raw audio (`scratch/cinematic_audio/`) or rendered video (`scratch/cinematic_renders/`). Export videos locally only when you want to preview or share them.
 
 ## Quick Start (Windows PowerShell)
 
