@@ -292,6 +292,12 @@ export interface SpinalOrBeamTurretEntry {
   turret: TurretMountState;
   isSpinal: boolean;
   isBeam: boolean;
+  forwardX: number;
+  forwardY: number;
+  muzzleX: number;
+  muzzleY: number;
+  tanArc: number;
+  range: number;
 }
 
 interface CachedShipTurretProfile {
@@ -322,6 +328,10 @@ export class NavigationContext {
   readonly capitalsByTeam = new Map<number, ShipState[]>();
   readonly hulls = new Map<ShipState["hullClass"], ShipState[]>();
   readonly corvettes: ShipState[] = [];
+  readonly corvettesByTeam: readonly [ShipState[], ShipState[]] = [[], []];
+  hasExtraTeamCorvettes = false;
+  readonly flakRadiusSq = new Map<ShipState, number>();
+  readonly largeObstacles: ShipState[] = [];
   readonly anchors = new Map<ShipState, ShipState | undefined>();
   readonly anchorsByTeam = new Map<number, ShipState[]>();
   readonly havenOccupancyByTeam = new Map<number, Map<string, number>>();
@@ -431,6 +441,11 @@ export class NavigationContext {
     this.clearShipArrayMap(this.hulls);
     for (const inner of this.flakFearByTeam.values()) inner.clear();
     this.corvettes.length = 0;
+    this.corvettesByTeam[0].length = 0;
+    this.corvettesByTeam[1].length = 0;
+    this.hasExtraTeamCorvettes = false;
+    this.flakRadiusSq.clear();
+    this.largeObstacles.length = 0;
     this.anchors.clear();
     this.clearShipArrayMap(this.anchorsByTeam);
     this.clearStringNumberMapMap(this.havenOccupancyByTeam);
@@ -483,9 +498,13 @@ export class NavigationContext {
     for (const ship of ships) {
       this.byId.set(ship.id, ship);
       if (!ship.isDocked && (ship.isAlive || ship.isDebris)) {
-        if (isCapitalShip(ship)) this.hasCapitalObstacles = true;
+        const capObstacle = isCapitalShip(ship);
+        if (capObstacle) this.hasCapitalObstacles = true;
         else if (ship.size > this.maxNonCapitalObstacleSize) {
           this.maxNonCapitalObstacleSize = ship.size;
+        }
+        if (capObstacle || ship.size >= 30) {
+          this.largeObstacles.push(ship);
         }
       }
       if (!ship.isAlive) continue;
@@ -504,7 +523,16 @@ export class NavigationContext {
           this.ewByTeam[ship.team].push(ship);
           this.ewCount++;
         }
-        if (ship.hullClass === "corvette") this.corvettes.push(ship);
+        if (ship.hullClass === "corvette") {
+          this.corvettes.push(ship);
+          if (ship.team === 0 || ship.team === 1) {
+            this.corvettesByTeam[ship.team].push(ship);
+          } else {
+            this.hasExtraTeamCorvettes = true;
+          }
+          const radius = flakThreatRadius(ship);
+          this.flakRadiusSq.set(ship, radius > 0 ? radius * radius : 0);
+        }
         if (isCapitalShip(ship) || ship.hullClass === "corvette") {
           let anchors = this.anchorsByTeam.get(ship.team);
           if (!anchors) {
@@ -592,7 +620,20 @@ export class NavigationContext {
           const isBeam = isBeamHull && turret.weapon.weaponType === "beam_laser";
           if (isSpinal || isBeam) {
             if (!entries) entries = [];
-            entries.push({ enemy: ship, turret, isSpinal, isBeam });
+            entries.push({
+              enemy: ship,
+              turret,
+              isSpinal,
+              isBeam,
+              forwardX: 1,
+              forwardY: 0,
+              muzzleX: 0,
+              muzzleY: 0,
+              tanArc: isSpinal
+                ? Math.tan(Math.max(Math.abs(turret.baseArc[0]), Math.abs(turret.baseArc[1])) + 0.05)
+                : 0,
+              range: turret.weapon.range,
+            });
           }
           if (!hasPointDefense && turret.weapon.weaponType === "point_defense") {
             hasPointDefense = true;
@@ -610,8 +651,19 @@ export class NavigationContext {
       const entries = profile.spinalOrBeamEntries;
       if (entries.length > 0) {
         spinalOrBeamShips.push(ship);
+        const forwardX = Math.cos(ship.heading);
+        const forwardY = Math.sin(ship.heading);
+        const sx = ship.pos[0];
+        const sy = ship.pos[1];
         for (let e = 0; e < entries.length; e++) {
-          spinalOrBeamTurrets.push(entries[e]);
+          const entry = entries[e];
+          entry.forwardX = forwardX;
+          entry.forwardY = forwardY;
+          const ox = entry.turret.offset[0];
+          const oy = entry.turret.offset[1];
+          entry.muzzleX = sx + (ox * forwardX - oy * forwardY);
+          entry.muzzleY = sy + (ox * forwardY + oy * forwardX);
+          spinalOrBeamTurrets.push(entry);
         }
       }
       if (profile.hasPointDefense) {
@@ -707,8 +759,8 @@ export class NavigationContext {
         this.anchors.set(ship, anchor);
         let threats = 0;
         for (const peer of flak) {
-          const radius = flakThreatRadius(peer);
-          if (radius > 0 && distanceSquared(ship, peer) <= radius ** 2 && ++threats >= 2) break;
+          const radiusSq = this.flakRadiusSq.get(peer) ?? 0;
+          if (radiusSq > 0 && distanceSquared(ship, peer) <= radiusSq && ++threats >= 2) break;
         }
         this.safe.set(ship, threats < 2);
         const density = countTacticalDensity(ship, ships, this.separationGrid);

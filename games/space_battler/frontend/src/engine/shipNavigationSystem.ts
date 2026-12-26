@@ -882,22 +882,28 @@ export function updateShipNavigation(
       ship.fighterPhase === "intercept" && ship.dogfightTargetId
         ? (navContext?.byId.get(ship.dogfightTargetId) ?? target)
         : target;
-    if (
-      (ship.fighterPhase === "attack" || ship.fighterPhase === "intercept") &&
-      ship.turrets.some(
-        (turret) =>
-          turret.cooldownTimer <= 0 &&
-          vecDistance(ship.pos, aimTarget.pos) <=
-            turret.weapon.range + ship.maxSpeed * (120 / HULL_PROFILES.strike_craft.speed),
-      )
-    ) {
-      // Slew the nose gun independently of the tangential strafe thrust.
-      thrusterVelocity = [
-        Math.cos(maneuver.heading) * desiredSpeed,
-        Math.sin(maneuver.heading) * desiredSpeed,
-      ];
-      const aim = vecSub(aimTarget.pos, ship.pos);
-      targetHeading = Math.atan2(aim[1], aim[0]);
+    if (ship.fighterPhase === "attack" || ship.fighterPhase === "intercept") {
+      const aimDx = aimTarget.pos[0] - ship.pos[0];
+      const aimDy = aimTarget.pos[1] - ship.pos[1];
+      const aimDist = Math.sqrt(aimDx * aimDx + aimDy * aimDy);
+      const speedLead = ship.maxSpeed * (120 / HULL_PROFILES.strike_craft.speed);
+      let canFire = false;
+      const turrets = ship.turrets;
+      for (let t = 0; t < turrets.length; t++) {
+        const turret = turrets[t];
+        if (turret.cooldownTimer <= 0 && aimDist <= turret.weapon.range + speedLead) {
+          canFire = true;
+          break;
+        }
+      }
+      if (canFire) {
+        // Slew the nose gun independently of the tangential strafe thrust.
+        thrusterVelocity = [
+          Math.cos(maneuver.heading) * desiredSpeed,
+          Math.sin(maneuver.heading) * desiredSpeed,
+        ];
+        targetHeading = Math.atan2(aimDy, aimDx);
+      }
     }
   } else if (target) {
     const order = context.orders.get(ship.groupId) ?? {

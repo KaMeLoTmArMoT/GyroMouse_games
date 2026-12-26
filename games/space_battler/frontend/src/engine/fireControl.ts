@@ -324,6 +324,90 @@ const FC_FLAG_CAPITAL = 1 << 1;
 const FC_FLAG_STRIKE_CRAFT = 1 << 2;
 const FC_FLAG_FIGHTER_ATTACK = 1 << 3;
 const FC_FLAG_ELLIPSE = 1 << 4;
+const FC_FLAG_SCOUT = 1 << 5;
+
+const TWO_PI = Math.PI * 2;
+const HALF_PI = Math.PI * 0.5;
+const THREE_HALF_PI = Math.PI * 1.5;
+
+function arcIntersectsRange(s: number, e: number, qMin: number, qMax: number): boolean {
+  return (
+    (s <= qMax && e >= qMin) ||
+    (s <= qMax + TWO_PI && e >= qMin + TWO_PI) ||
+    (s <= qMax - TWO_PI && e >= qMin - TWO_PI)
+  );
+}
+
+/**
+ * Conservative 4-bit ship-local quadrant mask for a turret's angular arc [minArc, minArc + span].
+ * Bit 0: (+X,+Y) [0, π/2], Bit 1: (-X,+Y) [π/2, π], Bit 2: (-X,-Y) [π, 3π/2], Bit 3: (+X,-Y) [3π/2, 2π].
+ */
+function computeTurretLocalQuadMask(minArc: number, span: number, circular: boolean): number {
+  if (circular) return 15;
+  let start = minArc % TWO_PI;
+  if (start < 0) start += TWO_PI;
+  const s = start - 1e-5;
+  const e = start + span + 1e-5;
+  let mask = 0;
+  if (arcIntersectsRange(s, e, 0, HALF_PI)) mask |= 1;
+  if (arcIntersectsRange(s, e, HALF_PI, Math.PI)) mask |= 2;
+  if (arcIntersectsRange(s, e, Math.PI, THREE_HALF_PI)) mask |= 4;
+  if (arcIntersectsRange(s, e, THREE_HALF_PI, TWO_PI)) mask |= 8;
+  return mask || 15;
+}
+
+const sectorBoundsScratch = new Float64Array(4);
+
+/**
+ * Exact minimal AABB [minX, maxX, minY, maxY] of the circular sector centered at (cx, cy)
+ * with radius `radius` and world-space angular interval [worldMin, worldMin + span].
+ */
+function computeSectorBounds(
+  cx: number,
+  cy: number,
+  radius: number,
+  worldMin: number,
+  span: number,
+): Float64Array {
+  const a0 = worldMin;
+  const a1 = worldMin + span;
+  const x0 = cx + Math.cos(a0) * radius;
+  const y0 = cy + Math.sin(a0) * radius;
+  const x1 = cx + Math.cos(a1) * radius;
+  const y1 = cy + Math.sin(a1) * radius;
+  let minX = cx < x0 ? cx : x0;
+  if (x1 < minX) minX = x1;
+  let maxX = cx > x0 ? cx : x0;
+  if (x1 > maxX) maxX = x1;
+  let minY = cy < y0 ? cy : y0;
+  if (y1 < minY) minY = y1;
+  let maxY = cy > y0 ? cy : y0;
+  if (y1 > maxY) maxY = y1;
+
+  let start = a0 % TWO_PI;
+  if (start < 0) start += TWO_PI;
+  const s = start - 1e-6;
+  const e = start + span + 1e-6;
+  if ((s <= 0 && e >= 0) || (s <= TWO_PI && e >= TWO_PI)) maxX = cx + radius;
+  if ((s <= HALF_PI && e >= HALF_PI) || (s <= HALF_PI + TWO_PI && e >= HALF_PI + TWO_PI))
+    maxY = cy + radius;
+  if ((s <= Math.PI && e >= Math.PI) || (s <= Math.PI + TWO_PI && e >= Math.PI + TWO_PI))
+    minX = cx - radius;
+  if (
+    (s <= THREE_HALF_PI && e >= THREE_HALF_PI) ||
+    (s <= THREE_HALF_PI + TWO_PI && e >= THREE_HALF_PI + TWO_PI)
+  )
+    minY = cy - radius;
+
+  sectorBoundsScratch[0] = minX;
+  sectorBoundsScratch[1] = maxX;
+  sectorBoundsScratch[2] = minY;
+  sectorBoundsScratch[3] = maxY;
+  return sectorBoundsScratch;
+}
+
+const singleCandidateScratch = new Int32Array(1);
+const singleMaskScratch = new Uint8Array([15]);
 
 interface FireControlShipSoA {
   ships: ShipState[] | undefined;
@@ -342,18 +426,27 @@ interface FireControlShipSoA {
   gridBuilt: boolean;
   gridWidth: number;
   gridOrigin: number;
-  gridHeads: Int32Array;
+  gridHeadsByTeam: [Int32Array, Int32Array];
   gridNext: Int32Array;
   gridCandidates: Uint32Array;
   gridWordCount: number;
   maxSurfaceBound: number;
+  maxSurfaceBoundByTeam: [number, number];
+  maxLightSurfaceBoundByTeam: [number, number];
+  lightCountByTeam: [number, number];
   cachedShip: ShipState | undefined;
   cachedShipTick: number;
   cachedShipX: number;
   cachedShipY: number;
+  cachedShipHeading: number;
   cachedShipHasIntel: boolean;
   cachedShipEnemyCount: number;
+  cachedShipPdCount: number;
+  cachedShipPdRange: number;
   shipEnemyCandidates: Int32Array;
+  shipEnemyMasks: Uint8Array;
+  shipPdCandidates: Int32Array;
+  shipPdMasks: Uint8Array;
 }
 
 const fireControlSoA: FireControlShipSoA = {
@@ -373,18 +466,27 @@ const fireControlSoA: FireControlShipSoA = {
   gridBuilt: false,
   gridWidth: 0,
   gridOrigin: 0,
-  gridHeads: new Int32Array(0),
+  gridHeadsByTeam: [new Int32Array(0), new Int32Array(0)],
   gridNext: new Int32Array(256),
   gridCandidates: new Uint32Array(8),
   gridWordCount: 0,
   maxSurfaceBound: 0,
+  maxSurfaceBoundByTeam: [0, 0],
+  maxLightSurfaceBoundByTeam: [0, 0],
+  lightCountByTeam: [0, 0],
   cachedShip: undefined,
   cachedShipTick: -1,
   cachedShipX: 0,
   cachedShipY: 0,
+  cachedShipHeading: 0,
   cachedShipHasIntel: false,
   cachedShipEnemyCount: 0,
+  cachedShipPdCount: 0,
+  cachedShipPdRange: 0,
   shipEnemyCandidates: new Int32Array(256),
+  shipEnemyMasks: new Uint8Array(256),
+  shipPdCandidates: new Int32Array(256),
+  shipPdMasks: new Uint8Array(256),
 };
 
 function ensureFireControlSoACapacity(length: number): void {
@@ -404,22 +506,29 @@ function ensureFireControlSoACapacity(length: number): void {
   fireControlSoA.gridNext = new Int32Array(capacity);
   fireControlSoA.gridCandidates = new Uint32Array(Math.ceil(capacity / 32));
   fireControlSoA.shipEnemyCandidates = new Int32Array(capacity);
+  fireControlSoA.shipEnemyMasks = new Uint8Array(capacity);
+  fireControlSoA.shipPdCandidates = new Int32Array(capacity);
+  fireControlSoA.shipPdMasks = new Uint8Array(capacity);
 }
 
 function getShipEnemyCandidates(
   ship: ShipState,
   shipTeam: number,
+  cosH: number,
+  sinH: number,
   currentTick: number,
   hasIntel: boolean,
   opCounters?: SimOpCounters,
 ): number {
   const sx = ship.pos[0];
   const sy = ship.pos[1];
+  const heading = ship.heading;
   if (
     fireControlSoA.cachedShip === ship &&
     fireControlSoA.cachedShipTick === currentTick &&
     fireControlSoA.cachedShipX === sx &&
     fireControlSoA.cachedShipY === sy &&
+    fireControlSoA.cachedShipHeading === heading &&
     fireControlSoA.cachedShipHasIntel === hasIntel
   ) {
     return fireControlSoA.cachedShipEnemyCount;
@@ -427,21 +536,48 @@ function getShipEnemyCandidates(
   const turrets = ship.turrets;
   let maxRange = 0;
   let maxMountOffsetSq = 0;
+  let maxAbsOx = 0;
+  let maxAbsOy = 0;
+  let maxPdRange = 0;
   for (let t = 0; t < turrets.length; t++) {
     const tr = turrets[t];
-    if (tr.weapon.range > maxRange) maxRange = tr.weapon.range;
+    const r = tr.weapon.range;
+    if (r > maxRange) maxRange = r;
+    if (tr.weapon.weaponType === "point_defense" && r > maxPdRange) maxPdRange = r;
     const ox = tr.offset[0];
     const oy = tr.offset[1];
+    const absOx = ox < 0 ? -ox : ox;
+    const absOy = oy < 0 ? -oy : oy;
+    if (absOx > maxAbsOx) maxAbsOx = absOx;
+    if (absOy > maxAbsOy) maxAbsOy = absOy;
     const offSq = ox * ox + oy * oy;
     if (offSq > maxMountOffsetSq) maxMountOffsetSq = offSq;
   }
   const maxMountOffset = Math.sqrt(maxMountOffsetSq);
-  const { posX, posY, surfaceBound, teamCode, flags, count, shipEnemyCandidates } = fireControlSoA;
+  const marginX = maxAbsOx + 1e-3;
+  const marginY = maxAbsOy + 1e-3;
+  const {
+    posX,
+    posY,
+    surfaceBound,
+    teamCode,
+    flags,
+    count,
+    shipEnemyCandidates,
+    shipEnemyMasks,
+    shipPdCandidates,
+    shipPdMasks,
+  } = fireControlSoA;
   const baseReach = maxRange + maxMountOffset + 1e-4;
+  const buildPdTier = !hasIntel && maxPdRange > 0 && maxPdRange < maxRange;
+  const pdBaseReach = maxPdRange + maxMountOffset + 1e-4;
   let cachedCount = 0;
+  let cachedPdCount = 0;
   let usedGrid = false;
-  if (fireControlSoA.gridBuilt && !hasIntel) {
-    const queryRadius = maxRange + maxMountOffset + fireControlSoA.maxSurfaceBound;
+  if (fireControlSoA.gridBuilt && !hasIntel && (shipTeam === 0 || shipTeam === 1)) {
+    const enemyTeam = shipTeam ^ 1;
+    const queryRadius =
+      maxRange + maxMountOffset + fireControlSoA.maxSurfaceBoundByTeam[enemyTeam];
     const pad = Math.max(1, queryRadius) * Number.EPSILON * 8 + 1e-4;
     const minX = fcGridCell(sx - queryRadius - pad);
     const maxX = fcGridCell(sx + queryRadius + pad);
@@ -452,7 +588,7 @@ function getShipEnemyCandidates(
       usedGrid = true;
       const candidates = fireControlSoA.gridCandidates;
       candidates.fill(0, 0, fireControlSoA.gridWordCount);
-      const heads = fireControlSoA.gridHeads;
+      const heads = fireControlSoA.gridHeadsByTeam[enemyTeam];
       const next = fireControlSoA.gridNext;
       for (let cy = minY; cy <= maxY; cy++) {
         const row = cy * width;
@@ -465,12 +601,34 @@ function getShipEnemyCandidates(
       }
       for (let idx = nextFcGridIndex(0); idx < count; idx = nextFcGridIndex(idx + 1)) {
         if (opCounters) opCounters.candidatesTested++;
-        if ((flags[idx] & FC_FLAG_ELIGIBLE) === 0 || teamCode[idx] === shipTeam) continue;
         const dx = posX[idx] - sx;
         const dy = posY[idx] - sy;
-        const r = baseReach + surfaceBound[idx];
-        if (dx * dx + dy * dy > r * r) continue;
-        shipEnemyCandidates[cachedCount++] = idx;
+        const distSq = dx * dx + dy * dy;
+        const sb = surfaceBound[idx];
+        const r = baseReach + sb;
+        if (distSq > r * r) continue;
+        const lx = dx * cosH + dy * sinH;
+        const ly = -dx * sinH + dy * cosH;
+        const posXOk = lx >= -marginX;
+        const negXOk = lx <= marginX;
+        const posYOk = ly >= -marginY;
+        const negYOk = ly <= marginY;
+        const mask =
+          (posXOk && posYOk ? 1 : 0) |
+          (negXOk && posYOk ? 2 : 0) |
+          (negXOk && negYOk ? 4 : 0) |
+          (posXOk && negYOk ? 8 : 0);
+        shipEnemyCandidates[cachedCount] = idx;
+        shipEnemyMasks[cachedCount] = mask;
+        cachedCount++;
+        if (buildPdTier) {
+          const pr = pdBaseReach + sb;
+          if (distSq <= pr * pr) {
+            shipPdCandidates[cachedPdCount] = idx;
+            shipPdMasks[cachedPdCount] = mask;
+            cachedPdCount++;
+          }
+        }
       }
     }
   }
@@ -478,21 +636,48 @@ function getShipEnemyCandidates(
     for (let idx = 0; idx < count; idx++) {
       if (opCounters) opCounters.candidatesTested++;
       if ((flags[idx] & FC_FLAG_ELIGIBLE) === 0 || teamCode[idx] === shipTeam) continue;
+      let mask = 15;
       if (!hasIntel) {
         const dx = posX[idx] - sx;
         const dy = posY[idx] - sy;
-        const r = baseReach + surfaceBound[idx];
-        if (dx * dx + dy * dy > r * r) continue;
+        const distSq = dx * dx + dy * dy;
+        const sb = surfaceBound[idx];
+        const r = baseReach + sb;
+        if (distSq > r * r) continue;
+        const lx = dx * cosH + dy * sinH;
+        const ly = -dx * sinH + dy * cosH;
+        const posXOk = lx >= -marginX;
+        const negXOk = lx <= marginX;
+        const posYOk = ly >= -marginY;
+        const negYOk = ly <= marginY;
+        mask =
+          (posXOk && posYOk ? 1 : 0) |
+          (negXOk && posYOk ? 2 : 0) |
+          (negXOk && negYOk ? 4 : 0) |
+          (posXOk && negYOk ? 8 : 0);
+        if (buildPdTier) {
+          const pr = pdBaseReach + sb;
+          if (distSq <= pr * pr) {
+            shipPdCandidates[cachedPdCount] = idx;
+            shipPdMasks[cachedPdCount] = mask;
+            cachedPdCount++;
+          }
+        }
       }
-      shipEnemyCandidates[cachedCount++] = idx;
+      shipEnemyCandidates[cachedCount] = idx;
+      shipEnemyMasks[cachedCount] = mask;
+      cachedCount++;
     }
   }
   fireControlSoA.cachedShip = ship;
   fireControlSoA.cachedShipTick = currentTick;
   fireControlSoA.cachedShipX = sx;
   fireControlSoA.cachedShipY = sy;
+  fireControlSoA.cachedShipHeading = heading;
   fireControlSoA.cachedShipHasIntel = hasIntel;
   fireControlSoA.cachedShipEnemyCount = cachedCount;
+  fireControlSoA.cachedShipPdCount = cachedPdCount;
+  fireControlSoA.cachedShipPdRange = buildPdTier ? maxPdRange : 0;
   return cachedCount;
 }
 
@@ -694,11 +879,15 @@ export function prepareFireControlContext(
     const width = Math.max(1, Math.ceil((2 * origin) / SPATIAL_CELL_SIZE));
     if (width !== fireControlSoA.gridWidth) {
       fireControlSoA.gridWidth = width;
-      fireControlSoA.gridHeads = new Int32Array(width * width);
+      fireControlSoA.gridHeadsByTeam = [
+        new Int32Array(width * width),
+        new Int32Array(width * width),
+      ];
     }
     fireControlSoA.gridOrigin = origin;
     fireControlSoA.gridWordCount = Math.ceil(ships.length / 32);
-    fireControlSoA.gridHeads.fill(-1);
+    fireControlSoA.gridHeadsByTeam[0].fill(-1);
+    fireControlSoA.gridHeadsByTeam[1].fill(-1);
     fireControlSoA.maxSurfaceBound = 0;
   }
   const {
@@ -712,11 +901,20 @@ export function prepareFireControlContext(
     damagedPriority,
     teamCode,
     flags,
-    gridHeads,
+    gridHeadsByTeam,
     gridNext,
     gridWidth,
   } = fireControlSoA;
+  const gridHeads0 = gridHeadsByTeam[0];
+  const gridHeads1 = gridHeadsByTeam[1];
   let maxSurfaceBound = 0;
+  let maxSurfaceBound0 = 0;
+  let maxSurfaceBound1 = 0;
+  let maxLightSurfaceBound0 = 0;
+  let maxLightSurfaceBound1 = 0;
+  let lightCount0 = 0;
+  let lightCount1 = 0;
+  let allBinaryTeams = true;
   for (let i = 0; i < ships.length; i++) {
     const ship = ships[i];
     byId.set(ship.id, ship);
@@ -730,6 +928,8 @@ export function prepareFireControlContext(
       const py = ship.pos[1];
       const bound = activeShieldRadius(ship);
       const eligible = ship.isAlive && !ship.isDocked && !ship.isDebris;
+      const isStrikeCraft = ship.hullClass === "strike_craft";
+      const isScout = ship.hullClass === "scout";
       posX[i] = px;
       posY[i] = py;
       velX[i] = ship.velocity[0];
@@ -742,13 +942,36 @@ export function prepareFireControlContext(
       flags[i] =
         (eligible ? FC_FLAG_ELIGIBLE : 0) |
         (capital ? FC_FLAG_CAPITAL : 0) |
-        (ship.hullClass === "strike_craft" ? FC_FLAG_STRIKE_CRAFT : 0) |
+        (isStrikeCraft ? FC_FLAG_STRIKE_CRAFT : 0) |
         (ship.fighterPhase === "attack" ? FC_FLAG_FIGHTER_ATTACK : 0) |
-        (ship.shieldCurrent <= 0 && hullEllipseAxes(ship) !== null ? FC_FLAG_ELLIPSE : 0);
-      if (useGrid && eligible) {
-        const cell = fcGridCell(py) * gridWidth + fcGridCell(px);
-        gridNext[i] = gridHeads[cell];
-        gridHeads[cell] = i;
+        (ship.shieldCurrent <= 0 && hullEllipseAxes(ship) !== null ? FC_FLAG_ELLIPSE : 0) |
+        (isScout ? FC_FLAG_SCOUT : 0);
+      if (eligible) {
+        if (ship.team === 0) {
+          if (bound > maxSurfaceBound0) maxSurfaceBound0 = bound;
+          if (isStrikeCraft || isScout) {
+            lightCount0++;
+            if (bound > maxLightSurfaceBound0) maxLightSurfaceBound0 = bound;
+          }
+          if (useGrid) {
+            const cell = fcGridCell(py) * gridWidth + fcGridCell(px);
+            gridNext[i] = gridHeads0[cell];
+            gridHeads0[cell] = i;
+          }
+        } else if (ship.team === 1) {
+          if (bound > maxSurfaceBound1) maxSurfaceBound1 = bound;
+          if (isStrikeCraft || isScout) {
+            lightCount1++;
+            if (bound > maxLightSurfaceBound1) maxLightSurfaceBound1 = bound;
+          }
+          if (useGrid) {
+            const cell = fcGridCell(py) * gridWidth + fcGridCell(px);
+            gridNext[i] = gridHeads1[cell];
+            gridHeads1[cell] = i;
+          }
+        } else {
+          allBinaryTeams = false;
+        }
         if (bound > maxSurfaceBound) maxSurfaceBound = bound;
       }
     }
@@ -760,8 +983,14 @@ export function prepareFireControlContext(
   if (cache) {
     fireControlSoA.ships = ships;
     fireControlSoA.count = ships.length;
-    fireControlSoA.gridBuilt = useGrid;
+    fireControlSoA.gridBuilt = useGrid && allBinaryTeams;
     fireControlSoA.maxSurfaceBound = maxSurfaceBound;
+    fireControlSoA.maxSurfaceBoundByTeam[0] = maxSurfaceBound0;
+    fireControlSoA.maxSurfaceBoundByTeam[1] = maxSurfaceBound1;
+    fireControlSoA.maxLightSurfaceBoundByTeam[0] = maxLightSurfaceBound0;
+    fireControlSoA.maxLightSurfaceBoundByTeam[1] = maxLightSurfaceBound1;
+    fireControlSoA.lightCountByTeam[0] = lightCount0;
+    fireControlSoA.lightCountByTeam[1] = lightCount1;
     fireControlSoA.cachedShip = undefined;
     const defended = new Map<ShipState, ShipState[]>();
     defendedContexts.delete(ships);
@@ -1328,8 +1557,12 @@ function evaluateAcquireScalar(
   targetSurfaceRadius = 0,
   opCounters?: SimOpCounters,
 ): void {
-  if (opCounters) opCounters.losChecks++;
-  if (!hasClearLineOfSight(muzzle, tx, ty, guided, launchSpread, turnRadius, mapObstacles)) return;
+  const hasMapObstacles = Boolean(mapObstacles && mapObstacles.length > 0);
+  if (hasMapObstacles) {
+    if (opCounters) opCounters.losChecks++;
+    if (!hasClearLineOfSight(muzzle, tx, ty, guided, launchSpread, turnRadius, mapObstacles))
+      return;
+  }
   const dx = tx - muzzleX;
   const dy = ty - muzzleY;
   const distance = Math.sqrt(dx * dx + dy * dy);
@@ -1357,9 +1590,11 @@ function evaluateAcquireScalar(
       )
     )
       return;
-    if (opCounters) opCounters.losChecks++;
-    if (!hasClearLineOfSight(muzzle, aimX, aimY, guided, launchSpread, turnRadius, mapObstacles))
-      return;
+    if (hasMapObstacles) {
+      if (opCounters) opCounters.losChecks++;
+      if (!hasClearLineOfSight(muzzle, aimX, aimY, guided, launchSpread, turnRadius, mapObstacles))
+        return;
+    }
   }
   const local = normalizeAngle(Math.atan2(aimY - muzzleY, aimX - muzzleX) - shipHeading);
   const error = local - turret.currentLocalAngle;
@@ -1481,8 +1716,9 @@ export function acquireMountTarget(
   let midSin = 0;
   let cosHalf = -1;
   let cosHalfSq = 1;
+  let span = TWO_PI;
   if (!circular) {
-    const span = wrapped ? Math.PI * 2 - minArc + maxArc : maxArc - minArc;
+    span = wrapped ? TWO_PI - minArc + maxArc : maxArc - minArc;
     const halfArc = span * 0.5;
     const midAngle = ship.heading + minArc + halfArc;
     midCos = Math.cos(midAngle);
@@ -1654,6 +1890,7 @@ export function acquireMountTarget(
       fireControlSoA;
     const shipTeam = ship.team;
     const shipIsStrikeCraft = ship.hullClass === "strike_craft";
+    const isStrikeCraftAttack = shipIsStrikeCraft && ship.fighterPhase === "attack";
     const isPdOrFighter = weapon.weaponType === "point_defense" || shipIsStrikeCraft;
     const isSpinalOrMissile = Boolean(turret.isSpinalGimbal) || guided;
     const notPointDefense = weapon.weaponType !== "point_defense";
@@ -1661,31 +1898,167 @@ export function acquireMountTarget(
     const capCandidates = enemyCount > 48;
     const maxCandidates = shipIsStrikeCraft ? 32 : 48;
     let evaluated = 0;
+    let skipShipLoop = false;
     let useShipCache = false;
+    let shipCacheList = fireControlSoA.shipEnemyCandidates;
+    let shipCacheMasks = fireControlSoA.shipEnemyMasks;
     let shipCacheCount = 0;
+    let turretQuadMask = 15;
     let useGrid = false;
     if (ship.turrets.length >= 4) {
       useShipCache = true;
-      shipCacheCount = getShipEnemyCandidates(
+      const fullCacheCount = getShipEnemyCandidates(
         ship,
         shipTeam,
+        cosH,
+        sinH,
         currentTick,
         intelStore !== undefined,
         opCounters,
       );
-    } else if (fireControlSoA.gridBuilt && (!intelStore || !allowBlindFire)) {
-      const queryRadius = weapon.range + fireControlSoA.maxSurfaceBound;
+      if (
+        !intelStore &&
+        fireControlSoA.cachedShipPdRange > 0 &&
+        weapon.range <= fireControlSoA.cachedShipPdRange
+      ) {
+        shipCacheList = fireControlSoA.shipPdCandidates;
+        shipCacheMasks = fireControlSoA.shipPdMasks;
+        shipCacheCount = fireControlSoA.cachedShipPdCount;
+      } else {
+        shipCacheList = fireControlSoA.shipEnemyCandidates;
+        shipCacheMasks = fireControlSoA.shipEnemyMasks;
+        shipCacheCount = fullCacheCount;
+      }
+      if (!intelStore) {
+        turretQuadMask = computeTurretLocalQuadMask(minArc, span, circular);
+      }
+    } else if (shipIsStrikeCraft && !intelStore && (shipTeam === 0 || shipTeam === 1)) {
+      const enemyTeam = shipTeam ^ 1;
+      let primaryIdx = -1;
+      let primaryLookupKnown = false;
+      if (isStrikeCraftAttack && primary) {
+        if (navCtx?.separationGrid.ships === ships) {
+          const idx = navCtx.separationGrid.shipIndexByShip.get(primary);
+          if (idx !== undefined) {
+            primaryLookupKnown = true;
+            if ((flags[idx] & FC_FLAG_ELIGIBLE) !== 0 && teamCode[idx] !== shipTeam) {
+              primaryIdx = idx;
+            }
+          }
+        }
+      } else {
+        primaryLookupKnown = true;
+      }
+      if (primaryLookupKnown && fireControlSoA.lightCountByTeam[enemyTeam] === 0) {
+        if (primaryIdx === -1) {
+          skipShipLoop = true;
+        } else {
+          useShipCache = true;
+          singleCandidateScratch[0] = primaryIdx;
+          shipCacheList = singleCandidateScratch;
+          shipCacheMasks = singleMaskScratch;
+          shipCacheCount = 1;
+        }
+      } else if (fireControlSoA.gridBuilt) {
+        const boundMax = primaryLookupKnown
+          ? fireControlSoA.maxLightSurfaceBoundByTeam[enemyTeam]
+          : fireControlSoA.maxSurfaceBoundByTeam[enemyTeam];
+        const queryRadius = weapon.range + boundMax;
+        const pad = Math.max(1, queryRadius) * Number.EPSILON * 8;
+        let minX: number;
+        let maxX: number;
+        let minY: number;
+        let maxY: number;
+        if (!circular) {
+          const bounds = computeSectorBounds(
+            muzzleX,
+            muzzleY,
+            queryRadius,
+            ship.heading + minArc,
+            span,
+          );
+          minX = fcGridCell(bounds[0] - pad);
+          maxX = fcGridCell(bounds[1] + pad);
+          minY = fcGridCell(bounds[2] - pad);
+          maxY = fcGridCell(bounds[3] + pad);
+        } else {
+          minX = fcGridCell(muzzleX - queryRadius - pad);
+          maxX = fcGridCell(muzzleX + queryRadius + pad);
+          minY = fcGridCell(muzzleY - queryRadius - pad);
+          maxY = fcGridCell(muzzleY + queryRadius + pad);
+        }
+        const width = fireControlSoA.gridWidth;
+        if ((maxX - minX + 1) * (maxY - minY + 1) < width * width) {
+          useGrid = true;
+          const candidates = fireControlSoA.gridCandidates;
+          candidates.fill(0, 0, fireControlSoA.gridWordCount);
+          const heads = fireControlSoA.gridHeadsByTeam[enemyTeam];
+          const next = fireControlSoA.gridNext;
+          if (primaryLookupKnown) {
+            const lightMask = FC_FLAG_STRIKE_CRAFT | FC_FLAG_SCOUT;
+            for (let cy = minY; cy <= maxY; cy++) {
+              const row = cy * width;
+              for (let cx = minX; cx <= maxX; cx++) {
+                if (opCounters) opCounters.gridCellsScanned++;
+                for (let idx = heads[row + cx]; idx !== -1; idx = next[idx]) {
+                  if ((flags[idx] & lightMask) !== 0) {
+                    candidates[idx >>> 5] |= 1 << (idx & 31);
+                  }
+                }
+              }
+            }
+            if (primaryIdx !== -1) {
+              candidates[primaryIdx >>> 5] |= 1 << (primaryIdx & 31);
+            }
+          } else {
+            for (let cy = minY; cy <= maxY; cy++) {
+              const row = cy * width;
+              for (let cx = minX; cx <= maxX; cx++) {
+                if (opCounters) opCounters.gridCellsScanned++;
+                for (let idx = heads[row + cx]; idx !== -1; idx = next[idx]) {
+                  candidates[idx >>> 5] |= 1 << (idx & 31);
+                }
+              }
+            }
+          }
+        }
+      }
+    } else if (
+      fireControlSoA.gridBuilt &&
+      (!intelStore || !allowBlindFire) &&
+      (shipTeam === 0 || shipTeam === 1)
+    ) {
+      const enemyTeam = shipTeam ^ 1;
+      const queryRadius = weapon.range + fireControlSoA.maxSurfaceBoundByTeam[enemyTeam];
       const pad = Math.max(1, queryRadius) * Number.EPSILON * 8;
-      const minX = fcGridCell(muzzleX - queryRadius - pad);
-      const maxX = fcGridCell(muzzleX + queryRadius + pad);
-      const minY = fcGridCell(muzzleY - queryRadius - pad);
-      const maxY = fcGridCell(muzzleY + queryRadius + pad);
+      let minX: number;
+      let maxX: number;
+      let minY: number;
+      let maxY: number;
+      if (!circular) {
+        const bounds = computeSectorBounds(
+          muzzleX,
+          muzzleY,
+          queryRadius,
+          ship.heading + minArc,
+          span,
+        );
+        minX = fcGridCell(bounds[0] - pad);
+        maxX = fcGridCell(bounds[1] + pad);
+        minY = fcGridCell(bounds[2] - pad);
+        maxY = fcGridCell(bounds[3] + pad);
+      } else {
+        minX = fcGridCell(muzzleX - queryRadius - pad);
+        maxX = fcGridCell(muzzleX + queryRadius + pad);
+        minY = fcGridCell(muzzleY - queryRadius - pad);
+        maxY = fcGridCell(muzzleY + queryRadius + pad);
+      }
       const width = fireControlSoA.gridWidth;
       if ((maxX - minX + 1) * (maxY - minY + 1) < width * width) {
         useGrid = true;
         const candidates = fireControlSoA.gridCandidates;
         candidates.fill(0, 0, fireControlSoA.gridWordCount);
-        const heads = fireControlSoA.gridHeads;
+        const heads = fireControlSoA.gridHeadsByTeam[enemyTeam];
         const next = fireControlSoA.gridNext;
         for (let cy = minY; cy <= maxY; cy++) {
           const row = cy * width;
@@ -1698,140 +2071,143 @@ export function acquireMountTarget(
         }
       }
     }
-    const shipEnemyCandidates = fireControlSoA.shipEnemyCandidates;
-    for (
-      let iter = useShipCache ? 0 : useGrid ? nextFcGridIndex(0) : 0;
-      useShipCache ? iter < shipCacheCount : iter < count;
-      iter = useShipCache ? iter + 1 : useGrid ? nextFcGridIndex(iter + 1) : iter + 1
-    ) {
-      if (opCounters) opCounters.candidatesTested++;
-      const i = useShipCache ? shipEnemyCandidates[iter] : iter;
-      const f = flags[i];
-      if (!useShipCache && ((f & FC_FLAG_ELIGIBLE) === 0 || teamCode[i] === shipTeam)) continue;
-      const enemy = ships[i];
-      let isGhost = false;
-      let tx: number;
-      let ty: number;
-      let tvx: number;
-      let tvy: number;
-      if (intelStore) {
-        const slot = enemy.shipSlot;
-        const intelStatus = slot !== undefined ? intelStore.status[slot] : INTEL_UNSEEN;
-        if (intelStatus === INTEL_UNSEEN) continue;
-        isGhost = intelStatus === INTEL_GHOST;
-        if (isGhost) {
-          if (
-            !allowBlindFire ||
-            currentTick - intelStore.lastSeenTick[slot!] > BLIND_FIRE_GHOST_AGE_TICKS
-          ) {
-            continue;
+    if (!skipShipLoop) {
+      for (
+        let iter = useShipCache ? 0 : useGrid ? nextFcGridIndex(0) : 0;
+        useShipCache ? iter < shipCacheCount : iter < count;
+        iter = useShipCache ? iter + 1 : useGrid ? nextFcGridIndex(iter + 1) : iter + 1
+      ) {
+        if (useShipCache && (shipCacheMasks[iter] & turretQuadMask) === 0) continue;
+        if (opCounters) opCounters.candidatesTested++;
+        const i = useShipCache ? shipCacheList[iter] : iter;
+        const f = flags[i];
+        if (!useShipCache && !useGrid && ((f & FC_FLAG_ELIGIBLE) === 0 || teamCode[i] === shipTeam))
+          continue;
+        const isEnemyStrikeCraft = (f & FC_FLAG_STRIKE_CRAFT) !== 0;
+        if (
+          shipIsStrikeCraft &&
+          !isEnemyStrikeCraft &&
+          (f & FC_FLAG_SCOUT) === 0 &&
+          (!isStrikeCraftAttack || ships[i].id !== primaryId)
+        )
+          continue;
+        const enemy = ships[i];
+        let isGhost = false;
+        let tx: number;
+        let ty: number;
+        let tvx: number;
+        let tvy: number;
+        if (intelStore) {
+          const slot = enemy.shipSlot;
+          const intelStatus = slot !== undefined ? intelStore.status[slot] : INTEL_UNSEEN;
+          if (intelStatus === INTEL_UNSEEN) continue;
+          isGhost = intelStatus === INTEL_GHOST;
+          if (isGhost) {
+            if (
+              !allowBlindFire ||
+              currentTick - intelStore.lastSeenTick[slot!] > BLIND_FIRE_GHOST_AGE_TICKS
+            ) {
+              continue;
+            }
+            tx = intelStore.lastX[slot!];
+            ty = intelStore.lastY[slot!];
+            tvx = intelStore.lastVx[slot!];
+            tvy = intelStore.lastVy[slot!];
+          } else {
+            tx = posX[i];
+            ty = posY[i];
+            tvx = velX[i];
+            tvy = velY[i];
           }
-          tx = intelStore.lastX[slot!];
-          ty = intelStore.lastY[slot!];
-          tvx = intelStore.lastVx[slot!];
-          tvy = intelStore.lastVy[slot!];
         } else {
           tx = posX[i];
           ty = posY[i];
           tvx = velX[i];
           tvy = velY[i];
         }
-      } else {
-        tx = posX[i];
-        ty = posY[i];
-        tvx = velX[i];
-        tvy = velY[i];
-      }
-      const dxMuzzle = tx - muzzleX;
-      const dyMuzzle = ty - muzzleY;
-      const distSq = dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle;
-      const boundRange = weapon.range + surfaceBound[i];
-      if (distSq > boundRange * boundRange) continue;
-      let surfRadius = surfaceBound[i];
-      if ((f & FC_FLAG_ELLIPSE) !== 0) {
-        surfRadius = directionalSurfaceRadius(enemy, dxMuzzle, dyMuzzle);
-        const effectiveRange = weapon.range + surfRadius;
-        if (distSq > effectiveRange * effectiveRange) continue;
-      }
-      if (!inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq))
-        continue;
-      if (guided) {
-        if (!missileIndex) missileIndex = indexMissiles(ships, projectiles, ship.team);
-        if (!canAllocateGuidedMissile(enemy, weapon, missileIndex, reservedPayloadByTarget))
+        const dxMuzzle = tx - muzzleX;
+        const dyMuzzle = ty - muzzleY;
+        const distSq = dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle;
+        const boundRange = weapon.range + surfaceBound[i];
+        if (distSq > boundRange * boundRange) continue;
+        let surfRadius = surfaceBound[i];
+        if ((f & FC_FLAG_ELLIPSE) !== 0) {
+          surfRadius = directionalSurfaceRadius(enemy, dxMuzzle, dyMuzzle);
+          const effectiveRange = weapon.range + surfRadius;
+          if (distSq > effectiveRange * effectiveRange) continue;
+        }
+        if (!inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq))
           continue;
-      }
-      const isEnemyStrikeCraft = (f & FC_FLAG_STRIKE_CRAFT) !== 0;
-      if (
-        shipIsStrikeCraft &&
-        !isEnemyStrikeCraft &&
-        enemy.hullClass !== "scout" &&
-        (ship.fighterPhase !== "attack" || enemy.id !== primaryId)
-      )
-        continue;
-      let role = enemy.id === primaryId ? 2 : 0;
-      if (isSpinalOrMissile && (f & FC_FLAG_CAPITAL) !== 0) role += 3;
-      if (isPdOrFighter && isEnemyStrikeCraft) role += 3;
-      role += damagedPriority[i];
-      if (applySoftLoadPenalty && isEnemyStrikeCraft) {
-        const load = softTargetLoads.get(enemy.id) ?? 0;
-        if (load > 0) role -= load * softTargetPenalty;
-      }
-      if (notPointDefense) role += capitalFinishPriority(ship, enemy, ships);
-      let priority = isGhost ? -1 : 0;
-      if (!isGhost && isEnemyStrikeCraft) {
-        if (defense === "flak" && distSq < 122500) priority = 3;
-        if (defense === "rotary") {
-          if ((f & FC_FLAG_FIGHTER_ATTACK) !== 0) priority = 2;
-          else {
-            if (!defendedShips) defendedShips = getDefendedFleet(ships, ship);
-            const fleet = defendedShips;
-            for (let d = 0; d < fleet.length; d++) {
-              const defended = fleet[d];
-              if (
-                (tx - defended.pos[0]) * (tvx - defended.velocity[0]) +
-                  (ty - defended.pos[1]) * (tvy - defended.velocity[1]) <
-                0
-              ) {
-                priority = 2;
-                break;
+        if (guided) {
+          if (!missileIndex) missileIndex = indexMissiles(ships, projectiles, ship.team);
+          if (!canAllocateGuidedMissile(enemy, weapon, missileIndex, reservedPayloadByTarget))
+            continue;
+        }
+        let role = enemy.id === primaryId ? 2 : 0;
+        if (isSpinalOrMissile && (f & FC_FLAG_CAPITAL) !== 0) role += 3;
+        if (isPdOrFighter && isEnemyStrikeCraft) role += 3;
+        role += damagedPriority[i];
+        if (applySoftLoadPenalty && isEnemyStrikeCraft) {
+          const load = softTargetLoads.get(enemy.id) ?? 0;
+          if (load > 0) role -= load * softTargetPenalty;
+        }
+        if (notPointDefense) role += capitalFinishPriority(ship, enemy, ships);
+        let priority = isGhost ? -1 : 0;
+        if (!isGhost && isEnemyStrikeCraft) {
+          if (defense === "flak" && distSq < 122500) priority = 3;
+          if (defense === "rotary") {
+            if ((f & FC_FLAG_FIGHTER_ATTACK) !== 0) priority = 2;
+            else {
+              if (!defendedShips) defendedShips = getDefendedFleet(ships, ship);
+              const fleet = defendedShips;
+              for (let d = 0; d < fleet.length; d++) {
+                const defended = fleet[d];
+                if (
+                  (tx - defended.pos[0]) * (tvx - defended.velocity[0]) +
+                    (ty - defended.pos[1]) * (tvy - defended.velocity[1]) <
+                  0
+                ) {
+                  priority = 2;
+                  break;
+                }
               }
             }
           }
         }
+        evaluateAcquireScalar(
+          state,
+          muzzle,
+          muzzleX,
+          muzzleY,
+          ship.heading,
+          circular,
+          wrapped,
+          midCos,
+          midSin,
+          cosHalf,
+          cosHalfSq,
+          guided,
+          launchSpread,
+          turnRadius,
+          mapObstacles,
+          weapon,
+          lifetime,
+          trackingSpeed,
+          turret,
+          primaryId,
+          enemy,
+          "ship",
+          role,
+          priority,
+          tx,
+          ty,
+          tvx,
+          tvy,
+          surfRadius,
+          opCounters,
+        );
+        if (capCandidates && ++evaluated >= maxCandidates) break;
       }
-      evaluateAcquireScalar(
-        state,
-        muzzle,
-        muzzleX,
-        muzzleY,
-        ship.heading,
-        circular,
-        wrapped,
-        midCos,
-        midSin,
-        cosHalf,
-        cosHalfSq,
-        guided,
-        launchSpread,
-        turnRadius,
-        mapObstacles,
-        weapon,
-        lifetime,
-        trackingSpeed,
-        turret,
-        primaryId,
-        enemy,
-        "ship",
-        role,
-        priority,
-        tx,
-        ty,
-        tvx,
-        tvy,
-        surfRadius,
-        opCounters,
-      );
-      if (capCandidates && ++evaluated >= maxCandidates) break;
     }
   } else {
     const enemies = navCtx?.teamEnemies.get(ship.team) ?? ships;
@@ -1840,6 +2216,13 @@ export function acquireMountTarget(
       if (opCounters) opCounters.candidatesTested++;
       const enemy = enemies[i];
       if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team) continue;
+      if (
+        ship.hullClass === "strike_craft" &&
+        enemy.hullClass !== "strike_craft" &&
+        enemy.hullClass !== "scout" &&
+        (ship.fighterPhase !== "attack" || enemy.id !== primaryId)
+      )
+        continue;
       let isGhost = false;
       let tx: number;
       let ty: number;
@@ -1885,13 +2268,6 @@ export function acquireMountTarget(
         if (!canAllocateGuidedMissile(enemy, weapon, missileIndex, reservedPayloadByTarget))
           continue;
       }
-      if (
-        ship.hullClass === "strike_craft" &&
-        enemy.hullClass !== "strike_craft" &&
-        enemy.hullClass !== "scout" &&
-        (ship.fighterPhase !== "attack" || enemy.id !== primaryId)
-      )
-        continue;
       const scored = scoreShipCandidate(
         ship,
         turret,

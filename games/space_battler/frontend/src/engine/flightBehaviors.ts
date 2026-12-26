@@ -1294,11 +1294,9 @@ export function OrdnanceAvoidanceBlock(
   let closestBeam = Infinity;
   const beamVulnerable = ship.hullClass === "corvette" || ship.hullClass === "strike_craft";
   const strikeCraft = ship.hullClass === "strike_craft";
+  const shipEnvelope = shieldEnvelopeRadius(ship);
   const indexedTurrets = nav?.spinalOrBeamTurretsByTeam.get(ship.team);
   if (indexedTurrets) {
-    let lastEnemy: ShipState | undefined;
-    let forwardX = 1;
-    let forwardY = 0;
     for (let i = 0; i < indexedTurrets.length; i++) {
       const entry = indexedTurrets[i];
       if (!entry.isSpinal && !beamVulnerable) continue;
@@ -1315,17 +1313,12 @@ export function OrdnanceAvoidanceBlock(
         }
       }
       if (!entry.isSpinal) continue;
-      if (enemy !== lastEnemy) {
-        lastEnemy = enemy;
-        forwardX = Math.cos(enemy.heading);
-        forwardY = Math.sin(enemy.heading);
-      }
+      const forwardX = entry.forwardX;
+      const forwardY = entry.forwardY;
       const lateralX = -forwardY;
       const lateralY = forwardX;
-      const muzzleX = enemy.pos[0] + (turret.offset[0] * forwardX - turret.offset[1] * forwardY);
-      const muzzleY = enemy.pos[1] + (turret.offset[0] * forwardY + turret.offset[1] * forwardX);
-      const relX = ship.pos[0] - muzzleX;
-      const relY = ship.pos[1] - muzzleY;
+      const relX = ship.pos[0] - entry.muzzleX;
+      const relY = ship.pos[1] - entry.muzzleY;
       const x = relX * forwardX + relY * forwardY;
       const arrival =
         Math.max(0, turret.cooldownTimer) + Math.max(0, x) / turret.weapon.projectileSpeed;
@@ -1337,14 +1330,10 @@ export function OrdnanceAvoidanceBlock(
       const y = relX * lateralX + relY * lateralY;
       const futureY = predictedX * lateralX + predictedY * lateralY;
       const lateralDistance = y * futureY < 0 ? 0 : Math.min(Math.abs(y), Math.abs(futureY));
-      const width =
-        shieldEnvelopeRadius(ship) +
-        35 +
-        Math.max(x, futureX) *
-          Math.tan(Math.max(Math.abs(turret.baseArc[0]), Math.abs(turret.baseArc[1])) + 0.05);
+      const width = shipEnvelope + 35 + Math.max(x, futureX) * entry.tanArc;
       if (
         Math.max(x, futureX) <= 0 ||
-        Math.min(x, futureX) > turret.weapon.range + ship.size ||
+        Math.min(x, futureX) > entry.range + ship.size ||
         lateralDistance > width + 50
       )
         continue;

@@ -139,6 +139,18 @@ and visible) and 160 fixed simulation-step durations:
   - `intel=off`: `avg 20.86 ms` (`p50 18.37 ms`, `p95 30.28 ms`), `557` alive at end, instrumented `18.93 ms/tick` (`buildBroadphase 0.002 ms/tick`).
   - `intel=on`: `avg 22.98 ms` (`p50 20.11 ms`, `p95 34.86 ms`), `545` alive at end, instrumented `19.72 ms/tick` (`buildBroadphase 0.389 ms/tick`; `+2.12 ms/tick` uninstrumented / `+0.79 ms/tick` instrumented overhead).
 
+## Approved Wave 7 Roadmap
+
+Target: bring `mega-stress` (`976` ships, `3,584` turrets) from the post-Wave-6 exact floor (`~36–42 ms/tick`) down toward **`<= 16.67 ms/tick` (`RTF >= 1.0×`)**, verified with step-over-step timings and deterministic `SimOpCounters`.
+
+1. **Staggered AI Cadence (user-approved):**
+   - **Turret re-acquisition:** `K = 5–10` evenly staggered groups (deterministic `(tick + shipSlot) % K`), while slewing, firing, and live/range/arc invalidation stay at 60 Hz (immediate re-acquire on death, out-of-range, or out-of-arc).
+   - **Strike-craft steering (`mosquito`, `torpedo_bomber`):** `K = 2–3` staggered ticks for avoidance/separation recalculation; hold steering vector between ticks while kinematics and collisions stay at 60 Hz.
+2. **Giant Turn/Steering Hysteresis (user-noted visual bug):**
+   - Giants currently flip left/right steering direction `3–4×/s` in some situations. Add turn-direction hysteresis / a minimum hold cooldown so capitals maneuver with proper weight.
+3. **WASM + SoA Hot Loops (user-approved):**
+   - Move `SeparationSpatialGrid`, `ProjectileEngine`, and remaining `CollisionContactSolver` hot loops onto flat `TypedArray` SoA layouts / inline WASM (`wasmHotLoops.ts`).
+
 ## Future Gameplay & Scaling Roadmap
 
 - **Dynamic Arena Scaling + Battle-Royale Shrinking Radiation Ring:** Keep default `ARENA_RADIUS` for `<= 100` ships; scale arena radius and spawn spread for larger fleets (`> 100` ships) and progressively shrink the safe zone with outer radiation over time to force mid/late-game convergence without stalling battle duration.
