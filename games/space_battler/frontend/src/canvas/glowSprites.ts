@@ -4,6 +4,7 @@ const sprites = new Map<string, HTMLCanvasElement>();
 const size = 64;
 const shieldSprites = new Map<number, HTMLCanvasElement>();
 const plasmaSprites: { blue?: HTMLCanvasElement; red?: HTMLCanvasElement } = {};
+const streakSprites = new Map<string, HTMLCanvasElement>();
 let explosionCoreCached: HTMLCanvasElement | null | undefined;
 let shieldImpactCached: HTMLCanvasElement | null | undefined;
 let radiationTileCached: HTMLCanvasElement | null | undefined;
@@ -102,6 +103,161 @@ export function plasmaBoltSprite(isBlue: boolean): HTMLCanvasElement | null {
     if (isBlue) plasmaSprites.blue = canvas;
     else plasmaSprites.red = canvas;
   }
+  return canvas;
+}
+
+export type ProjectileStreakVariant =
+  | "plasma_blue"
+  | "plasma_red"
+  | "rail_blue"
+  | "rail_red"
+  | "plume_blue"
+  | "plume_red"
+  | "flak_blue"
+  | "flak_red";
+
+/**
+ * Pre-baked horizontal streak/plume sprites oriented pointing +X (tail at x=0, hot head at right).
+ * Reused across all projectiles with zero shadowBlur and zero per-frame gradient allocations.
+ */
+export function projectileStreakSprite(variant: ProjectileStreakVariant): HTMLCanvasElement | null {
+  const cached = streakSprites.get(variant);
+  if (cached) return cached;
+
+  const w = 64;
+  const h = 24;
+  const cy = h / 2;
+
+  const canvas = createSpriteCanvas(w, h, (ctx) => {
+    const isBlue = variant.endsWith("_blue");
+    const kind = variant.slice(0, variant.lastIndexOf("_"));
+
+    if (kind === "plume") {
+      // Tapered exhaust cone attached to nozzle at x=62, fading left to x=0.
+      const grad = ctx.createLinearGradient(62, cy, 0, cy);
+      if (isBlue) {
+        grad.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+        grad.addColorStop(0.18, "rgba(165, 243, 252, 0.85)");
+        grad.addColorStop(0.5, "rgba(14, 165, 233, 0.36)");
+        grad.addColorStop(1, "rgba(14, 165, 233, 0)");
+      } else {
+        grad.addColorStop(0, "rgba(255, 250, 220, 0.95)");
+        grad.addColorStop(0.2, "rgba(251, 146, 60, 0.82)");
+        grad.addColorStop(0.52, "rgba(220, 38, 38, 0.38)");
+        grad.addColorStop(1, "rgba(168, 85, 247, 0)");
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(62, cy - 3.6);
+      ctx.quadraticCurveTo(34, cy - 7.5, 0, cy - 0.6);
+      ctx.lineTo(0, cy + 0.6);
+      ctx.quadraticCurveTo(34, cy + 7.5, 62, cy + 3.6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Inner bright core needle
+      const inner = ctx.createLinearGradient(62, cy, 18, cy);
+      inner.addColorStop(0, "rgba(255, 255, 255, 1)");
+      inner.addColorStop(0.45, isBlue ? "rgba(186, 230, 253, 0.7)" : "rgba(254, 215, 170, 0.75)");
+      inner.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = inner;
+      ctx.beginPath();
+      ctx.moveTo(62, cy - 1.6);
+      ctx.lineTo(18, cy);
+      ctx.lineTo(62, cy + 1.6);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+
+    if (kind === "rail") {
+      // Wide ionized wake stretching behind a bright kinetic nose flare at x=54.
+      const wake = ctx.createLinearGradient(58, cy, 0, cy);
+      if (isBlue) {
+        wake.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+        wake.addColorStop(0.14, "rgba(186, 230, 253, 0.78)");
+        wake.addColorStop(0.45, "rgba(56, 189, 248, 0.34)");
+        wake.addColorStop(1, "rgba(14, 165, 233, 0)");
+      } else {
+        wake.addColorStop(0, "rgba(255, 251, 235, 0.95)");
+        wake.addColorStop(0.14, "rgba(253, 186, 116, 0.8)");
+        wake.addColorStop(0.45, "rgba(239, 68, 68, 0.36)");
+        wake.addColorStop(1, "rgba(234, 88, 12, 0)");
+      }
+      ctx.fillStyle = wake;
+      ctx.beginPath();
+      ctx.moveTo(60, cy);
+      ctx.quadraticCurveTo(50, cy - 10, 0, cy - 1.2);
+      ctx.lineTo(0, cy + 1.2);
+      ctx.quadraticCurveTo(50, cy + 10, 60, cy);
+      ctx.closePath();
+      ctx.fill();
+
+      // Forward radial flare around slug tip
+      const flare = ctx.createRadialGradient(53, cy, 0, 53, cy, 10);
+      flare.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+      flare.addColorStop(0.35, isBlue ? "rgba(125, 211, 252, 0.55)" : "rgba(251, 146, 60, 0.55)");
+      flare.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = flare;
+      ctx.fillRect(42, cy - 11, 22, 22);
+      return;
+    }
+
+    if (kind === "flak") {
+      const grad = ctx.createLinearGradient(58, cy, 2, cy);
+      if (isBlue) {
+        grad.addColorStop(0, "rgba(255, 251, 235, 0.95)");
+        grad.addColorStop(0.22, "rgba(253, 224, 71, 0.78)");
+        grad.addColorStop(0.55, "rgba(249, 115, 22, 0.36)");
+        grad.addColorStop(1, "rgba(234, 88, 12, 0)");
+      } else {
+        grad.addColorStop(0, "rgba(255, 241, 242, 0.95)");
+        grad.addColorStop(0.22, "rgba(251, 113, 133, 0.78)");
+        grad.addColorStop(0.55, "rgba(220, 38, 38, 0.36)");
+        grad.addColorStop(1, "rgba(153, 27, 27, 0)");
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(60, cy);
+      ctx.quadraticCurveTo(46, cy - 7, 2, cy - 0.8);
+      ctx.lineTo(2, cy + 0.8);
+      ctx.quadraticCurveTo(46, cy + 7, 60, cy);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+
+    // Default: "plasma" elongated dart halo
+    const grad = ctx.createLinearGradient(60, cy, 0, cy);
+    if (isBlue) {
+      grad.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+      grad.addColorStop(0.22, "rgba(125, 211, 252, 0.82)");
+      grad.addColorStop(0.55, "rgba(14, 165, 233, 0.35)");
+      grad.addColorStop(1, "rgba(14, 165, 233, 0)");
+    } else {
+      grad.addColorStop(0, "rgba(255, 241, 242, 0.95)");
+      grad.addColorStop(0.2, "rgba(252, 165, 165, 0.82)");
+      grad.addColorStop(0.52, "rgba(220, 38, 38, 0.4)");
+      grad.addColorStop(1, "rgba(168, 85, 247, 0)");
+    }
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(62, cy);
+    ctx.quadraticCurveTo(48, cy - 10, 0, cy - 0.8);
+    ctx.lineTo(0, cy + 0.8);
+    ctx.quadraticCurveTo(48, cy + 10, 62, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    const tip = ctx.createRadialGradient(50, cy, 0, 50, cy, 7.5);
+    tip.addColorStop(0, "rgba(255, 255, 255, 0.98)");
+    tip.addColorStop(0.45, isBlue ? "rgba(186, 230, 253, 0.6)" : "rgba(254, 202, 202, 0.6)");
+    tip.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = tip;
+    ctx.fillRect(41, cy - 8, 18, 16);
+  });
+
+  if (canvas) streakSprites.set(variant, canvas);
   return canvas;
 }
 

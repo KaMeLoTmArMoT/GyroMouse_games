@@ -338,8 +338,8 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
 
     case "giant_vs_mixed_strike": {
       const ships: ShipState[] = [createHumanBroadsideGiant(0, [0, 0], 0, "human_giant_0")];
-      const mosquitoes = 150;
-      const bombers = 28;
+      const mosquitoes = 90;
+      const bombers = 12;
 
       // Mosquitoes on inner/flanking rings (~1500–2100u).
       const mosqRings = 3;
@@ -396,84 +396,41 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
 
     case "alien_vs_mixed_strike": {
       const ships: ShipState[] = [createAlienNoseSniperGiant(0, [0, 0], 0, "alien_giant_0")];
-      spawnMixedStrike(ships, 1, 150, 28, rng);
+      spawnMixedStrike(ships, 1, 90, 12, rng);
       return ships;
     }
 
     case "mosquito_vs_mosquito": {
       const ships: ShipState[] = [];
-      spawnMirroredGrid(
-        ships,
-        50,
-        5,
-        1000,
-        120,
-        110,
-        24,
-        rng,
-        (team, pos, heading, i) =>
-          createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+      spawnMirroredGrid(ships, 50, 5, 1000, 120, 110, 24, rng, (team, pos, heading, i) =>
+        createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
       );
       return ships;
     }
 
     case "mosquito_warp_waves": {
       const ships: ShipState[] = [];
-      spawnMirroredGrid(
-        ships,
-        300,
-        15,
-        1400,
-        120,
-        110,
-        24,
-        rng,
-        (team, pos, heading, i) =>
-          createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+      spawnMirroredGrid(ships, 300, 15, 1400, 120, 110, 24, rng, (team, pos, heading, i) =>
+        createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
       );
       return ships;
     }
 
     case "bomber_vs_bomber": {
       const ships: ShipState[] = [];
-      spawnMirroredGrid(
-        ships,
-        20,
-        2,
-        1400,
-        140,
-        180,
-        30,
-        rng,
-        (team, pos, heading, i) => createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
+      spawnMirroredGrid(ships, 20, 2, 1400, 140, 180, 30, rng, (team, pos, heading, i) =>
+        createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
       );
       return ships;
     }
 
     case "mixed_strike_vs_mixed_strike": {
       const ships: ShipState[] = [];
-      spawnMirroredGrid(
-        ships,
-        50,
-        5,
-        1000,
-        120,
-        110,
-        24,
-        rng,
-        (team, pos, heading, i) =>
-          createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+      spawnMirroredGrid(ships, 50, 5, 1000, 120, 110, 24, rng, (team, pos, heading, i) =>
+        createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
       );
-      spawnMirroredGrid(
-        ships,
-        14,
-        2,
-        1750,
-        150,
-        180,
-        28,
-        rng,
-        (team, pos, heading, i) => createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
+      spawnMirroredGrid(ships, 14, 2, 1750, 150, 180, 28, rng, (team, pos, heading, i) =>
+        createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
       );
       return ships;
     }

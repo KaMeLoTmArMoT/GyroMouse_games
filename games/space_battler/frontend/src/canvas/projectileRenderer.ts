@@ -3,7 +3,7 @@
 import { mountPosition } from "../engine/fireControl";
 import type { ProjectileState, ShipState } from "../types/combat";
 import type { LaserBeamEffect } from "./effects";
-import { drawGlowLine, drawRadialGlow, plasmaBoltSprite } from "./glowSprites";
+import { drawGlowLine, drawRadialGlow, projectileStreakSprite } from "./glowSprites";
 
 export function renderBeam(
   ctx: CanvasRenderingContext2D,
@@ -48,118 +48,286 @@ export function renderBeam(
   ctx.restore();
 }
 
+/**
+ * Compute an effective world-space dimension that respects a crisp minimum screen-space pixel size
+ * when zoomed far out, without inflating projectiles up close.
+ */
+function sizedWorld(worldDim: number, minScreenPx: number, invZoom: number): number {
+  const minWorld = minScreenPx * invZoom;
+  return worldDim > minWorld ? worldDim : minWorld;
+}
+
 export function renderProjectile(
   ctx: CanvasRenderingContext2D,
   p: ProjectileState,
   plumeAlpha = 1,
+  zoom?: number,
 ): void {
   const [x, y] = p.pos;
   const isBlue = p.ownerTeam === 0;
-
-  if (p.weaponType === "plasma") {
-    const sprite = plasmaBoltSprite(isBlue);
-    if (sprite) {
-      ctx.drawImage(sprite, x - 8, y - 8, 16, 16);
-      return;
-    }
-    ctx.fillStyle = isBlue ? "#0ea5e9" : "#dc2626";
-    ctx.beginPath();
-    ctx.arc(x, y, 6, 0, Math.PI * 2);
-    ctx.fill();
-    return;
-  }
+  const effectiveZoom =
+    zoom !== undefined ? zoom : Math.hypot(ctx.getTransform().a, ctx.getTransform().b);
+  const invZoom = 1 / Math.max(0.02, effectiveZoom);
+  const angle = Math.atan2(p.velocity[1], p.velocity[0]);
 
   ctx.save();
   ctx.translate(x, y);
+  ctx.rotate(angle);
 
   switch (p.weaponType) {
+    case "plasma": {
+      // Distinguish tiny strike-craft plasma darts (Mosquito dmg=20) from heavy capital batteries (dmg=130).
+      const isHeavy = p.damage >= 60;
+      const len = isHeavy ? sizedWorld(18.5, 9.0, invZoom) : sizedWorld(2.2, 4.2, invZoom);
+      const wid = isHeavy ? sizedWorld(2.7, 2.2, invZoom) : sizedWorld(0.65, 1.5, invZoom);
+      const headX = len * 0.36;
+      const tailX = -len * 0.64;
+
+      const sprite = projectileStreakSprite(isBlue ? "plasma_blue" : "plasma_red");
+      if (sprite) {
+        const haloLen = len * (isHeavy ? 1.38 : 1.45);
+        const haloH = wid * (isHeavy ? 2.55 : 3.0);
+        ctx.drawImage(sprite, headX - haloLen * 0.88, -haloH * 0.5, haloLen, haloH);
+      }
+
+      // Crisp tapered bolt core
+      ctx.fillStyle = isBlue ? "#7dd3fc" : "#fca5a5";
+      ctx.beginPath();
+      ctx.moveTo(headX, 0);
+      ctx.lineTo(headX - len * 0.24, -wid * 0.5);
+      ctx.lineTo(tailX, 0);
+      ctx.lineTo(headX - len * 0.24, wid * 0.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // White-hot inner tip
+      ctx.fillStyle = isBlue ? "#ffffff" : "#fff1f2";
+      ctx.beginPath();
+      ctx.moveTo(headX * 0.94, 0);
+      ctx.lineTo(headX - len * 0.2, -wid * 0.25);
+      ctx.lineTo(headX - len * 0.56, 0);
+      ctx.lineTo(headX - len * 0.2, wid * 0.25);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
     case "railgun": {
-      const angle = Math.atan2(p.velocity[1], p.velocity[0]);
-      ctx.rotate(angle);
+      // Scale clearly between secondary railguns and giant main-caliber broadside railguns (dmg=260).
+      const isMainCaliber = p.damage >= 180;
+      const len = isMainCaliber ? sizedWorld(48.0, 14.0, invZoom) : sizedWorld(25.0, 9.0, invZoom);
+      const wid = isMainCaliber ? sizedWorld(2.5, 2.2, invZoom) : sizedWorld(1.45, 1.5, invZoom);
+      const headX = len * 0.24;
+      const tailX = -len * 0.76;
 
-      // Ionized wake and hot projectile core.
-      ctx.strokeStyle = isBlue ? "rgba(56, 189, 248, 0.6)" : "rgba(249, 115, 22, 0.7)";
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(12, 0);
-      ctx.lineTo(-24, 0);
-      ctx.stroke();
+      // Pre-baked ionized wake & nose flare sprite
+      const sprite = projectileStreakSprite(isBlue ? "rail_blue" : "rail_red");
+      if (sprite) {
+        const wakeLen = len * 1.15;
+        const wakeH = wid * 4.2;
+        ctx.drawImage(sprite, headX - wakeLen * 0.9, -wakeH * 0.5, wakeLen, wakeH);
+      }
 
-      ctx.strokeStyle = isBlue ? "#cbd5e1" : "#ef4444";
-      ctx.lineWidth = isBlue ? 2 : 4;
+      // Tapered razor-sharp ionized wake (avoids blunt pill line caps)
+      ctx.fillStyle = isBlue ? "rgba(56, 189, 248, 0.58)" : "rgba(249, 115, 22, 0.62)";
       ctx.beginPath();
-      ctx.moveTo(12, 0);
-      ctx.lineTo(-12, 0);
-      ctx.stroke();
+      ctx.moveTo(headX + wid * 0.2, 0);
+      ctx.lineTo(headX - wid * 0.5, -wid * 0.42);
+      ctx.lineTo(tailX, 0);
+      ctx.lineTo(headX - wid * 0.5, wid * 0.42);
+      ctx.closePath();
+      ctx.fill();
 
-      ctx.fillStyle = isBlue ? "#ffffff" : "#fdba74";
+      // Inner bright core wake streak
+      ctx.fillStyle = isBlue ? "rgba(186, 230, 253, 0.72)" : "rgba(254, 215, 170, 0.72)";
       ctx.beginPath();
-      ctx.arc(12, 0, 2.5, 0, Math.PI * 2);
+      ctx.moveTo(headX + wid * 0.2, 0);
+      ctx.lineTo(headX - len * 0.14, -wid * 0.22);
+      ctx.lineTo(tailX * 0.68, 0);
+      ctx.lineTo(headX - len * 0.14, wid * 0.22);
+      ctx.closePath();
+      ctx.fill();
+
+      // Solid high-velocity kinetic slug core
+      const slugTail = headX - len * 0.28;
+      ctx.fillStyle = isBlue ? "#f1f5f9" : "#fed7aa";
+      ctx.beginPath();
+      ctx.moveTo(headX + wid * 0.45, 0);
+      ctx.lineTo(headX - wid * 0.35, -wid * 0.42);
+      ctx.lineTo(slugTail, -wid * 0.24);
+      ctx.lineTo(slugTail - wid * 0.8, 0);
+      ctx.lineTo(slugTail, wid * 0.24);
+      ctx.lineTo(headX - wid * 0.35, wid * 0.42);
+      ctx.closePath();
+      ctx.fill();
+
+      // White-hot leading ridge
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(headX + wid * 0.35, 0);
+      ctx.lineTo(headX - len * 0.08, -wid * 0.18);
+      ctx.lineTo(headX - len * 0.22, 0);
+      ctx.lineTo(headX - len * 0.08, wid * 0.18);
+      ctx.closePath();
       ctx.fill();
       break;
     }
 
     case "point_defense": {
-      const angle = Math.atan2(p.velocity[1], p.velocity[0]);
-      ctx.rotate(angle);
+      const isFlak = Boolean(p.isFlakBurst || p.weapon?.flak);
+      const len = isFlak ? sizedWorld(10.0, 5.2, invZoom) : sizedWorld(6.8, 4.2, invZoom);
+      const wid = isFlak ? sizedWorld(1.35, 1.4, invZoom) : sizedWorld(0.75, 1.1, invZoom);
+      const headX = len * 0.34;
+      const tailX = -len * 0.66;
 
-      ctx.strokeStyle = isBlue ? "rgba(251, 146, 60, 0.75)" : "rgba(239, 68, 68, 0.8)";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(-10, 0);
-      ctx.lineTo(7, 0);
-      ctx.stroke();
+      const sprite = projectileStreakSprite(isBlue ? "flak_blue" : "flak_red");
+      if (sprite) {
+        const glowLen = len * 1.26;
+        const glowH = wid * (isFlak ? 2.9 : 2.6);
+        ctx.drawImage(sprite, headX - glowLen * 0.88, -glowH * 0.5, glowLen, glowH);
+      }
 
-      ctx.fillStyle = isBlue ? "#fde047" : "#fda4af";
+      // Tapered sharp needle tracer body (no blunt pill cap)
+      ctx.fillStyle = isBlue ? "#fb923c" : "#f43f5e";
       ctx.beginPath();
-      ctx.arc(5, 0, 2.6, 0, Math.PI * 2);
+      ctx.moveTo(headX + wid * 0.2, 0);
+      ctx.lineTo(headX - wid * 0.35, -wid * 0.48);
+      ctx.lineTo(tailX, 0);
+      ctx.lineTo(headX - wid * 0.35, wid * 0.48);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp incandescent tip
+      ctx.fillStyle = isBlue ? "#fef08a" : "#ffe4e6";
+      ctx.beginPath();
+      ctx.arc(headX, 0, wid * 0.46, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
 
     case "missile": {
-      const angle = Math.atan2(p.velocity[1], p.velocity[0]);
-      ctx.rotate(angle);
+      // Proportional sleek torpedo/missile (bomber size=11 -> hull ~11.5 long × ~3.6 wide).
+      const len = sizedWorld(11.5, 8.0, invZoom);
+      const wid = sizedWorld(3.6, 2.8, invZoom);
+      const halfL = len * 0.5;
+      const halfW = wid * 0.5;
 
-      // Terran armor is angular; the alien hull is a tapered organic pod.
+      // Tapered propellant exhaust plume (pre-baked sprite, zero shadowBlur).
+      const plumeSprite = projectileStreakSprite(isBlue ? "plume_blue" : "plume_red");
+      const plumeLen = len * 0.95;
+      const plumeH = wid * 1.45;
+      if (plumeSprite && plumeAlpha > 0.02) {
+        const prevAlpha = ctx.globalAlpha;
+        ctx.globalAlpha = prevAlpha * plumeAlpha;
+        ctx.drawImage(plumeSprite, -halfL - plumeLen + 0.6, -plumeH * 0.5, plumeLen, plumeH);
+        ctx.globalAlpha = prevAlpha;
+      }
+
+      // Stabilizer fins (behind body collar)
+      ctx.fillStyle = isBlue ? "#475569" : "#4c0519";
+      ctx.strokeStyle = isBlue ? "#94a3b8" : "#be123c";
+      ctx.lineWidth = Math.max(0.25, 0.55 * invZoom);
       ctx.beginPath();
       if (isBlue) {
-        ctx.moveTo(-8, -3);
-        ctx.lineTo(5, -3);
-        ctx.lineTo(11, 0);
-        ctx.lineTo(5, 3);
-        ctx.lineTo(-8, 3);
+        // Swept angular Terran fins
+        ctx.moveTo(-halfL * 0.35, -halfW * 0.8);
+        ctx.lineTo(-halfL * 0.95, -halfW * 1.62);
+        ctx.lineTo(-halfL * 1.02, -halfW * 1.25);
+        ctx.lineTo(-halfL * 0.86, -halfW * 0.72);
+        ctx.closePath();
+        ctx.moveTo(-halfL * 0.35, halfW * 0.8);
+        ctx.lineTo(-halfL * 0.95, halfW * 1.62);
+        ctx.lineTo(-halfL * 1.02, halfW * 1.25);
+        ctx.lineTo(-halfL * 0.86, halfW * 0.72);
+        ctx.closePath();
       } else {
-        ctx.moveTo(-9, 0);
-        ctx.quadraticCurveTo(-3, -6, 4, -4);
-        ctx.quadraticCurveTo(8, -3, 11, 0);
-        ctx.quadraticCurveTo(8, 3, 4, 4);
-        ctx.quadraticCurveTo(-3, 6, -9, 0);
+        // Curved organic alien vanes
+        ctx.moveTo(-halfL * 0.15, -halfW * 0.8);
+        ctx.quadraticCurveTo(-halfL * 0.7, -halfW * 1.7, -halfL * 1.04, -halfW * 1.28);
+        ctx.lineTo(-halfL * 0.84, -halfW * 0.72);
+        ctx.closePath();
+        ctx.moveTo(-halfL * 0.15, halfW * 0.8);
+        ctx.quadraticCurveTo(-halfL * 0.7, halfW * 1.7, -halfL * 1.04, halfW * 1.28);
+        ctx.lineTo(-halfL * 0.84, halfW * 0.72);
+        ctx.closePath();
       }
-      ctx.closePath();
-      ctx.fillStyle = isBlue ? "#cbd5e1" : "#7f1d1d";
       ctx.fill();
-      ctx.strokeStyle = isBlue ? "#64748b" : "#ef4444";
-      ctx.lineWidth = 1;
       ctx.stroke();
 
-      ctx.strokeStyle = isBlue ? "#67e8f9" : "#ef4444";
-      ctx.globalAlpha *= plumeAlpha;
-      const zoom = Math.hypot(ctx.getTransform().a, ctx.getTransform().b);
-      drawGlowLine(ctx, [-7, 0], [-16, 0], isBlue ? "#0ea5e9" : "#dc2626", 8 / zoom + 2);
-      ctx.lineWidth = isBlue ? 2.5 : 4;
+      // Main armored torpedo fuselage
       ctx.beginPath();
-      ctx.moveTo(-7, 0);
-      ctx.lineTo(-16, 0);
+      if (isBlue) {
+        ctx.moveTo(-halfL * 0.96, -halfW * 0.68);
+        ctx.lineTo(-halfL * 0.78, -halfW * 0.88);
+        ctx.lineTo(halfL * 0.34, -halfW * 0.88);
+        ctx.lineTo(halfL * 0.76, -halfW * 0.52);
+        ctx.lineTo(halfL, 0);
+        ctx.lineTo(halfL * 0.76, halfW * 0.52);
+        ctx.lineTo(halfL * 0.34, halfW * 0.88);
+        ctx.lineTo(-halfL * 0.78, halfW * 0.88);
+        ctx.lineTo(-halfL * 0.96, halfW * 0.68);
+      } else {
+        ctx.moveTo(-halfL * 0.96, 0);
+        ctx.quadraticCurveTo(-halfL * 0.5, -halfW * 1.12, halfL * 0.3, -halfW * 0.86);
+        ctx.quadraticCurveTo(halfL * 0.78, -halfW * 0.62, halfL, 0);
+        ctx.quadraticCurveTo(halfL * 0.78, halfW * 0.62, halfL * 0.3, halfW * 0.86);
+        ctx.quadraticCurveTo(-halfL * 0.5, halfW * 1.12, -halfL * 0.96, 0);
+      }
+      ctx.closePath();
+      ctx.fillStyle = isBlue ? "#cbd5e1" : "#881337";
+      ctx.fill();
+      ctx.strokeStyle = isBlue ? "#334155" : "#fb7185";
+      ctx.lineWidth = Math.max(0.28, 0.6 * invZoom);
       ctx.stroke();
+
+      // Nosecone warhead cap
+      ctx.beginPath();
+      if (isBlue) {
+        ctx.moveTo(halfL * 0.34, -halfW * 0.82);
+        ctx.lineTo(halfL * 0.76, -halfW * 0.5);
+        ctx.lineTo(halfL, 0);
+        ctx.lineTo(halfL * 0.76, halfW * 0.5);
+        ctx.lineTo(halfL * 0.34, halfW * 0.82);
+      } else {
+        ctx.moveTo(halfL * 0.32, -halfW * 0.8);
+        ctx.quadraticCurveTo(halfL * 0.78, -halfW * 0.58, halfL, 0);
+        ctx.quadraticCurveTo(halfL * 0.78, halfW * 0.58, halfL * 0.32, halfW * 0.8);
+      }
+      ctx.closePath();
+      ctx.fillStyle = isBlue ? "#f8fafc" : "#fb923c";
+      ctx.fill();
+
+      // Structural body bands & specular dorsal highlight
+      ctx.strokeStyle = isBlue ? "#475569" : "#4c0519";
+      ctx.lineWidth = Math.max(0.35, 0.7 * invZoom);
+      ctx.beginPath();
+      ctx.moveTo(halfL * 0.32, -halfW * 0.84);
+      ctx.lineTo(halfL * 0.32, halfW * 0.84);
+      ctx.moveTo(-halfL * 0.28, -halfW * 0.86);
+      ctx.lineTo(-halfL * 0.28, halfW * 0.86);
+      ctx.stroke();
+
+      // Accent warhead stripe (team color)
+      ctx.fillStyle = isBlue ? "#0ea5e9" : "#f43f5e";
+      ctx.fillRect(halfL * 0.08, -halfW * 0.82, halfL * 0.18, wid * 0.82);
+
+      // Glowing propellant nozzle core
+      if (plumeAlpha > 0.02) {
+        ctx.fillStyle = isBlue ? "#e0f2fe" : "#fef08a";
+        ctx.beginPath();
+        ctx.arc(-halfL * 0.94, 0, halfW * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+      }
       break;
     }
 
-    default:
+    default: {
+      const r = sizedWorld(1.5, 1.5, invZoom);
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fill();
+    }
   }
 
   ctx.restore();

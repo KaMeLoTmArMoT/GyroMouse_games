@@ -151,12 +151,12 @@ const BOMBER_TORPEDO: WeaponDefinition = {
   weaponType: "missile",
   name: "Heavy Siege Torpedo",
   ballisticKind: "torpedo",
-  damage: 750,
-  cooldown: 4.2,
+  damage: 1200,
+  cooldown: 3.2,
   range: 2600,
   projectileSpeed: 650,
   fuelDuration: 8,
-  projectileHp: 140,
+  projectileHp: 205,
   trackingSpeed: 1.6,
   shieldMultiplier: 1.0,
   armorMultiplier: 1.8,
@@ -250,10 +250,7 @@ function buildHumanBroadsideTurrets(shipId: string): TurretMountState[] {
   };
   for (let i = 0; i < 32; i++) {
     const angle = (i / 32) * Math.PI * 2;
-    const offset: Vector2 = humanPdOverrides[i] ?? [
-      Math.cos(angle) * 290,
-      Math.sin(angle) * 145,
-    ];
+    const offset: Vector2 = humanPdOverrides[i] ?? [Math.cos(angle) * 290, Math.sin(angle) * 145];
     turrets.push(
       makeTurret(
         `${shipId}_pd_${i}`,
@@ -359,10 +356,7 @@ function buildAlienSniperTurrets(shipId: string): TurretMountState[] {
   };
   for (let i = 0; i < 24; i++) {
     const angle = (i / 24) * Math.PI * 2;
-    const offset: Vector2 = alienPdOverrides[i] ?? [
-      Math.cos(angle) * 280,
-      Math.sin(angle) * 130,
-    ];
+    const offset: Vector2 = alienPdOverrides[i] ?? [Math.cos(angle) * 280, Math.sin(angle) * 130];
     turrets.push(
       makeTurret(
         `${shipId}_pd_${i}`,

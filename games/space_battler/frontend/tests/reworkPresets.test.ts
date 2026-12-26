@@ -4,9 +4,9 @@ import {
   assembleReworkPreset,
   assembleReworkStressScenario,
   getReworkPreset,
-  reinforcementsDue,
   REWORK_PRESETS,
   type ReworkPresetId,
+  reinforcementsDue,
 } from "../src/engine/reworkPresets";
 import { ClientCombatSimulation } from "../src/engine/simulation";
 import {
@@ -24,11 +24,11 @@ const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; te
   giant_vs_100_mosquitoes: { total: 101, team0: 1, team1: 100 },
   giant_vs_200_mosquitoes: { total: 201, team0: 1, team1: 200 },
   giant_vs_20_bombers: { total: 21, team0: 1, team1: 20 },
-  giant_vs_mixed_strike: { total: 179, team0: 1, team1: 178 },
+  giant_vs_mixed_strike: { total: 103, team0: 1, team1: 102 },
   alien_vs_100_mosquitoes: { total: 101, team0: 1, team1: 100 },
   alien_vs_200_mosquitoes: { total: 201, team0: 1, team1: 200 },
   alien_vs_20_bombers: { total: 21, team0: 1, team1: 20 },
-  alien_vs_mixed_strike: { total: 179, team0: 1, team1: 178 },
+  alien_vs_mixed_strike: { total: 103, team0: 1, team1: 102 },
   mosquito_vs_mosquito: { total: 100, team0: 50, team1: 50 },
   mosquito_warp_waves: { total: 600, team0: 300, team1: 300 },
   bomber_vs_bomber: { total: 40, team0: 20, team1: 20 },
@@ -110,25 +110,25 @@ describe("rework presets", () => {
     expect(piloted + drones).toBe(100);
   });
 
-  it("giant_vs_mixed_strike spawns 1 giant vs 28 bombers + 150 mosquitoes", () => {
+  it("giant_vs_mixed_strike spawns 1 giant vs 12 bombers + 90 mosquitoes", () => {
     const ships = assembleReworkPreset("giant_vs_mixed_strike", 42);
     const team0 = ships.filter((s) => s.team === 0);
     const bombers = ships.filter((s) => s.team === 1 && s.id.startsWith("bomber_"));
     const mosquitoes = ships.filter((s) => s.team === 1 && s.id.startsWith("mosquito_"));
     expect(team0).toHaveLength(1);
-    expect(bombers).toHaveLength(28);
-    expect(mosquitoes).toHaveLength(150);
+    expect(bombers).toHaveLength(12);
+    expect(mosquitoes).toHaveLength(90);
   });
 
-  it("alien_vs_mixed_strike mirrors 1 Alien giant vs 28 bombers + 150 mosquitoes", () => {
+  it("alien_vs_mixed_strike mirrors 1 Alien giant vs 12 bombers + 90 mosquitoes", () => {
     const ships = assembleReworkPreset("alien_vs_mixed_strike", 42);
     const team0 = ships.filter((s) => s.team === 0);
     const bombers = ships.filter((s) => s.team === 1 && s.id.startsWith("bomber_"));
     const mosquitoes = ships.filter((s) => s.team === 1 && s.id.startsWith("mosquito_"));
     expect(team0).toHaveLength(1);
     expect(team0[0].hullModel).toBe("alien_monolith_giant");
-    expect(bombers).toHaveLength(28);
-    expect(mosquitoes).toHaveLength(150);
+    expect(bombers).toHaveLength(12);
+    expect(mosquitoes).toHaveLength(90);
   });
 
   it("mosquito_vs_mosquito mirrors 50 vs 50 mosquitoes west vs east", () => {
@@ -137,8 +137,12 @@ describe("rework presets", () => {
     const red = ships.filter((s) => s.team === 1);
     expect(blue).toHaveLength(50);
     expect(red).toHaveLength(50);
-    expect(blue.every((s) => s.pos[0] < 0 && s.heading === 0 && s.hullModel === "mosquito")).toBe(true);
-    expect(red.every((s) => s.pos[0] > 0 && s.heading === Math.PI && s.hullModel === "mosquito")).toBe(true);
+    expect(blue.every((s) => s.pos[0] < 0 && s.heading === 0 && s.hullModel === "mosquito")).toBe(
+      true,
+    );
+    expect(
+      red.every((s) => s.pos[0] > 0 && s.heading === Math.PI && s.hullModel === "mosquito"),
+    ).toBe(true);
   });
 
   it("bomber_vs_bomber mirrors 20 vs 20 torpedo bombers west vs east", () => {
@@ -147,8 +151,12 @@ describe("rework presets", () => {
     const red = ships.filter((s) => s.team === 1);
     expect(blue).toHaveLength(20);
     expect(red).toHaveLength(20);
-    expect(blue.every((s) => s.pos[0] < 0 && s.heading === 0 && s.hullModel === "torpedo_bomber")).toBe(true);
-    expect(red.every((s) => s.pos[0] > 0 && s.heading === Math.PI && s.hullModel === "torpedo_bomber")).toBe(true);
+    expect(
+      blue.every((s) => s.pos[0] < 0 && s.heading === 0 && s.hullModel === "torpedo_bomber"),
+    ).toBe(true);
+    expect(
+      red.every((s) => s.pos[0] > 0 && s.heading === Math.PI && s.hullModel === "torpedo_bomber"),
+    ).toBe(true);
   });
 
   it("mixed_strike_vs_mixed_strike mirrors 50 mosquitoes + 14 bombers west vs east", () => {
@@ -171,7 +179,10 @@ describe("rework presets", () => {
     expect(alien.team).toBe(1);
     expect(human.pos).toEqual([-2400, 0]);
     expect(alien.pos).toEqual([2400, 0]);
-    expect(Math.hypot(alien.pos[0] - human.pos[0], alien.pos[1] - human.pos[1])).toBeCloseTo(4800, 5);
+    expect(Math.hypot(alien.pos[0] - human.pos[0], alien.pos[1] - human.pos[1])).toBeCloseTo(
+      4800,
+      5,
+    );
     expect(ships.filter((s) => s.team === 0 && s.hullModel === "mosquito")).toHaveLength(50);
     expect(ships.filter((s) => s.team === 0 && s.hullModel === "torpedo_bomber")).toHaveLength(14);
     expect(ships.filter((s) => s.team === 1 && s.hullModel === "mosquito")).toHaveLength(50);

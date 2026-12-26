@@ -368,13 +368,15 @@ export function renderPreHullEffects(
     ctx.stroke();
   }
 
+  const zoom = Math.hypot(ctx.getTransform().a, ctx.getTransform().b);
   for (let i = 0; i < projectiles.length; i++) {
     const proj = projectiles[i];
     if (filterIntel && !isProjectileVisibleInIntel(proj, ships, intelView, fogOfWarEnabled)) {
       continue;
     }
-    if (!discVisible(viewport, proj.pos, 30)) continue;
-    renderProjectile(ctx, proj);
+    const cullR = proj.weaponType === "railgun" ? 56 : 30;
+    if (!discVisible(viewport, proj.pos, cullR)) continue;
+    renderProjectile(ctx, proj, 1, zoom);
   }
   for (let i = 0; i < effects.expiredProjectiles.length; i++) {
     const effect = effects.expiredProjectiles[i];
@@ -384,7 +386,8 @@ export function renderPreHullEffects(
     ) {
       continue;
     }
-    if (!discVisible(viewport, effect.projectile.pos, 30)) continue;
+    const cullR = effect.projectile.weaponType === "railgun" ? 56 : 30;
+    if (!discVisible(viewport, effect.projectile.pos, cullR)) continue;
     const alpha = effect.remainingDuration / effect.maxDuration;
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -394,7 +397,7 @@ export function renderPreHullEffects(
       ctx.scale(alpha, alpha);
       ctx.translate(-x, -y);
     }
-    renderProjectile(ctx, effect.projectile, alpha * 0.4);
+    renderProjectile(ctx, effect.projectile, alpha * 0.4, zoom);
     ctx.restore();
   }
 }
