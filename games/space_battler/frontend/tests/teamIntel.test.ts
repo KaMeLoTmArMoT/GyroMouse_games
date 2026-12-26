@@ -54,10 +54,9 @@ describe("TeamIntel & shipSlot", () => {
 
     // Kill red ship directly via hull=0 + step or weapon system; slot stays 1 while intel clears.
     red.hullCurrent = 0;
-    (sim as unknown as { weapons: { destroyShip: (s: ShipState, t?: number) => void } }).weapons.destroyShip(
-      red,
-      0,
-    );
+    (
+      sim as unknown as { weapons: { destroyShip: (s: ShipState, t?: number) => void } }
+    ).weapons.destroyShip(red, 0);
 
     expect(red.isAlive).toBe(false);
     expect(red.shipSlot).toBe(1);
@@ -114,9 +113,10 @@ describe("TeamIntel & shipSlot", () => {
       velocity: [0, 0],
       radius: 80,
       orbitRadius: 0,
-      orbitAngle: 0,
+      orbitPhase: 0,
       orbitSpeed: 0,
-      spin: 0,
+      rotation: 0,
+      rotationSpeed: 0,
     };
 
     const ships = [observer, target];
@@ -237,7 +237,9 @@ describe("TeamIntel & shipSlot", () => {
     prepareFireControlContext(ships, [], false, true);
 
     // All unseen -> null.
-    expect(acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 100)).toBeNull();
+    expect(
+      acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 100),
+    ).toBeNull();
 
     // Fresh ghost at shifted ghost position -> blind-fires at ghost pos.
     intel.onWeaponFired(90, ghostEnemy, ghostEnemy.turrets[0]?.weapon);
@@ -245,19 +247,41 @@ describe("TeamIntel & shipSlot", () => {
     intel.teams[0].lastY[2] = 20;
     intel.teams[0].lastVx[2] = 0;
     intel.teams[0].lastVy[2] = 0;
-    const ghostSol = acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 100);
+    const ghostSol = acquireMountTarget(
+      shooter,
+      turret,
+      null,
+      ships,
+      [],
+      [],
+      undefined,
+      intel,
+      100,
+    );
     expect(ghostSol?.target.id).toBe(ghostEnemy.id);
     expect(ghostSol?.aim[0]).toBeCloseTo(320, 1);
     expect(ghostSol?.aim[1]).toBeCloseTo(20, 1);
 
     // Stale ghost (> 150 ticks old) -> skipped.
-    expect(acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 260)).toBeNull();
+    expect(
+      acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 260),
+    ).toBeNull();
 
     // Spotted enemy beats fresh ghost.
     intel.onWeaponFired(250, ghostEnemy, ghostEnemy.turrets[0]?.weapon);
     intel.teams[0].status[3] = INTEL_SPOTTED;
     intel.teams[0].lastSeenTick[3] = 250;
-    const spottedSol = acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 255);
+    const spottedSol = acquireMountTarget(
+      shooter,
+      turret,
+      null,
+      ships,
+      [],
+      [],
+      undefined,
+      intel,
+      255,
+    );
     expect(spottedSol?.target.id).toBe(spottedEnemy.id);
   });
 
@@ -380,7 +404,9 @@ describe("TeamIntel & shipSlot", () => {
     for (let f = 0; f < 16; f++) {
       const y = -1200 + f * 70;
       for (let s = 0; s < 8; s++) {
-        sim.addShip(makeShip(`r_top_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, y], Math.PI));
+        sim.addShip(
+          makeShip(`r_top_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, y], Math.PI),
+        );
       }
     }
     for (let s = 0; s < 8; s++) {
@@ -389,7 +415,9 @@ describe("TeamIntel & shipSlot", () => {
     for (let f = 0; f < 8; f++) {
       const y = 150 + f * 150;
       for (let s = 0; s < 8; s++) {
-        sim.addShip(makeShip(`r_bot_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, y], Math.PI));
+        sim.addShip(
+          makeShip(`r_bot_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, y], Math.PI),
+        );
       }
     }
 
@@ -402,6 +430,8 @@ describe("TeamIntel & shipSlot", () => {
     expect(blueBottomFighter.pos[0]).toBeGreaterThan(-1200);
     expect(blueBottomFighter.velocity[0]).toBeGreaterThan(Math.abs(blueBottomFighter.velocity[1]));
     expect(blueBottomScout.pos[0]).toBeGreaterThan(-1200);
-    expect(blueBottomScout.velocity[0]).toBeGreaterThan(Math.abs(blueBottomScout.velocity[1]) * 0.9);
+    expect(blueBottomScout.velocity[0]).toBeGreaterThan(
+      Math.abs(blueBottomScout.velocity[1]) * 0.9,
+    );
   });
 });

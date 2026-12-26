@@ -276,51 +276,41 @@ function drawHazardStrip(
 }
 
 /**
- * Clean tapered blue ion exhaust plumes exiting the four heavy blocky stern nacelles.
+ * Tight recessed ion heat glow seated inside/flush with the four heavy blocky stern nozzles.
+ * Animated exhaust plumes are emitted dynamically by effects.ts.
  */
 function drawExhaustPlumes(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
   const bellYs = [-78, -28, 28, 78];
   const exitX = -326 * u;
 
   ctx.save();
-  ctx.globalCompositeOperation = "lighter";
 
   for (let i = 0; i < bellYs.length; i++) {
     const cy = bellYs[i] * u;
     const inner = i === 1 || i === 2;
-    const len = (inner ? 88 : 78) * u;
-    const hh = (inner ? 13 : 11.5) * u;
+    const hh = (inner ? 9.2 : 8.4) * u;
 
-    // Soft outer ion bloom
-    const bloom = ctx.createRadialGradient(
-      exitX - 8 * u,
-      cy,
-      1 * u,
-      exitX - 24 * u,
-      cy,
-      len * 0.58,
-    );
-    bloom.addColorStop(0, rgba(pal.primary, 0.36));
-    bloom.addColorStop(0.45, rgba(pal.accent, 0.14));
-    bloom.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = bloom;
+    // Subtle recessed nozzle cavity glow extending strictly flush with the bell lip
+    const core = ctx.createLinearGradient(exitX + 10 * u, cy, exitX - 10 * u, cy);
+    core.addColorStop(0, rgba(mixRgb(pal.primary, [255, 255, 255], 0.85), 0.72));
+    core.addColorStop(0.45, rgba(pal.primary, 0.45));
+    core.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = core;
     ctx.beginPath();
-    ctx.arc(exitX - 24 * u, cy, len * 0.58, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Tight tapered ion jet
-    const jet = ctx.createLinearGradient(exitX + 3 * u, cy, exitX - len, cy);
-    jet.addColorStop(0, rgba(mixRgb(pal.primary, [255, 255, 255], 0.9), 0.96));
-    jet.addColorStop(0.22, rgba(pal.primary, 0.74));
-    jet.addColorStop(0.6, rgba(pal.accent, 0.24));
-    jet.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = jet;
-    ctx.beginPath();
-    ctx.moveTo(exitX + 2 * u, cy - hh * 0.76);
-    ctx.quadraticCurveTo(exitX - len * 0.38, cy - hh * 0.32, exitX - len, cy);
-    ctx.quadraticCurveTo(exitX - len * 0.38, cy + hh * 0.32, exitX + 2 * u, cy + hh * 0.76);
+    ctx.moveTo(exitX + 6 * u, cy - hh * 0.75);
+    ctx.lineTo(exitX - 10 * u, cy - hh * 0.55);
+    ctx.lineTo(exitX - 10 * u, cy + hh * 0.55);
+    ctx.lineTo(exitX + 6 * u, cy + hh * 0.75);
     ctx.closePath();
     ctx.fill();
+
+    // Crisp hot ignition lip line flush with the nozzle rim
+    ctx.strokeStyle = rgba(mixRgb(pal.primary, [255, 255, 255], 0.9), 0.65);
+    ctx.lineWidth = Math.max(0.9, 1.8 * u);
+    ctx.beginPath();
+    ctx.moveTo(exitX + 1.5 * u, cy - hh * 0.64);
+    ctx.lineTo(exitX + 1.5 * u, cy + hh * 0.64);
+    ctx.stroke();
   }
 
   ctx.restore();

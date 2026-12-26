@@ -6,6 +6,7 @@ const shieldSprites = new Map<number, HTMLCanvasElement>();
 const plasmaSprites: { blue?: HTMLCanvasElement; red?: HTMLCanvasElement } = {};
 let explosionCoreCached: HTMLCanvasElement | null | undefined;
 let shieldImpactCached: HTMLCanvasElement | null | undefined;
+let radiationTileCached: HTMLCanvasElement | null | undefined;
 
 function createSpriteCanvas(
   width: number,
@@ -121,13 +122,64 @@ export function shieldImpactGlowSprite(): HTMLCanvasElement | null {
   if (shieldImpactCached !== undefined) return shieldImpactCached;
   shieldImpactCached = createSpriteCanvas(64, 64, (ctx) => {
     const glow = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    glow.addColorStop(0, "#ffffff");
-    glow.addColorStop(0.35, "#a5f3fc");
+    glow.addColorStop(0, "rgba(255, 255, 255, 0.98)");
+    glow.addColorStop(0.2, "rgba(186, 245, 255, 0.88)");
+    glow.addColorStop(0.45, "rgba(56, 189, 248, 0.42)");
+    glow.addColorStop(0.75, "rgba(14, 165, 233, 0.12)");
     glow.addColorStop(1, "rgba(56, 189, 248, 0)");
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, 64, 64);
   });
   return shieldImpactCached;
+}
+
+/**
+ * Seamless tileable 256×256 radiation interference grain & micro scanline texture.
+ * Generated once lazily to avoid per-frame pseudo-random fillRect loops.
+ */
+export function radiationTileCanvas(): HTMLCanvasElement | null {
+  if (radiationTileCached !== undefined) return radiationTileCached;
+  const tileSize = 256;
+  radiationTileCached = createSpriteCanvas(tileSize, tileSize, (ctx) => {
+    // Deterministic LCG seeded for reproducible organic static grain
+    let seed = 0x5a3c9f1d;
+    const rand = (): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    // Very faint horizontal interference scanlines every 4px
+    ctx.fillStyle = "rgba(167, 243, 208, 0.045)";
+    for (let y = 0; y < tileSize; y += 4) {
+      if (rand() < 0.55) {
+        ctx.fillRect(0, y, tileSize, 1);
+      }
+    }
+
+    // Sparse crisp horizontal sensor streak specks (pale green-cyan)
+    for (let i = 0; i < 640; i++) {
+      const x = Math.floor(rand() * tileSize);
+      const y = Math.floor(rand() * tileSize);
+      const w = 1 + Math.floor(rand() * 4);
+      const alpha = 0.06 + rand() * 0.22;
+      ctx.fillStyle =
+        rand() < 0.14 ? `rgba(250, 204, 21, ${alpha * 0.9})` : `rgba(197, 255, 218, ${alpha})`;
+      ctx.fillRect(x, y, w, 1);
+      // Wrap across tile boundary for seamless tiling
+      if (x + w > tileSize) {
+        ctx.fillRect(0, y, x + w - tileSize, 1);
+      }
+    }
+
+    // Tiny bright ionized pixel pinpoints
+    for (let i = 0; i < 140; i++) {
+      const x = Math.floor(rand() * tileSize);
+      const y = Math.floor(rand() * tileSize);
+      ctx.fillStyle = `rgba(220, 252, 231, ${0.14 + rand() * 0.22})`;
+      ctx.fillRect(x, y, 1, 1);
+    }
+  });
+  return radiationTileCached;
 }
 
 export function drawGlowLine(

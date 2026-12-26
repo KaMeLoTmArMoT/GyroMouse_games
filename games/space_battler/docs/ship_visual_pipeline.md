@@ -48,3 +48,5 @@ Compressed final concept references (`max 1024 px` long edge, JPEG quality 80):
 | Alien Giant (`alien_monolith_giant`) | [alien_monolith_giant.jpg](./assets/concepts/alien_monolith_giant.jpg) |
 | Mosquito Interceptor (`mosquito`, Human top / Alien bottom) | [mosquito_sheet.jpg](./assets/concepts/mosquito_sheet.jpg) |
 | Torpedo Bomber (`torpedo_bomber`, Human top / Alien bottom) | [torpedo_bomber_sheet.jpg](./assets/concepts/torpedo_bomber_sheet.jpg) |
+| Asteroids (`megaboulder`, `asteroids`, variations sheet) | [asteroids_sheet.jpg](./assets/concepts/asteroids_sheet.jpg) |
+| Orbital Station (`orbital_station`, Haven concept) | [orbital_station.jpg](./assets/concepts/orbital_station.jpg) |

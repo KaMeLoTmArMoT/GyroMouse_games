@@ -17,6 +17,7 @@ import { discVisible, segmentVisible, type Viewport } from "./viewport";
 const ALPHA_BUCKETS = 8;
 const batchBuckets = new Map<string, ParticleEffect[]>();
 const batchBucketPool: ParticleEffect[][] = [];
+const shipByIdScratch = new Map<string, ShipState>();
 const BEAM_UNSEEN_RAY_LENGTH = 250;
 const ENEMY_EFFECT_REVEAL_RADIUS_SQ = 1100 * 1100;
 const clippedBeamScratch: LaserBeamEffect = {
@@ -242,7 +243,13 @@ export function renderPreHullEffects(
       const alpha = 1 - progress;
       if (coreSprite) {
         ctx.globalAlpha = alpha;
-        ctx.drawImage(coreSprite, core.pos[0] - radius, core.pos[1] - radius, radius * 2, radius * 2);
+        ctx.drawImage(
+          coreSprite,
+          core.pos[0] - radius,
+          core.pos[1] - radius,
+          radius * 2,
+          radius * 2,
+        );
       } else {
         ctx.globalAlpha = alpha;
         ctx.fillStyle = "rgba(251, 146, 60, 0.85)";
@@ -256,14 +263,31 @@ export function renderPreHullEffects(
 
   for (let i = 0; i < effects.shipShockwaves.length; i++) {
     const wave = effects.shipShockwaves[i];
-    const alpha = wave.remainingDuration / wave.maxDuration;
-    const radius = wave.maxRadius * (1 - alpha);
-    if (!discVisible(viewport, wave.pos, radius + wave.maxRadius * 0.025)) continue;
-    ctx.strokeStyle = `rgba(255, 160, 55, ${alpha * 0.9})`;
-    ctx.lineWidth = Math.max(1, wave.maxRadius * 0.025 * alpha);
+    const alpha = Math.max(0, wave.remainingDuration / wave.maxDuration);
+    const progress = 1 - alpha;
+    const radius = wave.maxRadius * progress;
+    if (!discVisible(viewport, wave.pos, radius + wave.maxRadius * 0.04)) continue;
+    const baseWidth = Math.max(1.2, wave.maxRadius * 0.028 * alpha);
+    // Soft outer amber heat band
+    ctx.strokeStyle = `rgba(255, 130, 40, ${alpha * 0.35})`;
+    ctx.lineWidth = baseWidth * 2.4;
     ctx.beginPath();
     ctx.arc(wave.pos[0], wave.pos[1], radius, 0, Math.PI * 2);
     ctx.stroke();
+    // Crisp hot inner pressure rim
+    ctx.strokeStyle = `rgba(255, 224, 150, ${alpha * 0.92})`;
+    ctx.lineWidth = baseWidth * 0.85;
+    ctx.beginPath();
+    ctx.arc(wave.pos[0], wave.pos[1], radius * 0.96, 0, Math.PI * 2);
+    ctx.stroke();
+    // Secondary trailing shock echo
+    if (progress > 0.14) {
+      ctx.strokeStyle = `rgba(251, 146, 60, ${alpha * 0.42})`;
+      ctx.lineWidth = Math.max(0.8, baseWidth * 0.45);
+      ctx.beginPath();
+      ctx.arc(wave.pos[0], wave.pos[1], radius * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   renderParticleBatch(ctx, effects.particles, viewport, 1);
@@ -304,25 +328,43 @@ export function renderPreHullEffects(
     ) {
       continue;
     }
-    if (!discVisible(viewport, burst.pos, burst.radius + 3)) continue;
+    if (!discVisible(viewport, burst.pos, burst.radius + 6)) continue;
     const alpha = Math.max(0, burst.remainingDuration / burst.maxDuration);
+    const isBlue = burst.ownerTeam === 0;
 
-    ctx.strokeStyle =
-      burst.ownerTeam === 0
-        ? `rgba(251, 146, 60, ${0.85 * alpha})`
-        : `rgba(239, 68, 68, ${0.85 * alpha})`;
-    ctx.lineWidth = 3;
+    // Outer blast ring
+    ctx.strokeStyle = isBlue
+      ? `rgba(251, 146, 60, ${0.85 * alpha})`
+      : `rgba(239, 68, 68, ${0.85 * alpha})`;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
     ctx.arc(burst.pos[0], burst.pos[1], burst.radius, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle =
-      burst.ownerTeam === 0
-        ? `rgba(250, 204, 21, ${0.5 * alpha})`
-        : `rgba(244, 114, 182, ${0.5 * alpha})`;
-    ctx.lineWidth = 1.5;
+    // Inner bright pressure ring
+    ctx.strokeStyle = isBlue
+      ? `rgba(254, 240, 138, ${0.65 * alpha})`
+      : `rgba(251, 113, 133, ${0.65 * alpha})`;
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.arc(burst.pos[0], burst.pos[1], burst.radius * 0.65, 0, Math.PI * 2);
+    ctx.arc(burst.pos[0], burst.pos[1], burst.radius * 0.62, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Crisp radial shrapnel ticks
+    ctx.strokeStyle = isBlue
+      ? `rgba(255, 247, 205, ${0.72 * alpha})`
+      : `rgba(253, 164, 175, ${0.72 * alpha})`;
+    ctx.lineWidth = 1.1;
+    const innerR = burst.radius * 0.45;
+    const outerR = burst.radius * 1.14;
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const ang = (k / 6) * Math.PI * 2 + (burst.pos[0] * 0.03 + burst.pos[1] * 0.02);
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      ctx.moveTo(burst.pos[0] + ca * innerR, burst.pos[1] + sa * innerR);
+      ctx.lineTo(burst.pos[0] + ca * outerR, burst.pos[1] + sa * outerR);
+    }
     ctx.stroke();
   }
 
@@ -369,54 +411,114 @@ export function renderPostHullEffects(
   const viewerTeam = intelView === "blue" ? 0 : 1;
   const filterIntel = fogOfWarEnabled && intelView !== "god";
   if (effects.shieldImpacts.length > 0) {
+    shipByIdScratch.clear();
+    for (let i = 0; i < ships.length; i++) {
+      const s = ships[i];
+      if (s.isAlive) shipByIdScratch.set(s.id, s);
+    }
     const impactSprite = shieldImpactGlowSprite();
     ctx.save();
     for (let i = 0; i < effects.shieldImpacts.length; i++) {
       const impact = effects.shieldImpacts[i];
-      const ship = ships.find((s) => s.id === impact.shipId && s.isAlive);
+      const ship = shipByIdScratch.get(impact.shipId);
       if (filterIntel) {
         if (ship) {
           if (shipIntelStatus(ship, intelView, fogOfWarEnabled) === INTEL_UNSEEN) continue;
-        } else if (!nearAnyFriendlyShip(impact.pos, ships, viewerTeam, ENEMY_EFFECT_REVEAL_RADIUS_SQ)) {
+        } else if (
+          !nearAnyFriendlyShip(impact.pos, ships, viewerTeam, ENEMY_EFFECT_REVEAL_RADIUS_SQ)
+        ) {
           continue;
         }
       }
       const [x, y] = ship?.pos ?? impact.pos;
       const radius = ship ? shieldEnvelopeRadius(ship) : impact.shipRadius;
-      if (!discVisible(viewport, [x, y], radius * 1.5 + 20)) continue;
-      const alpha = impact.remainingDuration / 0.35;
+      if (!discVisible(viewport, [x, y], radius * 1.6 + 24)) continue;
+      const alpha = Math.max(0, Math.min(1, impact.remainingDuration / 0.35));
       const progress = 1 - alpha;
       const px = x + Math.cos(impact.impactAngle) * radius;
       const py = y + Math.sin(impact.impactAngle) * radius;
-      ctx.globalAlpha = alpha * 0.35;
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 3 + 12 / zoom;
+      const arcHalf = 0.38 + progress * 0.24;
+
+      // 1. Wide soft Fresnel envelope flare along the shield curve
+      ctx.globalAlpha = alpha * 0.32;
+      ctx.strokeStyle = "#0ea5e9";
+      ctx.lineWidth = 4 + 12 / zoom;
       ctx.beginPath();
-      ctx.arc(x, y, radius, impact.impactAngle - 0.42, impact.impactAngle + 0.42);
+      ctx.arc(x, y, radius, impact.impactAngle - arcHalf, impact.impactAngle + arcHalf);
       ctx.stroke();
-      drawGlowLine(ctx, [px, py], [px, py], "#38bdf8", Math.max(8, radius * 0.3));
+
+      // 2. Crisp bright cyan/white leading arc rim
+      ctx.globalAlpha = alpha * 0.95;
+      ctx.strokeStyle = "#a5f3fc";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(
+        x,
+        y,
+        radius,
+        impact.impactAngle - arcHalf * 0.78,
+        impact.impactAngle + arcHalf * 0.78,
+      );
+      ctx.stroke();
+
+      // 3. Localized radial energy bloom at impact point
+      drawGlowLine(ctx, [px, py], [px, py], "#38bdf8", Math.max(10, radius * 0.34));
+
+      // 4. Dual concentric expanding ripple rings
+      const outerRippleR = 4 + progress * Math.max(22, radius * 0.56);
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2 * (0.4 + 0.6 * alpha);
+      ctx.beginPath();
+      ctx.arc(px, py, outerRippleR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const innerRippleR = 2 + progress * Math.max(13, radius * 0.32);
       ctx.globalAlpha = alpha;
-      ctx.strokeStyle = "#67e8f9";
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#e0f2fe";
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(x, y, radius, impact.impactAngle - 0.42, impact.impactAngle + 0.42);
+      ctx.arc(px, py, innerRippleR, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(px, py, 3 + progress * Math.max(18, radius * 0.5), 0, Math.PI * 2);
-      ctx.stroke();
-      const glowRadius = Math.max(4, radius * 0.2);
-      if (impactSprite) {
-        ctx.drawImage(impactSprite, px - glowRadius, py - glowRadius, glowRadius * 2, glowRadius * 2);
-      } else {
-        ctx.fillStyle = "#a5f3fc";
+
+      // 5. Crisp 6-segment hex energy flash around impact core
+      if (alpha > 0.25) {
+        const hexR = Math.max(5, radius * 0.14) * (0.8 + progress * 0.9);
+        ctx.globalAlpha = (alpha - 0.2) * 0.75;
+        ctx.strokeStyle = "#cffafe";
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.arc(px, py, glowRadius, 0, Math.PI * 2);
+        for (let k = 0; k < 6; k++) {
+          const a = impact.impactAngle + (k / 6) * Math.PI * 2;
+          const hx = px + Math.cos(a) * hexR;
+          const hy = py + Math.sin(a) * hexR;
+          if (k === 0) ctx.moveTo(hx, hy);
+          else ctx.lineTo(hx, hy);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+
+      // 6. Hot white-cyan core sprite flash
+      const glowRadius = Math.max(5, radius * 0.24) * (0.6 + 0.55 * alpha);
+      ctx.globalAlpha = Math.min(1, alpha * 1.15);
+      if (impactSprite) {
+        ctx.drawImage(
+          impactSprite,
+          px - glowRadius,
+          py - glowRadius,
+          glowRadius * 2,
+          glowRadius * 2,
+        );
+      } else {
+        ctx.fillStyle = "#e0f2fe";
+        ctx.beginPath();
+        ctx.arc(px, py, glowRadius * 0.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
     ctx.restore();
+    shipByIdScratch.clear();
   }
 
   renderSparkBatch(ctx, effects.sparkParticles, viewport);

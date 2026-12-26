@@ -4,6 +4,7 @@ import { ARENA_HARD_PULL_RADIUS, ARENA_RADIUS } from "../engine/flightControl";
 import { isCapitalShip, shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import { type FighterWingVisual, WING_WAVE_DELAY } from "../engine/simulation";
 import type { IntelView, ShipState } from "../types/combat";
+import { radiationTileCanvas } from "./glowSprites";
 import type { TacticalPresentationState } from "./simulationPresenter";
 import { pitchVerticalScale } from "./tacticalCamera";
 import { strokeWithoutPitch, type Viewport } from "./viewport";
@@ -88,14 +89,7 @@ export function drawRadiationInterference(
 
   const width = viewport.maxX - viewport.minX;
   const height = viewport.maxY - viewport.minY;
-  const pixel = 1 / zoom;
-  const phase = time * 0.7;
-  const frame = Math.floor(phase);
-  const blend = (1 - Math.cos((phase - frame) * Math.PI)) / 2;
-  const random = (seed: number) => {
-    const value = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
-    return value - Math.floor(value);
-  };
+  const tile = radiationTileCanvas();
 
   ctx.save();
   ctx.beginPath();
@@ -104,31 +98,69 @@ export function drawRadiationInterference(
   ctx.arc(0, 0, safeRadius, 0, Math.PI * 2);
   ctx.clip("evenodd");
 
-  // Crossfade sparse sensor grain rather than replacing every hit at once.
-  ctx.fillStyle = "#c5ffda";
+  // Subtle green-amber ionizing haze across the hazard exterior
   const hardRadius = safeRadius + Math.max(1, ARENA_HARD_PULL_RADIUS - ARENA_RADIUS);
-  const bufferWidth = Math.max(1, hardRadius - safeRadius);
-  for (let layer = 0; layer < 2; layer++) {
-    const opacity = layer === 0 ? 1 - blend : blend;
-    for (let i = 0; i < 1000; i++) {
-      const seed = (frame + layer) * 4000 + i * 4;
-      const x = viewport.minX + random(seed) * width;
-      const y = viewport.minY + random(seed + 1) * height;
-      const radius = Math.hypot(x, y);
-      const depth = radius - safeRadius;
-      if (depth <= 0) continue;
-      const buffer = Math.min(1, depth / bufferWidth);
-      const deep = Math.min(1, Math.max(0, radius - hardRadius) / bufferWidth);
-      const smoothBuffer = buffer * buffer * (3 - 2 * buffer);
-      const smoothDeep = deep * deep * (3 - 2 * deep);
-      if (i >= 650 && deep === 0) continue;
-      const intensity = 0.35 * smoothBuffer + 0.65 * smoothDeep;
-      const hit = random(seed + 2);
-      ctx.globalAlpha = opacity * intensity * (i >= 650 ? smoothDeep : 1) * (0.06 + hit * 0.16);
-      const length = 1 + hit * 2 + smoothDeep * (0.5 + hit * 1.5);
-      ctx.fillRect(x, y, length * pixel, pixel);
+  ctx.fillStyle = "rgba(16, 48, 36, 0.22)";
+  ctx.fillRect(viewport.minX, viewport.minY, width, height);
+
+  if (tile) {
+    const pattern = ctx.createPattern(tile, "repeat");
+    if (pattern) {
+      const tileScale = Math.max(0.5, Math.min(2.5, 1 / Math.max(0.4, zoom)));
+      const stepA = 256 * tileScale;
+      const offsetAX = (((time * 28) % stepA) + stepA) % stepA;
+      const offsetAY = (((time * 13) % stepA) + stepA) % stepA;
+      const offsetBX = (((-time * 19 + 97) % stepA) + stepA) % stepA;
+      const offsetBY = (((time * 23 + 61) % stepA) + stepA) % stepA;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 2.1);
+
+      ctx.save();
+      ctx.globalAlpha = 0.55 + 0.2 * pulse;
+      ctx.translate(offsetAX, offsetAY);
+      ctx.scale(tileScale, tileScale);
+      ctx.fillStyle = pattern;
+      ctx.fillRect(
+        (viewport.minX - offsetAX) / tileScale,
+        (viewport.minY - offsetAY) / tileScale,
+        width / tileScale,
+        height / tileScale,
+      );
+      ctx.restore();
+
+      // Secondary counter-drifting layer for organic shimmer without per-pixel Math.sin
+      ctx.save();
+      ctx.globalAlpha = 0.35 + 0.2 * (1 - pulse);
+      ctx.translate(offsetBX, offsetBY);
+      ctx.scale(tileScale, tileScale);
+      ctx.fillStyle = pattern;
+      ctx.fillRect(
+        (viewport.minX - offsetBX) / tileScale,
+        (viewport.minY - offsetBY) / tileScale,
+        width / tileScale,
+        height / tileScale,
+      );
+      ctx.restore();
     }
   }
+
+  // Crisp pulsing inner hazard boundary arc
+  const edgePulse = 0.35 + 0.2 * Math.sin(time * 2.8);
+  ctx.strokeStyle = `rgba(134, 239, 172, ${edgePulse})`;
+  ctx.lineWidth = Math.max(1.5, 2.5 / zoom);
+  ctx.beginPath();
+  ctx.arc(0, 0, safeRadius + 1 / zoom, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (Math.hypot(furthestX, furthestY) > hardRadius) {
+    ctx.strokeStyle = `rgba(250, 204, 21, ${0.22 + 0.14 * Math.sin(time * 3.4)})`;
+    ctx.lineWidth = Math.max(1.2, 2 / zoom);
+    ctx.setLineDash([12 / zoom, 10 / zoom]);
+    ctx.beginPath();
+    ctx.arc(0, 0, hardRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   ctx.restore();
 }
 
