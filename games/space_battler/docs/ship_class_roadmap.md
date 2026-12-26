@@ -46,3 +46,22 @@ Closes the **~30× scale gap** between current strike craft (`mosquito` `5u`, `t
 
 - Distinct RPS counter-role verified in `npm run bench:rework` with dynamic back-and-forth pacing ("качелі") and zero timeouts.
 - Visuals follow [ship_visual_pipeline.md](./ship_visual_pipeline.md): concept sheet, `render_ship_preview.mjs` inspection, and green `hullMountValidator.ts`.
+
+## 3-Tier Missile / Torpedo System (`weaponType: "missile"`)
+
+No new `weaponType` is introduced; all three tiers are parameterized on `WeaponDefinition` with deterministic fallbacks to legacy `isHeavyTorpedo(p)` behavior when optional fields are omitted.
+
+| Tier | Typical Carrier | Speed / Accel Profile | Turn Rate | `hitRadius` / PD Profile |
+|---|---|---|---|---|
+| **Light Missile** | Corvette, Frigate, Interceptor | Fast launch, short boost to high `missileMaxSpeed` | High (`missileTurnRate` > `2.5 rad/s`) | Small casing; agile, lower HP, susceptible to dispersion & rotary PD |
+| **Medium Bomber Torpedo** | `torpedo_bomber` | Moderate launch, sustained `missileAccel` ramp | Medium (`~1.2–2.0 rad/s`) | Medium casing; balanced durability vs. flak & rotary intercept |
+| **Heavy Siege Torpedo** | Capital / Siege Frigate | Slow launch, long heavy `missileAccel` burn | Low (`~0.8 rad/s` or explicit override) | Large casing; high HP, no flak dispersion cap, honest larger intercept radius |
+
+### New Optional `WeaponDefinition` Fields (`src/types/combat.ts`)
+
+| Field | Type | Behavior |
+|---|---|---|
+| `missileAccel` | `number?` | Linear acceleration (`u/s²`) applied each step while flying when `> 0`. |
+| `missileMaxSpeed` | `number?` | Speed cap (`u/s`) for `missileAccel` (defaults to current speed if omitted). |
+| `missileTurnRate` | `number?` | Turn rate override (`rad/s`) replacing hardcoded `0.8` (heavy) / `2.5` (light). |
+| `hitRadius` | `number?` | Physical projectile radius added to PD/rotary/flak intercept radius checks (defaults to `0`). |

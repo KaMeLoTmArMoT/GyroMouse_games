@@ -51,6 +51,10 @@ export interface WeaponDefinition {
   cooldown: number;
   range: number;
   projectileSpeed: number; // 0 = hitscan
+  missileAccel?: number; // u/s² linear acceleration while flying.
+  missileMaxSpeed?: number; // u/s speed cap when missileAccel is set.
+  missileTurnRate?: number; // rad/s override replacing hardcoded 0.8/2.5 turn rate.
+  hitRadius?: number; // Projectile collision radius for honest PD/rotary/flak interception.
   fuelDuration?: number; // Guided projectile burn limit in seconds; expires when exhausted.
   projectileHp?: number; // Shared casing durability for interceptable projectiles.
   trackingSpeed: number; // rad/s

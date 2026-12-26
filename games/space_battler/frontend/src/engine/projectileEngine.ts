@@ -388,7 +388,7 @@ export class ProjectileEngine {
           const desiredAngle =
             toTarget && distance > 10 ? Math.atan2(toTarget[1], toTarget[0]) : currentAngle;
           const heavy = isHeavyTorpedo(p);
-          const turnRate = (heavy ? 0.8 : 2.5) * (jammed ? 0.7 : 1);
+          const turnRate = (p.weapon?.missileTurnRate ?? (heavy ? 0.8 : 2.5)) * (jammed ? 0.7 : 1);
           const avoidance = mapObstacles
             ? guidedObstacleAvoidanceAngle(
                 p.pos,
@@ -409,6 +409,20 @@ export class ProjectileEngine {
             const turn = clamp(angleDiff, -maxTurn, maxTurn);
             const newAngle = currentAngle + turn;
             p.velocity = [Math.cos(newAngle) * curSpeed, Math.sin(newAngle) * curSpeed];
+          }
+        }
+      }
+      if (p.weaponType === "missile") {
+        const accel = p.weapon?.missileAccel;
+        if (accel && accel > 0) {
+          const curSpeed = Math.hypot(p.velocity[0], p.velocity[1]);
+          if (curSpeed > 0) {
+            const maxSpeed = p.weapon?.missileMaxSpeed ?? curSpeed;
+            const nextSpeed = Math.min(maxSpeed, curSpeed + accel * step);
+            if (nextSpeed !== curSpeed) {
+              const scale = nextSpeed / curSpeed;
+              p.velocity = [p.velocity[0] * scale, p.velocity[1] * scale];
+            }
           }
         }
       }
@@ -610,7 +624,8 @@ export class ProjectileEngine {
             continue;
           const old = starts.get(missile.id) ?? missile.pos;
           const finish = vecAdd(old, vecScale(missile.velocity, Math.min(step, missile.lifetime)));
-          const t = sweptHit(vecSub(start, old), vecSub(end, finish), flak?.triggerRadius ?? 5);
+          const hitRadius = (flak?.triggerRadius ?? 5) + (missile.weapon?.hitRadius ?? 0);
+          const t = sweptHit(vecSub(start, old), vecSub(end, finish), hitRadius);
           if (t !== null && t < first) {
             first = t;
             victim = null;
@@ -796,7 +811,7 @@ export class ProjectileEngine {
       const old = starts.get(other.id) ?? other.pos;
       const dx = flak.pos[0] - (old[0] + other.velocity[0] * elapsed);
       const dy = flak.pos[1] - (old[1] + other.velocity[1] * elapsed);
-      const radius = profile.blastRadius;
+      const radius = profile.blastRadius + (other.weapon?.hitRadius ?? 0);
       if (dx > radius || dx < -radius || dy > radius || dy < -radius) continue;
       if (Math.sqrt(dx * dx + dy * dy) <= radius) {
         if (!isHeavyTorpedo(other)) {
