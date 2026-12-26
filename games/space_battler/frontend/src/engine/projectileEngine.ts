@@ -141,11 +141,13 @@ export class ProjectileEngine {
   private gridBuilt = false;
   private gridWidth = 0;
   private gridOrigin = 0;
+  private gridAllBinaryTeams = true;
   private gridHeads = new Int32Array(0);
+  private gridHeadsByTeam: [Int32Array, Int32Array] = [new Int32Array(0), new Int32Array(0)];
   private gridNext = new Int32Array(256);
+  private gridNodeShip = new Int32Array(256);
   private gridCandidates = new Uint32Array(8);
   private gridWordCount = 0;
-  private maxShipExtent = 0;
   private hitFirst = Infinity;
 
   // Missile spatial grid scratch storage (rebuilt lazily per tick when needed).
@@ -168,38 +170,116 @@ export class ProjectileEngine {
     );
   }
 
+  private growGridNodes(): void {
+    const nextCap = Math.max(256, this.gridNext.length * 2);
+    const next = new Int32Array(nextCap);
+    next.set(this.gridNext);
+    this.gridNext = next;
+    const nodeShip = new Int32Array(nextCap);
+    nodeShip.set(this.gridNodeShip);
+    this.gridNodeShip = nodeShip;
+  }
+
   private ensureGrid(aliveShips: ShipState[], shipSweeps: Float64Array): void {
     if (this.gridBuilt) return;
     this.gridBuilt = true;
     const shipCount = aliveShips.length;
     const origin = ARENA_RADIUS;
     const width = Math.max(1, Math.ceil((2 * origin) / SPATIAL_CELL_SIZE));
+    const cellCount = width * width;
     if (width !== this.gridWidth) {
       this.gridWidth = width;
-      this.gridHeads = new Int32Array(width * width);
+      this.gridHeads = new Int32Array(cellCount);
+      this.gridHeadsByTeam = [new Int32Array(cellCount), new Int32Array(cellCount)];
+    } else if (this.gridHeadsByTeam[0].length !== cellCount) {
+      this.gridHeadsByTeam = [new Int32Array(cellCount), new Int32Array(cellCount)];
     }
     this.gridOrigin = origin;
+    this.gridWordCount = Math.ceil(shipCount / 32);
+    if (this.gridWordCount > this.gridCandidates.length) {
+      this.gridCandidates = new Uint32Array(Math.max(this.gridWordCount, this.gridCandidates.length * 2));
+    }
     if (shipCount > this.gridNext.length) {
       const capacity = Math.max(shipCount, this.gridNext.length * 2);
       this.gridNext = new Int32Array(capacity);
-      this.gridCandidates = new Uint32Array(Math.ceil(capacity / 32));
+      this.gridNodeShip = new Int32Array(capacity);
     }
-    this.gridWordCount = Math.ceil(shipCount / 32);
-    this.gridHeads.fill(-1);
-    let maxExtent = 0;
+
+    let allBinaryTeams = true;
+    for (let i = 0; i < shipCount; i++) {
+      const team = aliveShips[i].team;
+      if (team !== 0 && team !== 1) {
+        allBinaryTeams = false;
+        break;
+      }
+    }
+    this.gridAllBinaryTeams = allBinaryTeams;
+    if (allBinaryTeams) {
+      this.gridHeadsByTeam[0].fill(-1);
+      this.gridHeadsByTeam[1].fill(-1);
+    } else {
+      this.gridHeads.fill(-1);
+    }
+
+    let nodeCount = 0;
     for (let i = 0; i < shipCount; i++) {
       const ship = aliveShips[i];
-      const cell = this.gridCell(ship.pos[1]) * width + this.gridCell(ship.pos[0]);
-      this.gridNext[i] = this.gridHeads[cell];
-      this.gridHeads[cell] = i;
       const offset = i * 5;
-      const moveX = Math.abs(shipSweeps[offset + 2]);
-      const moveY = Math.abs(shipSweeps[offset + 3]);
-      const extent =
-        Math.max(shieldEnvelopeRadius(ship), ship.size) + (moveX > moveY ? moveX : moveY);
-      if (extent > maxExtent) maxExtent = extent;
+      const ox = shipSweeps[offset];
+      const oy = shipSweeps[offset + 1];
+      const ex = ox + shipSweeps[offset + 2];
+      const ey = oy + shipSweeps[offset + 3];
+      const radius = Math.max(shieldEnvelopeRadius(ship), ship.size);
+      const minX = this.gridCell((ox < ex ? ox : ex) - radius);
+      const maxX = this.gridCell((ox > ex ? ox : ex) + radius);
+      const minY = this.gridCell((oy < ey ? oy : ey) - radius);
+      const maxY = this.gridCell((oy > ey ? oy : ey) + radius);
+      const heads = allBinaryTeams ? this.gridHeadsByTeam[ship.team] : this.gridHeads;
+      for (let y = minY; y <= maxY; y++) {
+        const rowOffset = y * width;
+        for (let x = minX; x <= maxX; x++) {
+          if (nodeCount >= this.gridNext.length) this.growGridNodes();
+          const cell = rowOffset + x;
+          this.gridNodeShip[nodeCount] = i;
+          this.gridNext[nodeCount] = heads[cell];
+          heads[cell] = nodeCount;
+          nodeCount++;
+        }
+      }
     }
-    this.maxShipExtent = maxExtent;
+  }
+
+  private queryShipCandidates(
+    minWorldX: number,
+    maxWorldX: number,
+    minWorldY: number,
+    maxWorldY: number,
+    ownerTeam: number,
+  ): void {
+    const minX = this.gridCell(minWorldX);
+    const maxX = this.gridCell(maxWorldX);
+    const minY = this.gridCell(minWorldY);
+    const maxY = this.gridCell(maxWorldY);
+    const candidates = this.gridCandidates;
+    candidates.fill(0, 0, this.gridWordCount);
+    const width = this.gridWidth;
+    const heads =
+      this.gridAllBinaryTeams && (ownerTeam === 0 || ownerTeam === 1)
+        ? this.gridHeadsByTeam[ownerTeam ^ 1]
+        : this.gridHeads;
+    const next = this.gridNext;
+    const nodeShip = this.gridNodeShip;
+    const opCounters = this.opCounters;
+    for (let y = minY; y <= maxY; y++) {
+      const rowOffset = y * width;
+      for (let x = minX; x <= maxX; x++) {
+        if (opCounters) opCounters.gridCellsScanned++;
+        for (let node = heads[rowOffset + x]; node !== -1; node = next[node]) {
+          const idx = nodeShip[node];
+          candidates[idx >>> 5] |= 1 << (idx & 31);
+        }
+      }
+    }
   }
 
   private ensureMissileGrid(activeMissiles: ProjectileState[], dt: number): void {
@@ -292,6 +372,11 @@ export class ProjectileEngine {
 
     const width = this.gridWidth;
     const origin = this.gridOrigin;
+    const heads =
+      this.gridAllBinaryTeams && (p.ownerTeam === 0 || p.ownerTeam === 1)
+        ? this.gridHeadsByTeam[p.ownerTeam ^ 1]
+        : this.gridHeads;
+    const nodeShip = this.gridNodeShip;
     const cx = this.gridCell(mx);
     const cy = this.gridCell(my);
     const maxRing = Math.max(cx, width - 1 - cx, cy, width - 1 - cy);
@@ -320,7 +405,7 @@ export class ProjectileEngine {
         for (let x = xStart; x <= xEnd; x++) {
           if (r > 0 && !onYEdge && x !== cx - r && x !== cx + r) continue;
           if (this.opCounters) this.opCounters.gridCellsScanned++;
-          const head = this.gridHeads[rowOffset + x];
+          const head = heads[rowOffset + x];
           if (head === -1) continue;
 
           const cellMinX = x === 0 ? -Infinity : x * SPATIAL_CELL_SIZE - origin;
@@ -343,7 +428,8 @@ export class ProjectileEngine {
             ((n2y >= 0 ? cellMaxY : cellMinY) - my) * n2y;
           if (maxN2 < -1e-6) continue;
 
-          for (let idx = head; idx !== -1; idx = this.gridNext[idx]) {
+          for (let node = head; node !== -1; node = this.gridNext[node]) {
+            const idx = nodeShip[node];
             const candidate = aliveShips[idx];
             if (!candidate.isAlive || candidate.isDebris || candidate.team === p.ownerTeam)
               continue;
@@ -840,25 +926,16 @@ export class ProjectileEngine {
     const ratio = elapsed / dt;
     if (aliveShips.length > 0) {
       this.ensureGrid(aliveShips, shipSweeps);
-      const queryRadius = profile.blastRadius + this.maxShipExtent;
-      const minX = this.gridCell(flak.pos[0] - queryRadius);
-      const maxX = this.gridCell(flak.pos[0] + queryRadius);
-      const minY = this.gridCell(flak.pos[1] - queryRadius);
-      const maxY = this.gridCell(flak.pos[1] + queryRadius);
+      const queryRadius = profile.blastRadius;
+      this.queryShipCandidates(
+        flak.pos[0] - queryRadius,
+        flak.pos[0] + queryRadius,
+        flak.pos[1] - queryRadius,
+        flak.pos[1] + queryRadius,
+        flak.ownerTeam,
+      );
       const candidates = this.gridCandidates;
       const wordCount = this.gridWordCount;
-      candidates.fill(0, 0, wordCount);
-      const width = this.gridWidth;
-      const opCounters = this.opCounters;
-      for (let y = minY; y <= maxY; y++) {
-        const rowOffset = y * width;
-        for (let x = minX; x <= maxX; x++) {
-          if (opCounters) opCounters.gridCellsScanned++;
-          for (let idx = this.gridHeads[rowOffset + x]; idx !== -1; idx = this.gridNext[idx]) {
-            candidates[idx >>> 5] |= 1 << (idx & 31);
-          }
-        }
-      }
       const hits: { index: number; ship: ShipState; distSq: number; falloff: number }[] = [];
       for (let word = 0; word < wordCount; word++) {
         let bits = candidates[word];
@@ -1023,26 +1100,15 @@ export class ProjectileEngine {
     }
 
     this.ensureGrid(aliveShips, shipSweeps);
-    const pad = trigger + this.maxShipExtent;
-    const minX = this.gridCell((sx < ex ? sx : ex) - pad);
-    const maxX = this.gridCell((sx > ex ? sx : ex) + pad);
-    const minY = this.gridCell((sy < ey ? sy : ey) - pad);
-    const maxY = this.gridCell((sy > ey ? sy : ey) + pad);
+    this.queryShipCandidates(
+      (sx < ex ? sx : ex) - trigger,
+      (sx > ex ? sx : ex) + trigger,
+      (sy < ey ? sy : ey) - trigger,
+      (sy > ey ? sy : ey) + trigger,
+      team,
+    );
     const candidates = this.gridCandidates;
     const wordCount = this.gridWordCount;
-    candidates.fill(0, 0, wordCount);
-    const width = this.gridWidth;
-    const heads = this.gridHeads;
-    const next = this.gridNext;
-    for (let y = minY; y <= maxY; y++) {
-      const rowOffset = y * width;
-      for (let x = minX; x <= maxX; x++) {
-        if (opCounters) opCounters.gridCellsScanned++;
-        for (let idx = heads[rowOffset + x]; idx !== -1; idx = next[idx]) {
-          candidates[idx >>> 5] |= 1 << (idx & 31);
-        }
-      }
-    }
 
     for (let word = 0; word < wordCount; word++) {
       let bits = candidates[word];
@@ -1102,29 +1168,16 @@ export class ProjectileEngine {
     const hits: Array<{ index: number; t: number }> = [];
     if (aliveShips.length === 0) return hits;
     this.ensureGrid(aliveShips, shipSweeps);
-    const minSegX = Math.min(start[0], end[0]);
-    const maxSegX = Math.max(start[0], end[0]);
-    const minSegY = Math.min(start[1], end[1]);
-    const maxSegY = Math.max(start[1], end[1]);
-    const pad = this.maxShipExtent;
-    const minX = this.gridCell(minSegX - pad);
-    const maxX = this.gridCell(maxSegX + pad);
-    const minY = this.gridCell(minSegY - pad);
-    const maxY = this.gridCell(maxSegY + pad);
+    this.queryShipCandidates(
+      Math.min(start[0], end[0]),
+      Math.max(start[0], end[0]),
+      Math.min(start[1], end[1]),
+      Math.max(start[1], end[1]),
+      ownerTeam,
+    );
     const candidates = this.gridCandidates;
     const wordCount = this.gridWordCount;
-    candidates.fill(0, 0, wordCount);
-    const width = this.gridWidth;
     const opCounters = this.opCounters;
-    for (let y = minY; y <= maxY; y++) {
-      const rowOffset = y * width;
-      for (let x = minX; x <= maxX; x++) {
-        if (opCounters) opCounters.gridCellsScanned++;
-        for (let idx = this.gridHeads[rowOffset + x]; idx !== -1; idx = this.gridNext[idx]) {
-          candidates[idx >>> 5] |= 1 << (idx & 31);
-        }
-      }
-    }
     const piercedIds = meta.piercedIds;
     const sx = start[0];
     const sy = start[1];
@@ -1207,25 +1260,9 @@ export class ProjectileEngine {
     const cy = center[1];
     if (shipSweeps) {
       this.ensureGrid(aliveShips, shipSweeps);
-      const queryRadius = radius + this.maxShipExtent;
-      const minX = this.gridCell(cx - queryRadius);
-      const maxX = this.gridCell(cx + queryRadius);
-      const minY = this.gridCell(cy - queryRadius);
-      const maxY = this.gridCell(cy + queryRadius);
+      this.queryShipCandidates(cx - radius, cx + radius, cy - radius, cy + radius, ownerTeam);
       const candidates = this.gridCandidates;
       const wordCount = this.gridWordCount;
-      candidates.fill(0, 0, wordCount);
-      const width = this.gridWidth;
-      const opCounters = this.opCounters;
-      for (let y = minY; y <= maxY; y++) {
-        const rowOffset = y * width;
-        for (let x = minX; x <= maxX; x++) {
-          if (opCounters) opCounters.gridCellsScanned++;
-          for (let idx = this.gridHeads[rowOffset + x]; idx !== -1; idx = this.gridNext[idx]) {
-            candidates[idx >>> 5] |= 1 << (idx & 31);
-          }
-        }
-      }
       for (let word = 0; word < wordCount; word++) {
         let bits = candidates[word];
         const base = word << 5;

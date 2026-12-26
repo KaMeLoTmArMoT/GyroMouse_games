@@ -306,10 +306,33 @@ interface CachedShipTurretProfile {
   hullClass: ShipState["hullClass"];
   spinalOrBeamEntries: readonly SpinalOrBeamTurretEntry[];
   hasPointDefense: boolean;
+  maxPdRange: number;
 }
 
 const EMPTY_SPINAL_OR_BEAM_ENTRIES: readonly SpinalOrBeamTurretEntry[] = [];
 const shipTurretProfileCache = new WeakMap<ShipState, CachedShipTurretProfile>();
+
+export function getShipMaxPdRange(ship: ShipState): number {
+  const turrets = ship.turrets;
+  const cached = shipTurretProfileCache.get(ship);
+  if (
+    cached &&
+    cached.turretsRef === turrets &&
+    cached.turretCount === turrets.length &&
+    cached.hullClass === ship.hullClass
+  ) {
+    return cached.maxPdRange;
+  }
+  let maxPdRange = 0;
+  for (let t = 0; t < turrets.length; t++) {
+    const turret = turrets[t];
+    if (turret.weapon.weaponType === "point_defense") {
+      const range = turret.weapon.range + 80;
+      if (range > maxPdRange) maxPdRange = range;
+    }
+  }
+  return maxPdRange;
+}
 
 export class NavigationContext {
   readonly ewByTeam: readonly [ShipState[], ShipState[]] = [[], []];
@@ -614,6 +637,7 @@ export class NavigationContext {
         const isBeamHull = ship.hullClass === "cruiser" || ship.hullClass === "battleship";
         let entries: SpinalOrBeamTurretEntry[] | null = null;
         let hasPointDefense = false;
+        let maxPdRange = 0;
         for (let t = 0; t < turrets.length; t++) {
           const turret = turrets[t];
           const isSpinal = Boolean(turret.isSpinalGimbal);
@@ -635,8 +659,10 @@ export class NavigationContext {
               range: turret.weapon.range,
             });
           }
-          if (!hasPointDefense && turret.weapon.weaponType === "point_defense") {
+          if (turret.weapon.weaponType === "point_defense") {
             hasPointDefense = true;
+            const range = turret.weapon.range + 80;
+            if (range > maxPdRange) maxPdRange = range;
           }
         }
         profile = {
@@ -645,6 +671,7 @@ export class NavigationContext {
           hullClass: ship.hullClass,
           spinalOrBeamEntries: entries ?? EMPTY_SPINAL_OR_BEAM_ENTRIES,
           hasPointDefense,
+          maxPdRange,
         };
         shipTurretProfileCache.set(ship, profile);
       }

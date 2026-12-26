@@ -180,22 +180,13 @@ export function calculateSeparation(
   const grid = preparedGrid?.ships === ships ? preparedGrid : undefined;
   if (grid) {
     const shipIndex = grid.shipIndexByShip.get(ship) ?? -1;
-    let hasHeavyPeer = false;
     const shipCount = ships.length;
     const hullFlags = grid.hullFlags;
-    if (capital) {
-      for (let i = 0; i < shipCount; i++) {
-        if (
-          ships[i].isAlive &&
-          i !== shipIndex &&
-          (shipIndex !== -1 || ships[i].id !== ship.id) &&
-          !(hullFlags[i] & GRID_FLAG_STRIKE_CRAFT)
-        ) {
-          hasHeavyPeer = true;
-          break;
-        }
-      }
-    }
+    const hasHeavyPeer =
+      capital &&
+      (ship.isAlive && shipIndex !== -1
+        ? grid.aliveNonStrikeCraftCount > 1
+        : grid.aliveNonStrikeCraftCount > 0);
     const shipTeam = ship.team;
     const isStrike = hullClass === "strike_craft";
     const isCorvette = hullClass === "corvette";
@@ -216,7 +207,11 @@ export function calculateSeparation(
     const actRadius = grid.activeRadius;
     const shipSize = grid.shipSize;
     const teamCode = grid.teamCode;
-    grid.query(ship);
+    if (hasHeavyPeer) {
+      grid.queryNonStrikeSeparation(ship);
+    } else {
+      grid.query(ship);
+    }
     if (isStrike) {
       let kept = 0;
       let maxDistSq = -1;
