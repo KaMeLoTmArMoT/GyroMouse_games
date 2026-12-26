@@ -273,3 +273,25 @@ Changes: `MOSQUITO_PLASMA` set to `projectileSpeed: 1300`, `damage: 20`, `armorM
   - Solo-mosquito vs Alien remains long/one-sided (`alien_vs_100_mosquitoes` `231.5s`, `90.8%` SH; `alien_vs_200_mosquitoes` `280.9s`, `27.5%` SH).
   - `giant_vs_20_bombers` still favors Giant (`126.7s`, `69.8/82.5/100.0%`).
   - `mixed_strike_vs_mixed_strike` went `1B/4R` on the 5 default seeds (Red won 4/5).
+
+## Bomber Torpedo & Corvette PD/Maneuverability Tuning
+
+Targeted pass in `reworkProfiles.ts` (no Giant or Mosquito stat changes; costs unchanged):
+- `BOMBER_TORPEDO`: `damage: 1200 → 900`, `cooldown: 3.2 → 3.9`, `projectileHp: 205 → 145`
+- Human Corvette (`T0`): `maxSpeed: 215 → 228`, `turnRate: 1.45 → 1.7`, `maxLateralG: 520 → 620`; `HUMAN_CORVETTE_PD`: `cd: 0.26 → 0.22`, `range: 1150 → 1250`, `missileDamage: 32 → 44`
+- Alien Corvette (`T1`): `maxSpeed: 245 → 258`, `turnRate: 1.75 → 2.0`, `maxLateralG: 600 → 700`; `ALIEN_CORVETTE_PD`: `cd: 0.28 → 0.24`, `range: 1200 → 1300`, `missileDamage: 28 → 38`
+
+`reworkSliceBench --seeds 1,7,19,42,99 --jobs 4` (before → after):
+
+| Preset | Before (`T0/T1`) | After (`T0/T1`) | Time (after) | Atk Left / Doubt% |
+|---|---|---|---|---|
+| `corvettes_vs_16_bombers` | `0/5` (`10.9–13.6s`, `15–16/16`) | **`2/3`** | `18.8–133.4s` | `0–13/16`, Doubt `33%` |
+| `corvettes_vs_80_mosquitoes` | `0/5` (`65.2–76.3s`, `49–65/80`) | `0/5` | `71.3–86.8s` | `31–53/80`, Doubt `75%` |
+| `corvette_vs_corvette` | `4/1` (`69.4–96.5s`, Doubt `75%`) | `5/0` | `68.5–76.8s` | `0/6`, Doubt `72%` |
+| `giant_escort_vs_mixed_strike` | `1/4` (`29.9–82.5s`) | `5/0` | `103.6–220.4s` | `0/158`, HU `75–100%` |
+| `giant_vs_20_bombers` | `2/3` | `5/0` | `44.2–189.0s` | `0/20`, HU `91.6–100%` |
+| `alien_vs_20_bombers` | `3/2` | `5/0` | `42.9–156.0s` | `0/20`, HU `100%` |
+| `giant_vs_mixed_strike` | `4/1` | `5/0` | `60.8–91.7s` | `0/102`, HU `93–100%` |
+| `alien_vs_mixed_strike` | `3/2` | `5/0` | `204.7–278.3s` | `0/102`, HU `100%` |
+
+Rollup: Human Giant Defending `6W/4L → 10W/0L`, Alien Giant Defending `6W/4L → 10W/0L`. Note: Bomber cost (`180`) still looks low vs Corvette (`750`) given 16B still beat 4C `3/5` times.
