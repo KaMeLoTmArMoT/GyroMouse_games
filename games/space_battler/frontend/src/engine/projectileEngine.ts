@@ -17,7 +17,7 @@ import { WasmHotLoops } from "./wasmHotLoops";
 
 const COS_30 = Math.cos(Math.PI / 6);
 const SIN_30 = 0.5;
-const MISSILE_SEEKER_RANGE = 450;
+const MISSILE_SEEKER_RANGE = 1200;
 const MISSILE_SEEKER_RANGE_SQ = MISSILE_SEEKER_RANGE * MISSILE_SEEKER_RANGE;
 const MISSILE_SEEKER_HALF_CONE = Math.PI / 4;
 const MAX_FLAK_SHIP_TARGETS = 3;

@@ -9,7 +9,7 @@ export const INTEL_GHOST = 1 as const;
 export const INTEL_SPOTTED = 2 as const;
 export type IntelStatus = typeof INTEL_UNSEEN | typeof INTEL_GHOST | typeof INTEL_SPOTTED;
 
-const UNGUIDED_PROJECTILE_REVEAL_RADIUS_SQ = 900 * 900;
+const UNGUIDED_PROJECTILE_REVEAL_RADIUS_SQ = 1800 * 1800;
 
 export function shipIntelStatus(
   ship: Pick<ShipState, "team" | "intelBlueStatus" | "intelRedStatus">,
@@ -515,8 +515,9 @@ export class TeamIntel {
     if (isInAlliedEwAura(ship, this.lastNavContext)) {
       let h = ((slot + 1) * 2654435761) ^ (tick * 2246822519);
       h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
-      ghostX += (((h & 0xffff) / 0xffff) * 2 - 1) * EW_GHOST_OFFSET;
-      ghostY += ((((h >>> 16) & 0xffff) / 0xffff) * 2 - 1) * EW_GHOST_OFFSET;
+      const ghostOffset = Math.max(EW_GHOST_OFFSET, ship.size * 0.6);
+      ghostX += (((h & 0xffff) / 0xffff) * 2 - 1) * ghostOffset;
+      ghostY += ((((h >>> 16) & 0xffff) / 0xffff) * 2 - 1) * ghostOffset;
     }
     store.lastX[slot] = ghostX;
     store.lastY[slot] = ghostY;

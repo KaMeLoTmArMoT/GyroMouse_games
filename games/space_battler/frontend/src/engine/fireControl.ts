@@ -667,16 +667,17 @@ function scoreMissileThreat(
     if (t < 0 || t > missile.lifetime) continue;
     const closestX = rx + vx * t;
     const closestY = ry + vy * t;
-    const hitRadius = defended.size + 80;
+    const hitRadius = defended.size + Math.max(80, defended.size * 0.25);
     if (closestX * closestX + closestY * closestY < hitRadius * hitRadius) {
       arrival = Math.min(arrival, t);
+      const urgentRadius = defended.size + 300;
       if (
         isHeavyTorpedo(missile) &&
         (defended.hullClass === "carrier" ||
           defended.hullClass === "battleship" ||
           defended.hullClass === "dreadnought" ||
           defended.hullClass === "cruiser") &&
-        rx * rx + ry * ry < 90000
+        rx * rx + ry * ry < urgentRadius * urgentRadius
       )
         urgentTorpedo = true;
     }

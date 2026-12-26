@@ -772,13 +772,14 @@ describe("defensive target priority matrix", () => {
     expect(acquire()?.target).toBe(fighter);
   });
 
-  it("makes rotary prioritize a capital-bound torpedo strictly inside 300u, then ingress, then light missiles", () => {
+  it("makes rotary prioritize a capital-bound torpedo strictly inside defended.size + 300u, then ingress, then light missiles", () => {
     const rotary = defense("rotary");
     const capital = pdShip("battleship");
     rotary.flagshipId = capital.id;
     const fighter = pdShip("strike_craft", 1, [150, 50]);
     fighter.velocity = [-100, 0];
-    const heavy = pdMissile("heavy", [299, 0]);
+    const urgentBoundary = capital.size + 300;
+    const heavy = pdMissile("heavy", [urgentBoundary - 1, 0]);
     const light = pdMissile("light", [100, 0], false);
     const mount = rotary.turrets[0];
     mount.currentTargetId = fighter.id;
@@ -786,7 +787,7 @@ describe("defensive target priority matrix", () => {
     const acquire = () =>
       acquireMountTarget(rotary, mount, fighter, [rotary, capital, fighter], [heavy, light]);
     expect(acquire()?.target).toBe(heavy);
-    heavy.pos = [300, 0];
+    heavy.pos = [urgentBoundary, 0];
     expect(acquire()?.target).toBe(fighter);
     fighter.velocity = [100, 0];
     expect(acquire()?.target).toBe(light);
