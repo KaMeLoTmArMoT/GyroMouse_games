@@ -3,6 +3,7 @@ import { ARENA_RADIUS } from "./arenaBoundary";
 import {
   createAlienNoseSniperGiant,
   createCorvette,
+  createCruiser,
   createFrigate,
   createHumanBroadsideGiant,
   createMosquito,
@@ -19,6 +20,9 @@ export const REWORK_PRESETS = [
   "alien_vs_200_mosquitoes",
   "alien_vs_20_bombers",
   "alien_vs_mixed_strike",
+  "cruiser_vs_cruiser",
+  "cruisers_vs_frigates",
+  "fleet_line_battle",
   "frigate_vs_frigate",
   "frigates_vs_corvettes",
   "giant_frigate_vs_giant_frigate",
@@ -407,6 +411,48 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
       const ships: ShipState[] = [createAlienNoseSniperGiant(0, [0, 0], 0, "alien_giant_0")];
       spawnMixedStrike(ships, 1, 90, 22, rng);
       return ships;
+    }
+
+    case "cruiser_vs_cruiser": {
+      return [
+        createCruiser(0, [-1900, -340], 0, "cruiser_0_0"),
+        createCruiser(0, [-1900, 340], 0, "cruiser_0_1"),
+        createCruiser(1, [1900, -340], Math.PI, "cruiser_1_0"),
+        createCruiser(1, [1900, 340], Math.PI, "cruiser_1_1"),
+      ];
+    }
+
+    case "cruisers_vs_frigates": {
+      const ships: ShipState[] = [
+        createCruiser(0, [-1850, -320], 0, "cruiser_0_0"),
+        createCruiser(0, [-1850, 320], 0, "cruiser_0_1"),
+      ];
+      for (let i = 0; i < 5; i++) {
+        const y = (i - 2) * 280;
+        ships.push(createFrigate(1, [1850 + (i % 2) * 220, y], Math.PI, `frigate_1_${i}`));
+      }
+      return ships;
+    }
+
+    case "fleet_line_battle": {
+      return [
+        // Team 0 (Human): Giant forward, escorts abreast/slightly behind
+        createHumanBroadsideGiant(0, [-2400, 0], 0, "human_giant_0"),
+        createCruiser(0, [-2550, -760], 0, "cruiser_0_0"),
+        createFrigate(0, [-2620, 680], 0, "frigate_0_0"),
+        createFrigate(0, [-2680, -1240], 0, "frigate_0_1"),
+        createCorvette(0, [-2520, -480], 0, "corvette_0_0"),
+        createCorvette(0, [-2520, 480], 0, "corvette_0_1"),
+        createCorvette(0, [-2760, 0], 0, "corvette_0_2"),
+        // Team 1 (Alien): Mirrored squadron, escorts abreast/slightly behind
+        createAlienNoseSniperGiant(1, [2400, 0], Math.PI, "alien_giant_0"),
+        createCruiser(1, [2550, -760], Math.PI, "cruiser_1_0"),
+        createFrigate(1, [2620, 680], Math.PI, "frigate_1_0"),
+        createFrigate(1, [2680, -1240], Math.PI, "frigate_1_1"),
+        createCorvette(1, [2520, -480], Math.PI, "corvette_1_0"),
+        createCorvette(1, [2520, 480], Math.PI, "corvette_1_1"),
+        createCorvette(1, [2760, 0], Math.PI, "corvette_1_2"),
+      ];
     }
 
     case "frigate_vs_frigate": {

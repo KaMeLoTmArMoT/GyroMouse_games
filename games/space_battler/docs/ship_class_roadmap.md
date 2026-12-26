@@ -12,6 +12,8 @@ Closes the **~30× scale gap** between current strike craft (`mosquito` `5u`, `t
 | `corvette` (Alien Strike Corvette) | `30` | `1100 / 1050 / 1650` | `258` | `2.0` / `700` | `1550` (`Strike Pulse Cannon`), `1050` (`Wing Pulse PD` ×2) |
 | `frigate` (Human Siege Frigate) | `78` | `2800 / 4200 / 5800` | `128` | `0.85` / `240` | `1950` (`Frigate Twin Railgun`), `2900` (`Siege Torpedo` ×2), `1250` (`Frigate Flak PD` ×2) |
 | `frigate` (Alien Void Destroyer) | `74` | `3400 / 3700 / 5450` | `142` | `0.98` / `275` | `2200` (`Frigate Spinal Lance`), `3000` (`Void Torpedo` ×2), `1250` (`Frigate Pulse PD` ×2) |
+| `cruiser` (Human Line Cruiser) | `160` | `8800 / 14500 / 18000` | `82` | `0.55` / `140` | `2700` (`Cruiser Heavy Twin Railgun` ×2), `2900` (`Siege Torpedo` ×2), `1380` (`Cruiser Flak PD` ×4) |
+| `cruiser` (Alien Siege Cruiser) | `152` | `12500 / 15500 / 19500` | `90` | `0.62` / `160` | `2800` (`Cruiser Spinal Lance`), `2600` (`Cruiser Heavy Plasma Battery` ×2), `3000` (`Void Torpedo` ×2), `1380` (`Cruiser Pulse PD` ×2) |
 | `human_obereg_giant` | `400` | `24000 / 48000 / 80000` | `48` | `0.16` | `2450` (`Broadside Heavy Railgun`), `1550` / `1100` flak PD |
 | `alien_monolith_giant` | `400` | `26000 / 48000 / 72000` | `24` | `0.09` | `3900` (`Spinal Lance Laser`), `2400` plasma, `1520` / `750` PD |
 
@@ -35,11 +37,13 @@ Closes the **~30× scale gap** between current strike craft (`mosquito` `5u`, `t
    - **Pacing:** Mid-range attrition with distinct salvo/volley rhythms and counter-battery exchanges ("качелі").
    - **Visual pipeline:** Concept-first hull sheet → `render_ship_preview.mjs` → `hullMountValidator.ts`.
 
-3. **Cruiser (`~130–180u`)**
-   - **Role:** Pocket capital with 8-sector directional armor, fewer turrets, and higher maneuverability than Giants.
-   - **RPS:** Breaks frigate/destroyer lines and threatens exposed Giant flanks; countered by concentrated bombers or Giants.
-   - **Pacing:** Directional armor angling and subsystem damage create mid-fight momentum reversals ("качелі").
-   - **Visual pipeline:** Concept-first hull sheet → `render_ship_preview.mjs` → `hullMountValidator.ts`.
+3. **Cruiser (`152–160u`) — IMPLEMENTED**
+   - **Role:** Pocket capital bridging frigates and Giants with heavy long-range batteries, siege torpedoes, and 4/2 PD coverage.
+   - **Shipped stats (`reworkProfiles.ts`, cost `6000`):**
+     - **Human Line Cruiser (`size: 160`):** `8800 / 14500 / 18000` SH/AR/HU (`regen: 170`, `delay: 5.5s`, `armorRating: 105`), speed `82`, turn `0.55`, latG `140`, 2× `Cruiser Heavy Twin Railgun` (`dmg: 310`, `cd: 1.95`, `range: 2700`, `pen: 180`) + 2× `Siege Torpedo` (`dmg: 1600`, `cd: 7.5`, `range: 2900`, `hp: 340`) + 4× `Cruiser Flak PD` (`dmg: 6`, `cd: 0.27`, `range: 1380`, `missileDamage: 30`, incl. 2 forward blister mounts).
+     - **Alien Siege Cruiser (`size: 152`):** `12500 / 15500 / 19500` SH/AR/HU (`regen: 210`, `delay: 5.0s`, `armorRating: 100`), speed `90`, turn `0.62`, latG `160`, 1× `Cruiser Spinal Lance` (`dmg: 620`, `cd: 1.85`, `range: 2800`, `pen: 180`) + 2× `Cruiser Heavy Plasma Battery` (`dmg: 185`, `cd: 1.9`, `range: 2600`, `pen: 130`) + 2× `Void Torpedo` (`dmg: 1450`, `cd: 7.0`, `range: 3000`, `hp: 310`) + 2× `Cruiser Pulse PD` (`dmg: 5`, `cd: 0.27`, `range: 1380`, `missileDamage: 30`).
+   - **Shipped presets (`reworkPresets.ts`):** `cruiser_vs_cruiser`, `cruisers_vs_frigates`, `fleet_line_battle`.
+   - **Visual pipeline:** Concept sheet (`docs/assets/concepts/cruisers_sheet.jpg`) → `cruiserHull.ts` → `render_ship_preview.mjs` → `reworkHullMounts.test.ts`.
 
 4. **Support / Tender / Carrier (`~120–200u`)**
    - **Role:** Fleet multiplier built once line classes exist (Shield Haven aura, repair, `mosquito` / `torpedo_bomber` launch).
@@ -53,6 +57,7 @@ Closes the **~30× scale gap** between current strike craft (`mosquito` `5u`, `t
 |---|---|---:|---:|---:|---|---:|---:|---:|
 | **Corvette** (light CIWS, ×2) | `Escort Flak PD` | `1050` | `20 / 0.28` | `71.4` (`142.9`/ship) | `Wing Pulse PD` | `1050` | `18 / 0.28` | `64.3` (`128.6`/ship) |
 | **Frigate** (medium screen, ×2) | `Frigate Flak PD` | `1250` | `28 / 0.26` | `107.7` (`215.4`/ship) | `Frigate Pulse PD` | `1250` | `24 / 0.26` | `92.3` (`184.6`/ship) |
+| **Cruiser** (heavy screen, ×4 / ×2) | `Cruiser Flak PD` | `1380` | `30 / 0.27` | `111.1` (`444.4`/ship) | `Cruiser Pulse PD` | `1380` | `30 / 0.27` | `111.1` (`222.2`/ship) |
 | **Giant** (long-range screen, ×6) | `Long-Range Suppression Flak` | `1550` | `26 / 0.23` | `113.0` (`678.3`/ship) | `Pulse Intercept Array` | `1520` | `16 / 0.30` | `53.3` (`320.0`/ship) |
 | **Giant** (perimeter PD, ×32 / ×24) | `Heavy Flak PD` | `1100` | `45 / 1.10` | `40.9` | `Precision Laser PD` | `750` | `1 / 0.70` | `1.4` |
 
@@ -62,7 +67,7 @@ Closes the **~30× scale gap** between current strike craft (`mosquito` `5u`, `t
 - `Corvette > Mosquito` (light CIWS and autocannons shred swarms)
 - `Frigate > Corvette & pressures Capitals` (line guns punish escorts; armored siege torpedoes threaten Giants)
 - `Bomber > Capitals if unscreened` (heavy salvo damage overwhelms lone capital PD)
-- `Cruiser > Frigate/Corvette` (planned pocket capital breaking line formations)
+- `Cruiser > Frigate/Corvette` (verified: `2H Cruisers` beat `5A Frigates` `5/5`, `87.7s`, `43.5%` HU left)
 
 ## Shared Acceptance Criteria
 

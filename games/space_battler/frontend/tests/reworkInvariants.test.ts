@@ -8,6 +8,7 @@ import { assembleReworkPreset, REWORK_PRESETS } from "../src/engine/reworkPreset
 import {
   createAlienNoseSniperGiant,
   createCorvette,
+  createCruiser,
   createFrigate,
   createHumanBroadsideGiant,
   createMosquito,
@@ -27,6 +28,8 @@ function buildAllReworkProfiles(): ShipState[] {
   return [
     createHumanBroadsideGiant(0, [0, 0], 0, "inv_human_giant"),
     createAlienNoseSniperGiant(1, [0, 0], 0, "inv_alien_giant"),
+    createCruiser(0, [0, 0], 0, "inv_human_cruiser"),
+    createCruiser(1, [0, 0], 0, "inv_alien_cruiser"),
     createCorvette(0, [0, 0], 0, "inv_human_corvette"),
     createCorvette(1, [0, 0], 0, "inv_alien_corvette"),
     createFrigate(0, [0, 0], 0, "inv_human_frigate"),
@@ -60,10 +63,12 @@ function maxWeaponRange(ship: ShipState, predicate: (w: WeaponDefinition) => boo
 }
 
 function countByRole(ships: readonly ShipState[]) {
-  const counts = { giant: 0, frigate: 0, corvette: 0, mosquito: 0, bomber: 0 };
+  const counts = { giant: 0, cruiser: 0, frigate: 0, corvette: 0, mosquito: 0, bomber: 0 };
   for (const s of ships) {
     if (s.hullModel === "human_obereg_giant" || s.hullModel === "alien_monolith_giant") {
       counts.giant++;
+    } else if (s.hullModel === "cruiser") {
+      counts.cruiser++;
     } else if (s.hullModel === "frigate") {
       counts.frigate++;
     } else if (s.hullModel === "corvette") {
@@ -78,21 +83,29 @@ function countByRole(ships: readonly ShipState[]) {
 }
 
 function parseLabelCounts(label: string) {
-  const counts = { giant: 0, frigate: 0, corvette: 0, mosquito: 0, bomber: 0 };
+  const counts = { giant: 0, cruiser: 0, frigate: 0, corvette: 0, mosquito: 0, bomber: 0 };
   const base = label.replace(/\s*\(.*?\)\s*/g, "");
   for (const part of base.split("+")) {
     const match = part
       .trim()
-      .match(/^(?:(\d+)\s+)?(Alien Giant|Alien|Giant|Frig|Corvettes?|Mosq|Bomb)$/i);
+      .match(/^(?:(\d+)\s*)?(Alien Giant|Alien|Giant|G|Cruis|Cr|Frig|F|Corvettes?|C|Mosq|Bomb)$/i);
     expect(match, `Unrecognized preset label token "${part.trim()}" in "${label}"`).not.toBeNull();
     if (!match) continue;
     const qty = match[1] ? Number(match[1]) : 1;
     const unit = match[2].toLowerCase();
-    if (unit === "giant" || unit === "alien giant" || unit === "alien") counts.giant += qty;
-    else if (unit === "frig") counts.frigate += qty;
-    else if (unit === "corvette" || unit === "corvettes") counts.corvette += qty;
-    else if (unit === "mosq") counts.mosquito += qty;
-    else if (unit === "bomb") counts.bomber += qty;
+    if (unit === "giant" || unit === "alien giant" || unit === "alien" || unit === "g") {
+      counts.giant += qty;
+    } else if (unit === "cruis" || unit === "cr") {
+      counts.cruiser += qty;
+    } else if (unit === "frig" || unit === "f") {
+      counts.frigate += qty;
+    } else if (unit === "corvette" || unit === "corvettes" || unit === "c") {
+      counts.corvette += qty;
+    } else if (unit === "mosq") {
+      counts.mosquito += qty;
+    } else if (unit === "bomb") {
+      counts.bomber += qty;
+    }
   }
   return counts;
 }
@@ -143,12 +156,13 @@ describe("rework invariants", () => {
     }
   });
 
-  it("class speed hierarchy: mosquito > torpedo_bomber > corvette > frigate > giant for both factions", () => {
+  it("class speed hierarchy: mosquito > torpedo_bomber > corvette > frigate > cruiser > giant for both factions", () => {
     for (const team of [0, 1] as const) {
       const mosquito = createMosquito(team, [0, 0], 0, `m_${team}`, true);
       const bomber = createTorpedoBomber(team, [0, 0], 0, `b_${team}`);
       const corvette = createCorvette(team, [0, 0], 0, `c_${team}`);
       const frigate = createFrigate(team, [0, 0], 0, `f_${team}`);
+      const cruiser = createCruiser(team, [0, 0], 0, `cr_${team}`);
       const giant =
         team === 0
           ? createHumanBroadsideGiant(team, [0, 0], 0, "g_0")
@@ -157,7 +171,8 @@ describe("rework invariants", () => {
       expect(mosquito.maxSpeed, `team ${team}: mosquito > bomber`).toBeGreaterThan(bomber.maxSpeed);
       expect(bomber.maxSpeed, `team ${team}: bomber > corvette`).toBeGreaterThan(corvette.maxSpeed);
       expect(corvette.maxSpeed, `team ${team}: corvette > frigate`).toBeGreaterThan(frigate.maxSpeed);
-      expect(frigate.maxSpeed, `team ${team}: frigate > giant`).toBeGreaterThan(giant.maxSpeed);
+      expect(frigate.maxSpeed, `team ${team}: frigate > cruiser`).toBeGreaterThan(cruiser.maxSpeed);
+      expect(cruiser.maxSpeed, `team ${team}: cruiser > giant`).toBeGreaterThan(giant.maxSpeed);
     }
   });
 
@@ -186,30 +201,40 @@ describe("rework invariants", () => {
     for (const team of [0, 1] as const) {
       const corvette = createCorvette(team, [0, 0], 0, `pd_c_${team}`);
       const frigate = createFrigate(team, [0, 0], 0, `pd_f_${team}`);
+      const cruiser = createCruiser(team, [0, 0], 0, `pd_cr_${team}`);
       const giant = team === 0 ? humanGiant : createAlienNoseSniperGiant(team, [0, 0], 0, "pd_g_1");
 
       const corvetteRange = maxWeaponRange(corvette, (w) => w.weaponType === "point_defense");
       const frigateRange = maxWeaponRange(frigate, (w) => w.weaponType === "point_defense");
+      const cruiserRange = maxWeaponRange(cruiser, (w) => w.weaponType === "point_defense");
       const giantRange = maxWeaponRange(giant, (w) => w.weaponType === "point_defense");
 
       expect(corvetteRange, `team ${team}: corvette PD range < frigate PD range`).toBeLessThan(
         frigateRange,
       );
-      expect(frigateRange, `team ${team}: frigate PD range < giant PD range`).toBeLessThan(
+      expect(frigateRange, `team ${team}: frigate PD range < cruiser PD range`).toBeLessThan(
+        cruiserRange,
+      );
+      expect(cruiserRange, `team ${team}: cruiser PD range < giant PD range`).toBeLessThan(
         giantRange,
       );
 
       const corvetteDps = maxPdDps(corvette);
       const frigateDps = maxPdDps(frigate);
+      const cruiserDps = maxPdDps(cruiser);
 
       expect(
         corvetteDps,
-        `team ${team}: corvette PD anti-missile DPS/turret <= frigate`,
-      ).toBeLessThanOrEqual(frigateDps);
+        `team ${team}: corvette PD anti-missile DPS/turret < frigate`,
+      ).toBeLessThan(frigateDps);
       expect(
-        corvetteDps,
-        `team ${team}: corvette PD anti-missile DPS/turret <= HUMAN_SUPPRESSION_FLAK`,
-      ).toBeLessThanOrEqual(suppressionDps);
+        frigateDps,
+        `team ${team}: frigate PD anti-missile DPS/turret < cruiser`,
+      ).toBeLessThan(cruiserDps);
+      expect(
+        cruiserDps,
+        `team ${team}: cruiser PD anti-missile DPS/turret < HUMAN_SUPPRESSION_FLAK`,
+      ).toBeLessThan(suppressionDps);
     }
   });
 
@@ -222,6 +247,7 @@ describe("rework invariants", () => {
     expect(REWORK_UNIT_COSTS.bomber).toBe(createTorpedoBomber(0, [0, 0], 0, "cost_b").cost);
     expect(REWORK_UNIT_COSTS.corvette).toBe(createCorvette(0, [0, 0], 0, "cost_c").cost);
     expect(REWORK_UNIT_COSTS.frigate).toBe(createFrigate(0, [0, 0], 0, "cost_f").cost);
+    expect(REWORK_UNIT_COSTS.cruiser).toBe(createCruiser(0, [0, 0], 0, "cost_cr").cost);
     expect(REWORK_UNIT_COSTS.giant).toBe(createHumanBroadsideGiant(0, [0, 0], 0, "cost_g").cost);
 
     for (const id of REWORK_PRESETS) {
@@ -239,6 +265,7 @@ describe("rework invariants", () => {
 
       const calcCost = (c: typeof expectedBlue) =>
         c.giant * REWORK_UNIT_COSTS.giant +
+        c.cruiser * REWORK_UNIT_COSTS.cruiser +
         c.frigate * REWORK_UNIT_COSTS.frigate +
         c.corvette * REWORK_UNIT_COSTS.corvette +
         c.mosquito * REWORK_UNIT_COSTS.mosquito +

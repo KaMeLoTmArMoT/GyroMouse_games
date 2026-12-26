@@ -7,11 +7,13 @@ export const REWORK_UNIT_COSTS = {
   bomber: 180,
   corvette: 750,
   frigate: 2400,
+  cruiser: 6000,
   giant: 18000,
 } as const;
 
 interface SideComposition {
   giant?: number;
+  cruiser?: number;
   frigate?: number;
   corvette?: number;
   mosquito?: number;
@@ -21,6 +23,7 @@ interface SideComposition {
 function calcSideCost(comp: SideComposition): number {
   return (
     (comp.giant ?? 0) * REWORK_UNIT_COSTS.giant +
+    (comp.cruiser ?? 0) * REWORK_UNIT_COSTS.cruiser +
     (comp.frigate ?? 0) * REWORK_UNIT_COSTS.frigate +
     (comp.corvette ?? 0) * REWORK_UNIT_COSTS.corvette +
     (comp.mosquito ?? 0) * REWORK_UNIT_COSTS.mosquito +
@@ -36,7 +39,7 @@ export function formatFleetCost(cost: number): string {
 
 export interface ReworkPresetMeta {
   id: ReworkPresetId;
-  group: "Giant Duels" | "Frigate Tests" | "Corvette Tests" | "Swarm & Fleet";
+  group: "Giant Duels" | "Cruiser Tests" | "Frigate Tests" | "Corvette Tests" | "Swarm & Fleet";
   blue: string;
   red: string;
   blueCost: number;
@@ -45,6 +48,7 @@ export interface ReworkPresetMeta {
 
 export const REWORK_PRESET_GROUPS: readonly ReworkPresetMeta["group"][] = [
   "Giant Duels",
+  "Cruiser Tests",
   "Frigate Tests",
   "Corvette Tests",
   "Swarm & Fleet",
@@ -113,6 +117,27 @@ export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "
     red: "90 Mosq + 22 Bomb",
     blueCost: calcSideCost({ giant: 1 }),
     redCost: calcSideCost({ mosquito: 90, bomber: 22 }),
+  },
+  cruiser_vs_cruiser: {
+    group: "Cruiser Tests",
+    blue: "2 Cruis",
+    red: "2 Cruis",
+    blueCost: calcSideCost({ cruiser: 2 }),
+    redCost: calcSideCost({ cruiser: 2 }),
+  },
+  cruisers_vs_frigates: {
+    group: "Cruiser Tests",
+    blue: "2 Cruis",
+    red: "5 Frig",
+    blueCost: calcSideCost({ cruiser: 2 }),
+    redCost: calcSideCost({ frigate: 5 }),
+  },
+  fleet_line_battle: {
+    group: "Cruiser Tests",
+    blue: "1G + 1Cr + 2F + 3C",
+    red: "1G + 1Cr + 2F + 3C",
+    blueCost: calcSideCost({ giant: 1, cruiser: 1, frigate: 2, corvette: 3 }),
+    redCost: calcSideCost({ giant: 1, cruiser: 1, frigate: 2, corvette: 3 }),
   },
   frigate_vs_frigate: {
     group: "Frigate Tests",
@@ -422,7 +447,7 @@ export function ReworkPresetDropdown({ value, onChange }: ReworkPresetDropdownPr
             );
           })}
           <div className="sticky bottom-0 z-10 px-3 py-1.5 border-t border-zinc-800 bg-zinc-950 text-[10px] font-mono text-zinc-500 text-center whitespace-nowrap">
-            Mosq = 80 · Bomb = 180 · Corv = 750 · Frig = 2.4k · Giant = 18k &nbsp;|&nbsp; Color = team (T0 / T1)
+            Mosq = 80 · Bomb = 180 · Corv = 750 · Frig = 2.4k · Cruis = 6k · Giant = 18k &nbsp;|&nbsp; Color = team (T0 / T1)
           </div>
         </div>
       )}

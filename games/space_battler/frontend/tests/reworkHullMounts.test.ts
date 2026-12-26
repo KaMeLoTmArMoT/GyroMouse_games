@@ -5,6 +5,10 @@ import {
   getHumanCorvetteDeckPolygons,
 } from "../src/canvas/corvetteHull";
 import {
+  getAlienCruiserDeckPolygons,
+  getHumanCruiserDeckPolygons,
+} from "../src/canvas/cruiserHull";
+import {
   getAlienFrigateDeckPolygons,
   getHumanFrigateDeckPolygons,
 } from "../src/canvas/frigateHull";
@@ -13,6 +17,7 @@ import { getHumanGiantDeckPolygons } from "../src/canvas/humanGiantHull";
 import {
   createAlienNoseSniperGiant,
   createCorvette,
+  createCruiser,
   createFrigate,
   createHumanBroadsideGiant,
 } from "../src/engine/reworkProfiles";
@@ -113,6 +118,24 @@ describe("frigate hull turret mounts", () => {
     const ship = createFrigate(1, [0, 0], 0, "alien_frigate_test");
     expect(ship.turrets).toHaveLength(5);
     assertAllMountsInsideDeck(ship, getAlienFrigateDeckPolygons(74), MIN_DECK_INSET);
+    assertPortStarboardSymmetry(ship);
+    assertNoDuplicateOffsets(ship);
+  });
+});
+
+describe("cruiser hull turret mounts", () => {
+  it("seats all 8 human cruiser turrets inside armored deck polygons with margin", () => {
+    const ship = createCruiser(0, [0, 0], 0, "human_cruiser_test");
+    expect(ship.turrets).toHaveLength(8);
+    assertAllMountsInsideDeck(ship, getHumanCruiserDeckPolygons(160), MIN_DECK_INSET);
+    assertPortStarboardSymmetry(ship);
+    assertNoDuplicateOffsets(ship);
+  });
+
+  it("seats all 7 alien cruiser turrets inside armored deck polygons with margin", () => {
+    const ship = createCruiser(1, [0, 0], 0, "alien_cruiser_test");
+    expect(ship.turrets).toHaveLength(7);
+    assertAllMountsInsideDeck(ship, getAlienCruiserDeckPolygons(152), MIN_DECK_INSET);
     assertPortStarboardSymmetry(ship);
     assertNoDuplicateOffsets(ship);
   });

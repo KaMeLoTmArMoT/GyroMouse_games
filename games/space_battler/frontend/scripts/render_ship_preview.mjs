@@ -21,6 +21,7 @@ const VALID_SHIPS = [
   "torpedo_bomber",
   "corvette",
   "frigate",
+  "cruiser",
   "human_obereg_giant",
   "alien_monolith_giant",
 ];
@@ -103,6 +104,7 @@ function buildRendererSource() {
   const rendererPath = join(FRONTEND_SRC, "canvas/reworkHullRenderer.ts").replaceAll("\\", "/");
   const corvettePath = join(FRONTEND_SRC, "canvas/corvetteHull.ts").replaceAll("\\", "/");
   const frigatePath = join(FRONTEND_SRC, "canvas/frigateHull.ts").replaceAll("\\", "/");
+  const cruiserPath = join(FRONTEND_SRC, "canvas/cruiserHull.ts").replaceAll("\\", "/");
 
   return `
 import {
@@ -120,6 +122,10 @@ import {
 	getAlienFrigateDeckPolygons,
 	getHumanFrigateDeckPolygons,
 } from "${frigatePath}";
+import {
+	getAlienCruiserDeckPolygons,
+	getHumanCruiserDeckPolygons,
+} from "${cruiserPath}";
 
 const TACTICAL_ICON_PX = 5.5;
 
@@ -204,6 +210,48 @@ function makeAlienFrigateStub() {
 	};
 }
 
+function makeHumanCruiserStub() {
+	const s = 160;
+	return {
+		id: "prev_human_cruiser",
+		name: "Human Armored Cruiser",
+		team: 0,
+		hullClass: "cruiser",
+		hullModel: "cruiser",
+		size: s,
+		turrets: [
+			makePreviewTurret("rail_fore", [0.22 * s, 0], "railgun", 8.5, 26),
+			makePreviewTurret("rail_aft", [-0.18 * s, 0], "railgun", 8.5, 26),
+			makePreviewTurret("torp_port", [0.135 * s, -0.34 * s], "missile", 5.2, 9),
+			makePreviewTurret("torp_stbd", [0.135 * s, 0.34 * s], "missile", 5.2, 9),
+			makePreviewTurret("pd_wing_port", [-0.34 * s, -0.39 * s], "point_defense", 4.6, 8),
+			makePreviewTurret("pd_wing_stbd", [-0.34 * s, 0.39 * s], "point_defense", 4.6, 8),
+			makePreviewTurret("pd_fwd_port", [0.34 * s, -0.33 * s], "point_defense", 3.8, 6.5),
+			makePreviewTurret("pd_fwd_stbd", [0.34 * s, 0.33 * s], "point_defense", 3.8, 6.5),
+		],
+	};
+}
+
+function makeAlienCruiserStub() {
+	const s = 152;
+	return {
+		id: "prev_alien_cruiser",
+		name: "Alien Predator Cruiser",
+		team: 1,
+		hullClass: "cruiser",
+		hullModel: "cruiser",
+		size: s,
+		turrets: [
+			makePreviewTurret("dorsal", [-0.18 * s, 0], "plasma", 8.0, 22),
+			makePreviewTurret("pod_port", [-0.14 * s, -0.395 * s], "missile", 5.2, 10),
+			makePreviewTurret("pod_stbd", [-0.14 * s, 0.395 * s], "missile", 5.2, 10),
+			makePreviewTurret("wing_port", [0.2 * s, -0.5 * s], "plasma", 4.2, 11),
+			makePreviewTurret("wing_stbd", [0.2 * s, 0.5 * s], "plasma", 4.2, 11),
+			makePreviewTurret("lance", [0.46 * s, 0], "beam_laser", 4.6, 18),
+		],
+	};
+}
+
 const FACTORIES = {
 	mosquito: [
 		{
@@ -256,6 +304,24 @@ const FACTORIES = {
 			team: 1,
 			create: () => makeAlienFrigateStub(),
 			deckPolygons: (s) => getAlienFrigateDeckPolygons(s),
+			icon: "arrow",
+		},
+	],
+	cruiser: [
+		{
+			hullModel: "cruiser",
+			label: "Human Armored Cruiser",
+			team: 0,
+			create: () => makeHumanCruiserStub(),
+			deckPolygons: (s) => getHumanCruiserDeckPolygons(s),
+			icon: "arrow",
+		},
+		{
+			hullModel: "cruiser",
+			label: "Alien Predator Cruiser",
+			team: 1,
+			create: () => makeAlienCruiserStub(),
+			deckPolygons: (s) => getAlienCruiserDeckPolygons(s),
 			icon: "arrow",
 		},
 	],
@@ -598,7 +664,7 @@ async function main() {
 
   const jsCode = bundle.outputFiles[0].text;
   const rowCount = ships.reduce(
-    (sum, s) => sum + (s === "corvette" || s === "frigate" ? 2 : 1),
+    (sum, s) => sum + (s === "corvette" || s === "frigate" || s === "cruiser" ? 2 : 1),
     0,
   );
   const width = 1400;

@@ -50,5 +50,6 @@ Compressed final concept references (`max 1024 px` long edge, JPEG quality 80):
 | Torpedo Bomber (`torpedo_bomber`, Human top / Alien bottom) | [torpedo_bomber_sheet.jpg](./assets/concepts/torpedo_bomber_sheet.jpg) |
 | Corvette (`corvette`, Human left / Alien right) | [corvettes_sheet.jpg](./assets/concepts/corvettes_sheet.jpg) |
 | Frigate / Destroyer (`frigate`, Human left / Alien right) | [frigates_sheet.jpg](./assets/concepts/frigates_sheet.jpg) |
+| Cruiser (`cruiser`, Human left / Alien right) | [cruisers_sheet.jpg](./assets/concepts/cruisers_sheet.jpg) |
 | Asteroids (`megaboulder`, `asteroids`, variations sheet) | [asteroids_sheet.jpg](./assets/concepts/asteroids_sheet.jpg) |
 | Orbital Station (`orbital_station`, Haven concept) | [orbital_station.jpg](./assets/concepts/orbital_station.jpg) |

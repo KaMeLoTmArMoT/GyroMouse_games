@@ -363,3 +363,19 @@ Added `frigate` hull model (`hullClass: "missile_frigate"`, `cost: 2400`) in `fr
 | `giant_frigate_vs_giant_frigate` | **`5/0`** | `144.6s` | `1.0 / 99% / 0.20 / 90%` | Faster nailbiter (`188.8s → 144.6s`), `0.0/87.5/4.0%` left |
 | `corvettes_vs_16_bombers` | **`0/5`** | `10.9–18.9s` | `1.0 / 55% / 0.00 / 69%` | Flipped `2/3 → 0/5` after corvette PD nerf (`13–14/16` left) |
 | `corvettes_vs_80_mosquitoes` | **`0/5`** | `60.1–80.5s` | `0.0 / 72% / 0.34 / 0%` | `45–66/80` left (was `31–53/80`) |
+
+## Cruiser Class, Hulls, Presets & Balance Tuning
+
+Added `cruiser` hull model (`hullClass: "cruiser"`, `cost: 6000`) in `cruiserHull.ts`, `reworkHullRenderer.ts`, `shipRenderer.ts`, `render_ship_preview.mjs`, `reworkProfiles.ts`, `reworkPresets.ts`, and `ReworkPresetDropdown.tsx` (concept: `docs/assets/concepts/cruisers_sheet.jpg`, invariants: `tests/reworkInvariants.test.ts`, mounts: `tests/reworkHullMounts.test.ts`):
+- **Human Line Cruiser (`T0`, `160u`, `8` turrets):** `8800/14500/18000` (`SH regen 170`, `AR rating 105`, `maxSpeed 82`, `turnRate 0.55`, `maxLateralG 140`), 2× `Cruiser Heavy Twin Railgun` (`310 / 1.95s`, `range 2700`, `pen 180`), 2× `Siege Torpedo`, 4× `Cruiser Flak PD` (`missileDmg 30 / 0.27s = 111.1 DPS`, `range 1380`; mounted 2 forward blisters at `[+0.36, ±0.32]`).
+- **Alien Siege Cruiser (`T1`, `152u`, `7` turrets):** `12500/15500/19500` (`SH regen 210`, `AR rating 100`, `maxSpeed 90`, `turnRate 0.62`, `maxLateralG 160`), 1× `Cruiser Spinal Lance` (`620 / 1.85s`, `range 2800`, `pen 180`), 2× `Cruiser Heavy Plasma Battery` (`185 / 1.9s`, `range 2600`, `pen 130`), 2× `Void Torpedo`, 2× `Cruiser Pulse PD` (`missileDmg 30 / 0.27s = 111.1 DPS`, `range 1380`).
+- **3 new presets (`reworkPresets.ts`):** `cruiser_vs_cruiser` (`2 vs 2`, `12k vs 12k`), `cruisers_vs_frigates` (`2H vs 5A`, `12k vs 12k`), `fleet_line_battle` (`1G+1Cr+2F+3C` mirrored).
+- **Tuning (3 passes, Giant stats untouched; all PD/speed hierarchy invariants green):** `cruisers_vs_frigates` flipped `0/5 (45.4s, 5/5 frigates left)` → **`5/5 (87.7s, 5.0/0.0/43.5% left)`**; `cruiser_vs_cruiser` flipped `0/5 (98.1s)` → **`5/5 (120.2s, 23.6/98.0/100.0% left, 1 LdChg)`**.
+
+`npm run bench:rework -- --preset cruiser_vs_cruiser,cruisers_vs_frigates,fleet_line_battle --seeds 1,7,19,42,99 --jobs 4`:
+
+| Preset | Counts (Cost) | `T0/T1` | Time | Def SH/AR/HU% | Avg LdChg / Doubt% / Swing / Late% |
+|---|---|---|---|---|---|
+| `cruiser_vs_cruiser` | `2 vs 2` (`12k / 12k`) | **`5/0`** | `120.2s` | `23.6/98.0/100.0%` | `1.0 / 65% / 0.19 / 37%` |
+| `cruisers_vs_frigates` | `2H vs 5A` (`12k / 12k`) | **`5/0`** | `87.7s` | `5.0/0.0/43.5%` | `0.0 / 75% / 0.31 / 0%` |
+| `fleet_line_battle` | `1G+1Cr+2F+3C` mirrored | **`5/0`** | `118.0s` | `0.0/87.5/44.3%` | `0.0 / 89% / 0.22 / 0%` |

@@ -32,6 +32,9 @@ const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; te
   alien_vs_200_mosquitoes: { total: 201, team0: 1, team1: 200 },
   alien_vs_20_bombers: { total: 32, team0: 1, team1: 31 },
   alien_vs_mixed_strike: { total: 113, team0: 1, team1: 112 },
+  cruiser_vs_cruiser: { total: 4, team0: 2, team1: 2 },
+  cruisers_vs_frigates: { total: 7, team0: 2, team1: 5 },
+  fleet_line_battle: { total: 14, team0: 7, team1: 7 },
   frigate_vs_frigate: { total: 8, team0: 4, team1: 4 },
   frigates_vs_corvettes: { total: 8, team0: 2, team1: 6 },
   giant_frigate_vs_giant_frigate: { total: 6, team0: 3, team1: 3 },
@@ -61,7 +64,7 @@ function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number
 }
 
 describe("rework presets", () => {
-  it("exposes all 21 expected preset ids", () => {
+  it("exposes all 24 expected preset ids", () => {
     expect(REWORK_PRESETS).toEqual([
       "giant_vs_giant",
       "giant_vs_100_mosquitoes",
@@ -72,6 +75,9 @@ describe("rework presets", () => {
       "alien_vs_200_mosquitoes",
       "alien_vs_20_bombers",
       "alien_vs_mixed_strike",
+      "cruiser_vs_cruiser",
+      "cruisers_vs_frigates",
+      "fleet_line_battle",
       "frigate_vs_frigate",
       "frigates_vs_corvettes",
       "giant_frigate_vs_giant_frigate",
@@ -146,6 +152,30 @@ describe("rework presets", () => {
     expect(team0[0].hullModel).toBe("alien_monolith_giant");
     expect(bombers).toHaveLength(22);
     expect(mosquitoes).toHaveLength(90);
+  });
+
+  it("cruiser presets spawn exact hullModels, equal cost, and escorts abreast/behind Giant", () => {
+    const duel = assembleReworkPreset("cruiser_vs_cruiser", 42);
+    expect(duel.filter((s) => s.team === 0 && s.hullModel === "cruiser")).toHaveLength(2);
+    expect(duel.filter((s) => s.team === 1 && s.hullModel === "cruiser")).toHaveLength(2);
+    expect(duel.filter((s) => s.team === 0).every((s) => s.turrets.length === 8)).toBe(true);
+    expect(duel.filter((s) => s.team === 1).every((s) => s.turrets.length === 7)).toBe(true);
+
+    const vsFrig = assembleReworkPreset("cruisers_vs_frigates", 42);
+    const blueCost = vsFrig.filter((s) => s.team === 0).reduce((sum, s) => sum + s.cost, 0);
+    const redCost = vsFrig.filter((s) => s.team === 1).reduce((sum, s) => sum + s.cost, 0);
+    expect(blueCost).toBe(12000);
+    expect(redCost).toBe(12000);
+
+    const line = assembleReworkPreset("fleet_line_battle", 42);
+    const humanGiant = line.find((s) => s.id === "human_giant_0")!;
+    const alienGiant = line.find((s) => s.id === "alien_giant_0")!;
+    for (const s of line.filter((x) => x.team === 0 && x.id !== humanGiant.id)) {
+      expect(s.pos[0]).toBeLessThanOrEqual(humanGiant.pos[0]);
+    }
+    for (const s of line.filter((x) => x.team === 1 && x.id !== alienGiant.id)) {
+      expect(s.pos[0]).toBeGreaterThanOrEqual(alienGiant.pos[0]);
+    }
   });
 
   it("corvette presets spawn exact corvette hullModel counts and turret layouts", () => {

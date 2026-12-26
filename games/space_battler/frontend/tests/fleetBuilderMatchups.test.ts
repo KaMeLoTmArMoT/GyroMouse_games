@@ -159,6 +159,9 @@ describe("fleet builder matchups", () => {
       "rework:alien_vs_200_mosquitoes",
       "rework:alien_vs_20_bombers",
       "rework:alien_vs_mixed_strike",
+      "rework:cruiser_vs_cruiser",
+      "rework:cruisers_vs_frigates",
+      "rework:fleet_line_battle",
       "rework:frigate_vs_frigate",
       "rework:frigates_vs_corvettes",
       "rework:giant_frigate_vs_giant_frigate",
@@ -191,6 +194,7 @@ describe("fleet builder matchups", () => {
     expect(openText).toContain("6.4k");
     expect(openText).toContain("Color = team (T0 / T1)");
     expect(openText).toContain("Giant Duels");
+    expect(openText).toContain("Cruiser Tests");
     expect(openText).toContain("Frigate Tests");
     expect(openText).toContain("Corvette Tests");
     expect(openText).toContain("Swarm & Fleet");
@@ -221,6 +225,9 @@ describe("fleet builder matchups", () => {
       { id: "rework:alien_vs_200_mosquitoes", blueCount: 1, redCount: 200 },
       { id: "rework:alien_vs_20_bombers", blueCount: 1, redCount: 31 },
       { id: "rework:alien_vs_mixed_strike", blueCount: 1, redCount: 112 },
+      { id: "rework:cruiser_vs_cruiser", blueCount: 2, redCount: 2 },
+      { id: "rework:cruisers_vs_frigates", blueCount: 2, redCount: 5 },
+      { id: "rework:fleet_line_battle", blueCount: 7, redCount: 7 },
       { id: "rework:mosquito_vs_mosquito", blueCount: 50, redCount: 50 },
       { id: "rework:mosquito_warp_waves", blueCount: 300, redCount: 300 },
       { id: "rework:bomber_vs_bomber", blueCount: 20, redCount: 20 },
