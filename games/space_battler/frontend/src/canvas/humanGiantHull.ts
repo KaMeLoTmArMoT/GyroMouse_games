@@ -630,7 +630,7 @@ function drawSternBlockAndSponsons(ctx: CanvasRenderingContext2D, u: number, pal
 function drawMidshipWaistAndGunwales(ctx: CanvasRenderingContext2D, u: number, pal: Palette): void {
   // 1. Dark recessed broadside railgun bay ledges along the waist (x = -46..+160, y = ±120)
   // Using distinct notched bays keeps the pinched battleship waist silhouette clear!
-  for (const side of [-1, 1]) {
+  for (const side of [-1, 1] as const) {
     // Low dark steel connecting spine bar behind railgun pads
     ctx.fillStyle = pal.abyss;
     ctx.fillRect(-52 * u, side < 0 ? -108 * u : 88 * u, 212 * u, 20 * u);
@@ -645,20 +645,7 @@ function drawMidshipWaistAndGunwales(ctx: CanvasRenderingContext2D, u: number, p
       ctx.fillStyle = pal.baySteel;
       ctx.strokeStyle = pal.seam;
       ctx.lineWidth = Math.max(0.6, 1.15 * u);
-      drawPolygon(
-        ctx,
-        [
-          [gx - 11.5, bayY0 + (side < 0 ? 4 : 0)],
-          [gx - 8, bayY0],
-          [gx + 8, bayY0],
-          [gx + 11.5, bayY0 + (side < 0 ? 4 : 0)],
-          [gx + 11.5, bayY0 + bayH - (side > 0 ? 4 : 0)],
-          [gx + 8, bayY0 + bayH],
-          [gx - 8, bayY0 + bayH],
-          [gx - 11.5, bayY0 + bayH - (side > 0 ? 4 : 0)],
-        ],
-        u,
-      );
+      drawPolygon(ctx, buildWaistBayToothPoly(gx, side, bayY0, bayH), u);
       ctx.fill();
       ctx.stroke();
 
@@ -1296,6 +1283,69 @@ function drawRunningLights(ctx: CanvasRenderingContext2D, u: number, pal: Palett
     ctx.arc(lx * u, ly * u, r * u, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+function buildWaistBayToothPoly(
+  gx: number,
+  side: -1 | 1,
+  bayY0 = side < 0 ? -131 : 94,
+  bayH = 37,
+): Array<[number, number]> {
+  return [
+    [gx - 11.5, bayY0 + (side < 0 ? 4 : 0)],
+    [gx - 8, bayY0],
+    [gx + 8, bayY0],
+    [gx + 11.5, bayY0 + (side < 0 ? 4 : 0)],
+    [gx + 11.5, bayY0 + bayH - (side > 0 ? 4 : 0)],
+    [gx + 8, bayY0 + bayH],
+    [gx - 8, bayY0 + bayH],
+    [gx - 11.5, bayY0 + bayH - (side > 0 ? 4 : 0)],
+  ];
+}
+
+function mirrorSymmetricDeckPoly(
+  upperPts: ReadonlyArray<[number, number]>,
+  u: number,
+): Array<[number, number]> {
+  const poly: Array<[number, number]> = [];
+  for (let i = 0; i < upperPts.length; i++) {
+    poly.push([upperPts[i][0] * u, upperPts[i][1] * u]);
+  }
+  for (let i = upperPts.length - 1; i >= 0; i--) {
+    poly.push([upperPts[i][0] * u, -upperPts[i][1] * u]);
+  }
+  return poly;
+}
+
+/**
+ * Returns the mountable armored deck polygons for the Human Obereg Giant in local
+ * ship coordinates scaled to `size` (default 400 -> 1:1 with reworkProfiles).
+ */
+export function getHumanGiantDeckPolygons(size = 400): Array<Array<[number, number]>> {
+  const u = size / 400;
+  const scalePoly = (pts: ReadonlyArray<[number, number]>): Array<[number, number]> =>
+    pts.map(([x, y]) => [x * u, y * u]);
+
+  const polys: Array<Array<[number, number]>> = [
+    mirrorSymmetricDeckPoly(STERN_CORE_UPPER, u),
+    mirrorSymmetricDeckPoly(WAIST_DECK_UPPER, u),
+    mirrorSymmetricDeckPoly(BOW_HAMMERHEAD_UPPER, u),
+  ];
+
+  for (const side of [-1, 1] as const) {
+    polys.push(SPONSON_WING_UPPER.map(([x, y]) => [x * u, side * -y * u]));
+  }
+
+  // Projecting broadside waist railgun bay teeth along x = -46..+160
+  for (const side of [-1, 1] as const) {
+    for (let i = 0; i < 16; i++) {
+      const gx = -225 + (i / 15) * 450;
+      if (gx < -46 || gx > 160) continue;
+      polys.push(scalePoly(buildWaistBayToothPoly(gx, side)));
+    }
+  }
+
+  return polys;
 }
 
 export function drawHumanOberegGiant(

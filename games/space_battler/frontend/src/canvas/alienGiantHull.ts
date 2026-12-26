@@ -375,32 +375,51 @@ function drawAftPylons(ctx: CanvasRenderingContext2D, s: number): void {
   }
 }
 
+const MAIN_CARAPACE_PTS: readonly Point[] = [
+  [0.83, -0.115],
+  [0.72, -0.195],
+  [0.54, -0.285],
+  [0.32, -0.324],
+  [0.18, -0.305],
+  [0.06, -0.33],
+  [-0.25, -0.33],
+  [-0.53, -0.285],
+  [-0.73, -0.205],
+  [-0.77, -0.115],
+  [-0.68, -0.075],
+  [-0.68, 0.075],
+  [-0.77, 0.115],
+  [-0.73, 0.205],
+  [-0.53, 0.285],
+  [-0.25, 0.33],
+  [0.06, 0.33],
+  [0.18, 0.305],
+  [0.32, 0.324],
+  [0.54, 0.285],
+  [0.72, 0.195],
+  [0.83, 0.115],
+  [0.76, 0],
+];
+
+const BOW_LANCE_BAY_PTS: readonly Point[] = [
+  [0.615, -0.155],
+  [0.835, -0.142],
+  [0.835, 0.142],
+  [0.615, 0.155],
+];
+
+/**
+ * Returns the mountable armored deck polygons for the Alien Monolith Giant in local
+ * ship coordinates scaled to `size` (default 400 -> 1:1 with reworkProfiles).
+ */
+export function getAlienGiantDeckPolygons(size = 400): Array<Array<[number, number]>> {
+  const scalePoly = (pts: readonly Point[]): Array<[number, number]> =>
+    pts.map(([x, y]) => [x * size, y * size]);
+  return [scalePoly(MAIN_CARAPACE_PTS), scalePoly(BOW_LANCE_BAY_PTS)];
+}
+
 function drawMainCarapace(ctx: CanvasRenderingContext2D, s: number): void {
-  const hullPts: readonly Point[] = [
-    [0.83, -0.115],
-    [0.72, -0.195],
-    [0.54, -0.285],
-    [0.32, -0.324],
-    [0.18, -0.305],
-    [0.06, -0.33],
-    [-0.25, -0.33],
-    [-0.53, -0.285],
-    [-0.73, -0.205],
-    [-0.77, -0.115],
-    [-0.68, -0.075],
-    [-0.68, 0.075],
-    [-0.77, 0.115],
-    [-0.73, 0.205],
-    [-0.53, 0.285],
-    [-0.25, 0.33],
-    [0.06, 0.33],
-    [0.18, 0.305],
-    [0.32, 0.324],
-    [0.54, 0.285],
-    [0.72, 0.195],
-    [0.83, 0.115],
-    [0.76, 0],
-  ];
+  const hullPts = MAIN_CARAPACE_PTS;
 
   // Neutral charcoal metallic directional shading (port-lit / starboard-shadowed)
   const hullGrad = ctx.createLinearGradient(0, -0.34 * s, 0, 0.34 * s);
@@ -946,16 +965,7 @@ function drawReactorCore(ctx: CanvasRenderingContext2D, s: number): void {
 
 function drawBowLanceBay(ctx: CanvasRenderingContext2D, s: number): void {
   // Deep recessed gunmetal spinal lance bay housing the 8 bow beam_laser hardpoints
-  tracePoly(
-    ctx,
-    [
-      [0.615, -0.155],
-      [0.835, -0.142],
-      [0.835, 0.142],
-      [0.615, 0.155],
-    ],
-    s,
-  );
+  tracePoly(ctx, BOW_LANCE_BAY_PTS, s);
   ctx.fillStyle = OBSIDIAN_ABYSS;
   ctx.fill();
   ctx.strokeStyle = BEVEL_RIM;

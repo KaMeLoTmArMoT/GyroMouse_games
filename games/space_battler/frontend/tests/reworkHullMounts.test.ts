@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { getAlienGiantDeckPolygons } from "../src/canvas/alienGiantHull";
+import { type HullPolygon, isPointInsideHullDeck } from "../src/canvas/hullMountValidator";
+import { getHumanGiantDeckPolygons } from "../src/canvas/humanGiantHull";
+import {
+  createAlienNoseSniperGiant,
+  createHumanBroadsideGiant,
+} from "../src/engine/reworkProfiles";
+import type { ShipState } from "../src/engine/types";
+
+const MIN_DECK_INSET = 3;
+
+function assertAllMountsInsideDeck(
+  ship: ShipState,
+  polygons: ReadonlyArray<HullPolygon>,
+  minInset: number,
+): void {
+  const offenders: string[] = [];
+  for (const t of ship.turrets) {
+    const [x, y] = t.offset;
+    if (!isPointInsideHullDeck(x, y, polygons, minInset)) {
+      offenders.push(
+        `  ${t.id} at (${x.toFixed(2)}, ${y.toFixed(2)}) [${t.weapon.category}] (minInset=${minInset})`,
+      );
+    }
+  }
+  expect(
+    offenders,
+    `${ship.hullModel} has ${offenders.length} turret mount(s) outside or too close to hull deck:\n${offenders.join("\n")}`,
+  ).toEqual([]);
+}
+
+function assertPortStarboardSymmetry(ship: ShipState): void {
+  const port = ship.turrets.filter((t) => t.offset[1] < -1e-6).length;
+  const stbd = ship.turrets.filter((t) => t.offset[1] > 1e-6).length;
+  expect(port, `${ship.hullModel} port (${port}) vs starboard (${stbd}) count mismatch`).toBe(stbd);
+}
+
+function assertNoDuplicateOffsets(ship: ShipState): void {
+  const seen = new Map<string, string>();
+  const duplicates: string[] = [];
+  for (const t of ship.turrets) {
+    const key = `${t.offset[0].toFixed(3)},${t.offset[1].toFixed(3)}`;
+    const prev = seen.get(key);
+    if (prev) {
+      duplicates.push(`  ${t.id} duplicates ${prev} at (${key})`);
+    } else {
+      seen.set(key, t.id);
+    }
+  }
+  expect(
+    duplicates,
+    `${ship.hullModel} has duplicate turret mount coordinates:\n${duplicates.join("\n")}`,
+  ).toEqual([]);
+}
+
+describe("giant hull turret mounts", () => {
+  it("seats all 70 human_obereg_giant turrets inside armored deck polygons with margin", () => {
+    const ship = createHumanBroadsideGiant(0, [0, 0], 0, "human_test");
+    expect(ship.turrets).toHaveLength(70);
+    assertAllMountsInsideDeck(ship, getHumanGiantDeckPolygons(ship.size), MIN_DECK_INSET);
+    assertPortStarboardSymmetry(ship);
+    assertNoDuplicateOffsets(ship);
+  });
+
+  it("seats all 54 alien_monolith_giant turrets inside armored deck polygons with margin", () => {
+    const ship = createAlienNoseSniperGiant(1, [0, 0], 0, "alien_test");
+    expect(ship.turrets).toHaveLength(54);
+    assertAllMountsInsideDeck(ship, getAlienGiantDeckPolygons(ship.size), MIN_DECK_INSET);
+    assertPortStarboardSymmetry(ship);
+    assertNoDuplicateOffsets(ship);
+  });
+});

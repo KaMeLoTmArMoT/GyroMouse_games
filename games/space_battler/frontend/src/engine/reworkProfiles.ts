@@ -199,11 +199,12 @@ function buildHumanBroadsideTurrets(shipId: string): TurretMountState[] {
   // 16 port + 16 starboard main railgun batteries = 32
   for (let i = 0; i < 16; i++) {
     const x = -225 + (i / 15) * 450;
+    const yAbs = i === 0 ? 92 : 120; // i=0 sits inside stern core taper
     const stagger = (i % 4) * 0.2;
     turrets.push(
       makeTurret(
         `${shipId}_port_rail_${i}`,
-        [x, -120],
+        [x, -yAbs],
         [-Math.PI * 0.88, -Math.PI * 0.12],
         -Math.PI / 2,
         HUMAN_BROADSIDE_RAILGUN,
@@ -215,7 +216,7 @@ function buildHumanBroadsideTurrets(shipId: string): TurretMountState[] {
     turrets.push(
       makeTurret(
         `${shipId}_stbd_rail_${i}`,
-        [x, 120],
+        [x, yAbs],
         [Math.PI * 0.12, Math.PI * 0.88],
         Math.PI / 2,
         HUMAN_BROADSIDE_RAILGUN,
@@ -226,12 +227,37 @@ function buildHumanBroadsideTurrets(shipId: string): TurretMountState[] {
     );
   }
   // 32 perimeter flak point-defense turrets = 64 total
+  // Overrides seat the 18 positions where the nominal ellipse leaves the stepped hull silhouette.
+  const humanPdOverrides: Partial<Record<number, [number, number]>> = {
+    0: [236, 0],
+    1: [292, 62],
+    5: [172, 100],
+    6: [108, 66],
+    7: [52, 66],
+    8: [-26, 66],
+    9: [-68, 128],
+    14: [-230, 74],
+    15: [-230, 38],
+    16: [-230, 0],
+    17: [-230, -38],
+    18: [-230, -74],
+    23: [-68, -128],
+    24: [-26, -66],
+    25: [52, -66],
+    26: [108, -66],
+    27: [172, -100],
+    31: [292, -62],
+  };
   for (let i = 0; i < 32; i++) {
     const angle = (i / 32) * Math.PI * 2;
+    const offset: Vector2 = humanPdOverrides[i] ?? [
+      Math.cos(angle) * 290,
+      Math.sin(angle) * 145,
+    ];
     turrets.push(
       makeTurret(
         `${shipId}_pd_${i}`,
-        [Math.cos(angle) * 290, Math.sin(angle) * 145],
+        offset,
         [-Math.PI, Math.PI],
         angle,
         HUMAN_FLAK_PD,
@@ -323,12 +349,24 @@ function buildAlienSniperTurrets(shipId: string): TurretMountState[] {
     );
   }
   // 24 perimeter laser PD turrets = 48 total
+  // Overrides seat the waist-notch, stern-notch, and edge-close mounts cleanly inside the carapace.
+  const alienPdOverrides: Partial<Record<number, [number, number]>> = {
+    5: [72, 108],
+    6: [0, 122],
+    12: [-260, 0],
+    18: [0, -122],
+    19: [72, -108],
+  };
   for (let i = 0; i < 24; i++) {
     const angle = (i / 24) * Math.PI * 2;
+    const offset: Vector2 = alienPdOverrides[i] ?? [
+      Math.cos(angle) * 280,
+      Math.sin(angle) * 130,
+    ];
     turrets.push(
       makeTurret(
         `${shipId}_pd_${i}`,
-        [Math.cos(angle) * 280, Math.sin(angle) * 130],
+        offset,
         [-Math.PI, Math.PI],
         angle,
         ALIEN_LASER_PD,
