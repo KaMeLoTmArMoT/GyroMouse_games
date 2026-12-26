@@ -295,3 +295,24 @@ Targeted pass in `reworkProfiles.ts` (no Giant or Mosquito stat changes; costs u
 | `alien_vs_mixed_strike` | `3/2` | `5/0` | `204.7–278.3s` | `0/102`, HU `100%` |
 
 Rollup: Human Giant Defending `6W/4L → 10W/0L`, Alien Giant Defending `6W/4L → 10W/0L`. Note: Bomber cost (`180`) still looks low vs Corvette (`750`) given 16B still beat 4C `3/5` times.
+
+## Preset Fleet Counts & `corvette_vs_corvette` Rebalance
+
+Kept `BOMBER_TORPEDO` (`900 / 3.9 / 145`), Giant, and Mosquito stats untouched; kept all preset IDs intact and updated display labels & cost sums in `ReworkPresetDropdown.tsx`.
+- `ALIEN_CORVETTE_PULSE` (`reworkProfiles.ts`): `damage: 46 → 50`, `cooldown: 0.5 → 0.48` (speeds remain `228/258`, slower than Bomber `315` and Mosquito `420`).
+- Preset bomber counts (`reworkPresets.ts`): `giant_vs_20_bombers` `20 → 26B`, `alien_vs_20_bombers` `20 → 31B`, `giant_vs_mixed_strike` `90M+12B → 90M+16B`, `alien_vs_mixed_strike` `90M+12B → 90M+22B`, `giant_escort_vs_mixed_strike` `130M+28B → 130M+36B`.
+
+`reworkSliceBench --seeds 1,7,19,42,99 --jobs 4` (before → after, `T0/T1`):
+
+| Preset | Counts | Before (`T0/T1`) | After (`T0/T1`) | Time (after) | Notes |
+|---|---|---|---|---|---|
+| `corvette_vs_corvette` | `6 vs 6` | `5/0` | **`3/2`** | `70.9–115.8s` | Doubt `72% → 82%`, `0–2/6` left |
+| `corvettes_vs_16_bombers` | `4 vs 16B` | `2/3` | `2/3` | `18.8–133.4s` | unchanged, Doubt `33%` |
+| `corvettes_vs_80_mosquitoes` | `4 vs 80M` | `0/5` | `0/5` | `71.3–86.8s` | unchanged, Doubt `75%`, `31–53/80` left |
+| `giant_vs_20_bombers` | `20B → 26B` | `5/0` | **`3/2`** | `24.8–194.3s` | `T0` wins `25.8–91.6%` HU |
+| `alien_vs_20_bombers` | `20B → 31B` | `5/0` | **`3/2`** | `47.9–152.1s` | `T0` wins `6.8–38.2%` HU |
+| `giant_vs_mixed_strike` | `90M+12B → 90M+16B` | `5/0` | **`3/2`** | `41.9–113.4s` | `T0` wins `6.8–40.6%` HU |
+| `alien_vs_mixed_strike` | `90M+12B → 90M+22B` | `5/0` | **`3/2`** | `114.7–262.1s` | `T0` wins `37.7–51.8%` HU |
+| `giant_escort_vs_mixed_strike` | `130M+28B → 130M+36B` | `5/0` | **`3/2`** | `40.2–129.3s` | `T0` wins `63.1–98.8%` HU |
+
+Rollup: Human Giant Defending `10W/0L → 6W/4L`, Alien Giant Defending `10W/0L → 6W/4L`, `0` timeouts.

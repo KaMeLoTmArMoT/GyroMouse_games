@@ -71,16 +71,16 @@ export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "
   giant_vs_20_bombers: {
     group: "Giant Duels",
     blue: "1 Giant",
-    red: "20 Bomb",
+    red: "26 Bomb",
     blueCost: calcSideCost({ giant: 1 }),
-    redCost: calcSideCost({ bomber: 20 }),
+    redCost: calcSideCost({ bomber: 26 }),
   },
   giant_vs_mixed_strike: {
     group: "Giant Duels",
     blue: "1 Giant",
-    red: "90 Mosq + 12 Bomb",
+    red: "90 Mosq + 16 Bomb",
     blueCost: calcSideCost({ giant: 1 }),
-    redCost: calcSideCost({ mosquito: 90, bomber: 12 }),
+    redCost: calcSideCost({ mosquito: 90, bomber: 16 }),
   },
   alien_vs_100_mosquitoes: {
     group: "Giant Duels",
@@ -99,16 +99,16 @@ export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "
   alien_vs_20_bombers: {
     group: "Giant Duels",
     blue: "1 Alien Giant",
-    red: "20 Bomb",
+    red: "31 Bomb",
     blueCost: calcSideCost({ giant: 1 }),
-    redCost: calcSideCost({ bomber: 20 }),
+    redCost: calcSideCost({ bomber: 31 }),
   },
   alien_vs_mixed_strike: {
     group: "Giant Duels",
     blue: "1 Alien Giant",
-    red: "90 Mosq + 12 Bomb",
+    red: "90 Mosq + 22 Bomb",
     blueCost: calcSideCost({ giant: 1 }),
-    redCost: calcSideCost({ mosquito: 90, bomber: 12 }),
+    redCost: calcSideCost({ mosquito: 90, bomber: 22 }),
   },
   corvette_vs_corvette: {
     group: "Corvette Tests",
@@ -134,9 +134,9 @@ export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "
   giant_escort_vs_mixed_strike: {
     group: "Corvette Tests",
     blue: "1 Giant + 3 Corvettes",
-    red: "130 Mosq + 28 Bomb",
+    red: "130 Mosq + 36 Bomb",
     blueCost: calcSideCost({ giant: 1, corvette: 3 }),
-    redCost: calcSideCost({ mosquito: 130, bomber: 28 }),
+    redCost: calcSideCost({ mosquito: 130, bomber: 36 }),
   },
   mosquito_vs_mosquito: {
     group: "Swarm & Fleet",

@@ -324,7 +324,7 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
 
     case "giant_vs_20_bombers": {
       const ships: ShipState[] = [createHumanBroadsideGiant(0, [-1400, 0], 0, "human_giant_0")];
-      const count = 20;
+      const count = 26;
       const arcSpan = Math.PI * 0.72;
       const baseRadius = 2400;
 
@@ -344,7 +344,7 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
     case "giant_vs_mixed_strike": {
       const ships: ShipState[] = [createHumanBroadsideGiant(0, [0, 0], 0, "human_giant_0")];
       const mosquitoes = 90;
-      const bombers = 12;
+      const bombers = 16;
 
       // Mosquitoes on inner/flanking rings (~1500–2100u).
       const mosqRings = 3;
@@ -395,13 +395,13 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
 
     case "alien_vs_20_bombers": {
       const ships: ShipState[] = [createAlienNoseSniperGiant(0, [-1400, 0], 0, "alien_giant_0")];
-      spawnBomberArc(ships, 1, 20, -1400, rng);
+      spawnBomberArc(ships, 1, 31, -1400, rng);
       return ships;
     }
 
     case "alien_vs_mixed_strike": {
       const ships: ShipState[] = [createAlienNoseSniperGiant(0, [0, 0], 0, "alien_giant_0")];
-      spawnMixedStrike(ships, 1, 90, 12, rng);
+      spawnMixedStrike(ships, 1, 90, 22, rng);
       return ships;
     }
 
@@ -442,7 +442,7 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
         createCorvette(0, [-320, -480], -Math.PI / 2, "corvette_0_1"),
         createCorvette(0, [-320, 480], Math.PI / 2, "corvette_0_2"),
       ];
-      spawnMixedStrike(ships, 1, 130, 28, rng);
+      spawnMixedStrike(ships, 1, 130, 36, rng);
       return ships;
     }
 

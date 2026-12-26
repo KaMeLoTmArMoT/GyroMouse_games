@@ -173,8 +173,8 @@ const HUMAN_CORVETTE_PD: WeaponDefinition = {
 const ALIEN_CORVETTE_PULSE: WeaponDefinition = {
   weaponType: "plasma",
   name: "Strike Pulse Cannon",
-  damage: 46,
-  cooldown: 0.5,
+  damage: 50,
+  cooldown: 0.48,
   range: 1550,
   projectileSpeed: 1950,
   trackingSpeed: 3.1,

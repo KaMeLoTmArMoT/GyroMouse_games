@@ -181,8 +181,9 @@ describe("fleet builder matchups", () => {
     expect(openText).toContain("BLUE (T0)");
     expect(openText).toContain("RED (T1)");
     expect(openText).toContain("COST");
-    expect(openText).toContain("90 Mosq + 12 Bomb");
-    expect(openText).toContain("130 Mosq + 28 Bomb");
+    expect(openText).toContain("90 Mosq + 16 Bomb");
+    expect(openText).toContain("90 Mosq + 22 Bomb");
+    expect(openText).toContain("130 Mosq + 36 Bomb");
     expect(openText).toContain("3.0k");
     expect(openText).toContain("6.4k");
     expect(openText).toContain("Color = team (T0 / T1)");
@@ -210,12 +211,12 @@ describe("fleet builder matchups", () => {
     const cases: Array<{ id: string; blueCount: number; redCount: number }> = [
       { id: "rework:giant_vs_100_mosquitoes", blueCount: 1, redCount: 100 },
       { id: "rework:giant_vs_200_mosquitoes", blueCount: 1, redCount: 200 },
-      { id: "rework:giant_vs_20_bombers", blueCount: 1, redCount: 20 },
-      { id: "rework:giant_vs_mixed_strike", blueCount: 1, redCount: 102 },
+      { id: "rework:giant_vs_20_bombers", blueCount: 1, redCount: 26 },
+      { id: "rework:giant_vs_mixed_strike", blueCount: 1, redCount: 106 },
       { id: "rework:alien_vs_100_mosquitoes", blueCount: 1, redCount: 100 },
       { id: "rework:alien_vs_200_mosquitoes", blueCount: 1, redCount: 200 },
-      { id: "rework:alien_vs_20_bombers", blueCount: 1, redCount: 20 },
-      { id: "rework:alien_vs_mixed_strike", blueCount: 1, redCount: 102 },
+      { id: "rework:alien_vs_20_bombers", blueCount: 1, redCount: 31 },
+      { id: "rework:alien_vs_mixed_strike", blueCount: 1, redCount: 112 },
       { id: "rework:mosquito_vs_mosquito", blueCount: 50, redCount: 50 },
       { id: "rework:mosquito_warp_waves", blueCount: 300, redCount: 300 },
       { id: "rework:bomber_vs_bomber", blueCount: 20, redCount: 20 },
