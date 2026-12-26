@@ -41,6 +41,10 @@ export default defineConfig({
 					import.meta.dirname,
 					"games/space_battler/frontend/index.html",
 				),
+				space_battler_cinematic: resolve(
+					import.meta.dirname,
+					"games/space_battler/frontend/cinematic.html",
+				),
 			},
 		},
 	},

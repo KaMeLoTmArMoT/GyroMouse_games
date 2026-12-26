@@ -1,0 +1,346 @@
+import { drawAlienMonolithGiant } from "../canvas/alienGiantHull";
+import { drawHumanOberegGiant } from "../canvas/humanGiantHull";
+import {
+  type CinematicTimeline,
+  evaluateBeatSync,
+  GIANT_VS_GIANT_PUSH_UP_DEMO,
+} from "./beatSyncPlugin";
+
+const AUDIO_PRESETS = [
+  {
+    label: "push_up_demo_10_44.wav (34s drop demo)",
+    src: "../../../../scratch/cinematic_audio/push_up_demo_10_44.wav",
+  },
+  {
+    label: "push_up_techno.wav (full 2:07)",
+    src: "../../../../scratch/cinematic_audio/push_up_techno.wav",
+  },
+  {
+    label: "the_chant_rekkt.wav (full 3:42)",
+    src: "../../../../scratch/cinematic_audio/the_chant_rekkt.wav",
+  },
+  { label: "No audio (visual clock)", src: "" },
+];
+
+const CUE_COLORS = ["#38bdf8", "#f59e0b", "#fb7185", "#f43f5e", "#a78bfa"];
+
+function mountUI() {
+  document.body.innerHTML = `
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; height: 100%; background: #05080f; color: #e2e8f0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        display: flex; flex-direction: column; overflow: hidden;
+      }
+      header {
+        display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+        background: #0c1220; border-bottom: 1px solid #1e293b; flex-wrap: wrap;
+      }
+      header h1 { font-size: 14px; font-weight: 600; margin: 0 8px 0 0; }
+      button, select, label.btn {
+        background: #162033; color: #e2e8f0; border: 1px solid #1e293b;
+        border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+      }
+      button:hover, label.btn:hover { background: #1e2c46; }
+      button.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; font-weight: 600; }
+      input[type="file"] { display: none; }
+      .meta { margin-left: auto; font-size: 12px; color: #94a3b8; display: flex; gap: 12px; font-variant-numeric: tabular-nums; }
+      .stage { position: relative; flex: 1; min-height: 0; }
+      canvas { display: block; width: 100%; height: 100%; }
+      .hud {
+        position: absolute; top: 12px; left: 12px; background: rgba(12,18,32,0.78);
+        border: 1px solid rgba(56,189,248,0.25); border-radius: 8px; padding: 8px 12px;
+        font-size: 12px; line-height: 1.45; pointer-events: none; backdrop-filter: blur(4px);
+      }
+      .hud .cue { color: #f59e0b; font-weight: 600; }
+      .hud .sub { color: #94a3b8; font-size: 11px; }
+      footer { background: #0c1220; border-top: 1px solid #1e293b; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+      .scrubber-wrap { display: flex; align-items: center; gap: 10px; }
+      #scrubber { flex: 1; accent-color: #38bdf8; }
+      .cues-bar { display: flex; height: 18px; border-radius: 4px; overflow: hidden; border: 1px solid #1e293b; }
+      .cue-seg {
+        display: flex; align-items: center; justify-content: center; font-size: 10px;
+        color: #0b1120; font-weight: 600; white-space: nowrap; overflow: hidden;
+        text-overflow: ellipsis; cursor: pointer; padding: 0 4px;
+      }
+    </style>
+    <header>
+      <h1>Space Battler — Cinematic Preview</h1>
+      <button id="playBtn" class="primary">Play</button>
+      <button id="resetBtn">Reset</button>
+      <select id="audioSelect"></select>
+      <label class="btn">Custom WAV <input id="audioInput" type="file" accept="audio/*" /></label>
+      <span id="audioName" style="font-size:12px;color:#94a3b8;">Ready</span>
+      <div class="meta">
+        <span id="clockTxt">10.00s / 44.00s</span>
+        <span id="bpmTxt">161.5 BPM</span>
+      </div>
+    </header>
+    <div class="stage">
+      <canvas id="view"></canvas>
+      <div class="hud">
+        <div>Cue: <span class="cue" id="cueName">approach_wide</span></div>
+        <div class="sub" id="cueStats"></div>
+      </div>
+    </div>
+    <footer>
+      <div class="scrubber-wrap">
+        <span id="startLbl" style="font-size:11px;color:#94a3b8;width:36px;">10s</span>
+        <input id="scrubber" type="range" min="0" max="34" step="0.02" value="0" />
+        <span id="endLbl" style="font-size:11px;color:#94a3b8;width:36px;text-align:right;">44s</span>
+      </div>
+      <div class="cues-bar" id="cuesBar"></div>
+    </footer>
+    <audio id="audioEl"></audio>
+  `;
+}
+
+function drawShield(ctx: CanvasRenderingContext2D, radius: number, isAlien: boolean, glow: number) {
+  const grad = ctx.createRadialGradient(0, 0, radius * 0.55, 0, 0, radius);
+  grad.addColorStop(0, "rgba(0,0,0,0)");
+  grad.addColorStop(
+    1,
+    isAlien
+      ? `rgba(251,113,133,${0.14 + glow * 0.28})`
+      : `rgba(56,189,248,${0.14 + glow * 0.28})`,
+  );
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = isAlien
+    ? `rgba(251,113,133,${0.32 + glow * 0.4})`
+    : `rgba(56,189,248,${0.32 + glow * 0.4})`;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+}
+
+function startPlayer(timeline: CinematicTimeline) {
+  mountUI();
+
+  const canvas = document.getElementById("view") as HTMLCanvasElement;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const playBtn = document.getElementById("playBtn") as HTMLButtonElement;
+  const resetBtn = document.getElementById("resetBtn") as HTMLButtonElement;
+  const audioSelect = document.getElementById("audioSelect") as HTMLSelectElement;
+  const audioInput = document.getElementById("audioInput") as HTMLInputElement;
+  const audioName = document.getElementById("audioName") as HTMLSpanElement;
+  const audioEl = document.getElementById("audioEl") as HTMLAudioElement;
+  const scrubber = document.getElementById("scrubber") as HTMLInputElement;
+  const clockTxt = document.getElementById("clockTxt") as HTMLSpanElement;
+  const bpmTxt = document.getElementById("bpmTxt") as HTMLSpanElement;
+  const cueName = document.getElementById("cueName") as HTMLSpanElement;
+  const cueStats = document.getElementById("cueStats") as HTMLDivElement;
+  const cuesBar = document.getElementById("cuesBar") as HTMLDivElement;
+
+  const duration = timeline.windowEndSec - timeline.windowStartSec;
+  scrubber.max = String(duration);
+  bpmTxt.textContent = `${timeline.bpm} BPM`;
+
+  for (const preset of AUDIO_PRESETS) {
+    const opt = document.createElement("option");
+    opt.value = preset.src;
+    opt.textContent = preset.label;
+    audioSelect.appendChild(opt);
+  }
+
+  let hasAudio = false;
+  let playing = false;
+  let localTime = 0;
+  let lastTs = 0;
+  const cam = { x: 0, y: 0, zoom: 0.28 };
+
+  const applyAudio = (src: string, label: string) => {
+    if (!src) {
+      audioEl.pause();
+      audioEl.removeAttribute("src");
+      hasAudio = false;
+      audioName.textContent = "Visual clock only";
+      return;
+    }
+    audioEl.src = src;
+    audioEl.currentTime = localTime;
+    hasAudio = true;
+    audioName.textContent = label;
+  };
+
+  audioSelect.onchange = () => {
+    applyAudio(audioSelect.value, audioSelect.options[audioSelect.selectedIndex].text);
+    if (playing && hasAudio) audioEl.play().catch(() => {});
+  };
+  applyAudio(AUDIO_PRESETS[0].src, AUDIO_PRESETS[0].label);
+
+  const seek = (sec: number) => {
+    localTime = Math.max(0, Math.min(duration, sec));
+    scrubber.value = localTime.toFixed(2);
+    if (hasAudio) audioEl.currentTime = localTime;
+  };
+
+  timeline.cues.forEach((cue, i) => {
+    const seg = document.createElement("div");
+    seg.className = "cue-seg";
+    seg.style.flex = String(cue.endSec - cue.startSec);
+    seg.style.background = CUE_COLORS[i % CUE_COLORS.length];
+    seg.textContent = cue.id.replace(/_/g, " ");
+    seg.onclick = () => seek(cue.startSec - timeline.windowStartSec);
+    cuesBar.appendChild(seg);
+  });
+
+  playBtn.onclick = () => {
+    playing = !playing;
+    playBtn.textContent = playing ? "Pause" : "Play";
+    if (hasAudio) {
+      if (playing) audioEl.play().catch(() => {});
+      else audioEl.pause();
+    }
+    lastTs = performance.now();
+  };
+  resetBtn.onclick = () => {
+    playing = false;
+    playBtn.textContent = "Play";
+    if (hasAudio) audioEl.pause();
+    seek(0);
+  };
+  scrubber.oninput = () => seek(Number.parseFloat(scrubber.value));
+  audioInput.onchange = () => {
+    const file = audioInput.files?.[0];
+    if (!file) return;
+    applyAudio(URL.createObjectURL(file), file.name);
+  };
+  audioEl.onended = () => {
+    playing = false;
+    playBtn.textContent = "Play";
+    seek(0);
+  };
+
+  const resize = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const r = canvas.getBoundingClientRect();
+    canvas.width = Math.max(1, Math.floor(r.width * dpr));
+    canvas.height = Math.max(1, Math.floor(r.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  window.addEventListener("resize", resize);
+  resize();
+
+  const render = (ts: number) => {
+    const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0;
+    lastTs = ts;
+
+    if (playing) {
+      if (hasAudio && !audioEl.paused) {
+        localTime = Math.min(duration, audioEl.currentTime);
+      } else {
+        localTime += dt;
+        if (localTime >= duration) {
+          localTime = duration;
+          playing = false;
+          playBtn.textContent = "Play";
+        }
+      }
+      scrubber.value = localTime.toFixed(2);
+    }
+
+    const trackSec = timeline.windowStartSec + localTime;
+    const fx = evaluateBeatSync(timeline, trackSec, true);
+
+    const progress = localTime / duration;
+    const sep = 1900 - progress * 650;
+    const t0x = -sep * 0.5;
+    const t1x = sep * 0.5;
+
+    let tx = 0;
+    if (fx.camera.mode === "focus_ship") {
+      tx = (fx.camera.target === "team1_flagship" ? t1x : t0x) + fx.camera.offsetX;
+    }
+    const damp = 1 - Math.exp(-dt * 2.2);
+    cam.x += (tx - cam.x) * damp;
+    cam.zoom += (fx.camera.zoom - cam.zoom) * damp;
+
+    const r = canvas.getBoundingClientRect();
+    ctx.fillStyle = "#05080f";
+    ctx.fillRect(0, 0, r.width, r.height);
+
+    if (fx.dropFlash > 0) {
+      ctx.fillStyle = `rgba(251,113,133,${fx.dropFlash})`;
+      ctx.fillRect(0, 0, r.width, r.height);
+    }
+
+    ctx.save();
+    ctx.translate(r.width / 2 + fx.shakeX, r.height / 2 + fx.shakeY);
+    ctx.scale(cam.zoom, cam.zoom);
+    ctx.translate(-cam.x, -cam.y);
+
+    // Tactical grid
+    ctx.strokeStyle = "rgba(30,41,59,0.45)";
+    ctx.lineWidth = 4;
+    for (let gx = -3000; gx <= 3000; gx += 500) {
+      ctx.beginPath();
+      ctx.moveTo(gx, -2000);
+      ctx.lineTo(gx, 2000);
+      ctx.stroke();
+    }
+    for (let gy = -2000; gy <= 2000; gy += 500) {
+      ctx.beginPath();
+      ctx.moveTo(-3000, gy);
+      ctx.lineTo(3000, gy);
+      ctx.stroke();
+    }
+
+    // Stylized salvo exchange starting in buildup
+    if (trackSec >= 20) {
+      const shots = trackSec >= timeline.dropSec ? 7 : 2;
+      for (let i = 0; i < shots; i++) {
+        const p = (localTime * fx.timeScale * (1.2 + i * 0.13)) % 1;
+        const x0 = t0x + 260 + (t1x - t0x - 520) * p;
+        const y0 = (i - (shots - 1) / 2) * 34;
+        ctx.strokeStyle = `rgba(56,189,248,${0.4 + fx.beatFlash * 0.45})`;
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(x0 - 110, y0);
+        ctx.lineTo(x0, y0);
+        ctx.stroke();
+
+        if (trackSec >= timeline.dropSec) {
+          const x1 = t1x - 260 - (t1x - t0x - 520) * ((p + 0.4) % 1);
+          ctx.strokeStyle = `rgba(251,113,133,${0.4 + fx.beatFlash * 0.45})`;
+          ctx.lineWidth = 9;
+          ctx.beginPath();
+          ctx.moveTo(x1 + 120, y0 * 0.7);
+          ctx.lineTo(x1, y0 * 0.7);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Real Human Obereg Giant (T0)
+    ctx.save();
+    ctx.translate(t0x, 0);
+    drawShield(ctx, 320, false, fx.glowPulse);
+    drawHumanOberegGiant(ctx, 440, "#4b5563", "#1e293b", "#38bdf8");
+    ctx.restore();
+
+    // Real Alien Monolith Giant (T1)
+    ctx.save();
+    ctx.translate(t1x, 0);
+    ctx.rotate(Math.PI);
+    drawShield(ctx, 320, true, fx.glowPulse);
+    drawAlienMonolithGiant(ctx, 440, "#27272a", "#0f172a", "#fb7185");
+    ctx.restore();
+
+    ctx.restore();
+
+    clockTxt.textContent = `${trackSec.toFixed(2)}s / ${timeline.windowEndSec.toFixed(2)}s`;
+    cueName.textContent = fx.cueId;
+    cueStats.textContent = `zoom ${cam.zoom.toFixed(2)} · timeScale ${fx.timeScale.toFixed(2)}x · glow ${fx.glowPulse.toFixed(2)}`;
+
+    requestAnimationFrame(render);
+  };
+
+  requestAnimationFrame(render);
+}
+
+startPlayer(GIANT_VS_GIANT_PUSH_UP_DEMO);

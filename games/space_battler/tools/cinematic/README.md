@@ -56,8 +56,13 @@ Remove-Item scratch/cinematic_audio/the_chant_rekkt.wav
 
 ## Two-Step Integration Plan (after Perf Waves 2–4)
 
-1. **Level 1 (Render + Camera only, zero sim changes)**:
-   - Drive subtle `camShake`, shield/engine glow pulse, and slow-mo/zoom cues from `beatTicks`, `drops`, and `sections`.
-   - Load the user's local audio file in the browser via Web Audio API (no copyrighted audio stored in git).
-2. **Level 2 (Director Timeline)**:
-   - Bind deterministic scenario triggers (warp reinforcement waves, broadside focus cues, breakdown slow-mo) to `startTick`/`endTick` under a fixed `seed`.
+1. **Level 1 (Hidden Page — Done as scaffold)**:
+   - `games/space_battler/frontend/cinematic.html` (separate Vite entry `space_battler_cinematic`, not in main menu).
+   - `src/cinematic/beatSyncPlugin.ts` (decoupled camera/shake/glow evaluator; zero sim dependencies).
+   - `src/cinematic/cinematicMain.tsx` / `.ts` (renders real Giant hulls with audio dropdown & timeline cues).
+2. **Level 2 (Director Mode on top of real sim — "not a puppeteer, a good director")**:
+   - Feed `cinematic.html` from the real `giant_vs_giant` (`seed: 42`, `FIXED_STEP = 1/60`) simulation instead of placeholder motion/tracers.
+   - Apply light, temporary **cinematic nudges** on cue ticks rather than faking trajectories:
+     - **Buildup:** slightly slow time (`timeScale`) or hold/delay a big salvo just before the drop.
+     - **Drop:** briefly reset/align turret or railgun cooldowns for a synchronized broadside/spinal hit, plus subtle `shake` and glow pulse.
+     - **Breakdown:** ease camera wide or dip `timeScale` to let impacts breathe.
