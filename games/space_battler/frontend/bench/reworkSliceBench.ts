@@ -19,7 +19,7 @@ import {
   createMosquito,
   createTorpedoBomber,
 } from "../src/engine/reworkProfiles";
-import { ClientCombatSimulation } from "../src/engine/simulation";
+import { ClientCombatSimulation, createSimOpCounters } from "../src/engine/simulation";
 import { SimulationPresentationMetadataPacker } from "../src/engine/simulationPresentationMetadata";
 import {
   createSimulationSnapshotBuffer,
@@ -49,6 +49,8 @@ interface CliOptions {
   format: OutputFormat;
   jobs: number;
   profile: boolean;
+  counters: boolean;
+  ticks: number | null;
 }
 
 interface PresetRunResult {
@@ -87,12 +89,23 @@ function parseArgs(argv: string[]): CliOptions {
   let format: OutputFormat = "table";
   let jobs = Math.min(4, Math.max(1, os.cpus().length - 1));
   let profile = false;
+  let counters = false;
+  let ticks: number | null = null;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const next = argv[i + 1];
     if (arg === "--profile") {
       profile = true;
+    } else if (arg === "--counters") {
+      counters = true;
+    } else if (arg === "--ticks" && next) {
+      const parsed = Number(next);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        throw new Error(`Invalid --ticks "${next}". Expected positive integer.`);
+      }
+      ticks = parsed;
+      i++;
     } else if (arg === "--preset" && next) {
       if (
         next === "all" ||
@@ -144,7 +157,7 @@ function parseArgs(argv: string[]): CliOptions {
     }
   }
 
-  return { preset, seeds, maxTime, format, jobs, profile };
+  return { preset, seeds, maxTime, format, jobs, profile, counters, ticks };
 }
 
 function createBenchRng(seed: number): () => number {
@@ -363,6 +376,8 @@ function runStress(
   format: OutputFormat,
   profile: boolean,
   mode: "stress" | "proj-stress" | "mega-stress" | "capital-wall" = "stress",
+  counters = false,
+  ticks = STRESS_TICKS,
 ): void {
   configureArena(DEFAULT_ARENA_RADIUS);
   const sim = new ClientCombatSimulation("empty_void");
@@ -389,6 +404,9 @@ function runStress(
   const phaseSamples = new Map<string, number[]>();
   const collectProfile =
     profile || mode === "proj-stress" || mode === "mega-stress" || mode === "capital-wall";
+  const collectCounters = profile || counters;
+  const opCounters = collectCounters ? createSimOpCounters() : undefined;
+  if (opCounters) sim.opCounters = opCounters;
   if (collectProfile) {
     sim.onPhaseTiming = (phase, ms) => {
       let arr = phaseSamples.get(phase);
@@ -413,7 +431,7 @@ function runStress(
   let maxNonMissiles = 0;
   let byteLength = 0;
 
-  for (let i = 0; i < STRESS_TICKS; i++) {
+  for (let i = 0; i < ticks; i++) {
     const start = performance.now();
     sim.update(FIXED_STEP);
     durations.push(performance.now() - start);
@@ -449,7 +467,7 @@ function runStress(
   const p95 = percentile(sorted, 0.95);
   const p99 = percentile(sorted, 0.99);
   const max = sorted[sorted.length - 1];
-  const avgProjectiles = sumProjectiles / STRESS_TICKS;
+  const avgProjectiles = sumProjectiles / ticks;
   const hitProjectileCap = maxProjectiles >= MAX_WORKER_PROJECTILES;
 
   const phases: Record<string, { avgMs: number; p95Ms: number; maxMs: number }> = {};
@@ -480,7 +498,7 @@ function runStress(
         {
           mode,
           warmupTicks,
-          ticks: STRESS_TICKS,
+          ticks,
           ships: sim.ships.length,
           activeTurrets: sim.turretPool.activeCount,
           byteLength,
@@ -500,6 +518,7 @@ function runStress(
                 phases,
               }
             : {}),
+          ...(opCounters ? { opCounters } : {}),
         },
         null,
         2,
@@ -509,7 +528,7 @@ function runStress(
   }
 
   console.log(
-    `reworkSliceBench [${mode}] (${warmupTicks > 0 ? `${warmupTicks} warmup + ` : ""}${STRESS_TICKS} ticks / 5s @ 60Hz)`,
+    `reworkSliceBench [${mode}] (${warmupTicks > 0 ? `${warmupTicks} warmup + ` : ""}${ticks} ticks / ${(ticks / 60).toFixed(1)}s @ 60Hz)`,
   );
   console.log(`  ships:          ${sim.ships.length}`);
   console.log(`  activeTurrets:  ${sim.turretPool.activeCount}`);
@@ -531,6 +550,12 @@ function runStress(
         `    ${phase.padEnd(12)} ${stat.avgMs.toFixed(3).padStart(7)} / ${stat.p95Ms.toFixed(3).padStart(7)} / ${stat.maxMs.toFixed(3).padStart(7)}`,
       );
     }
+  }
+  if (opCounters) {
+    console.log("  opCounters (deterministic total):");
+    console.log(
+      `    gridCellsScanned=${opCounters.gridCellsScanned} candidatesTested=${opCounters.candidatesTested} losChecks=${opCounters.losChecks} missileThreatCalls=${opCounters.missileThreatCalls} projectileHitTests=${opCounters.projectileHitTests}`,
+    );
   }
 }
 
@@ -874,7 +899,7 @@ async function main(): Promise<void> {
     opts.preset === "mega-stress" ||
     opts.preset === "capital-wall"
   ) {
-    runStress(opts.format, opts.profile, opts.preset);
+    runStress(opts.format, opts.profile, opts.preset, opts.counters, opts.ticks ?? STRESS_TICKS);
     return;
   }
 

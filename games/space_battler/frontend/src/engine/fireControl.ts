@@ -201,6 +201,24 @@ export function guidedObstacleAvoidanceAngle(
   return heading;
 }
 
+export interface SimOpCounters {
+  gridCellsScanned: number;
+  candidatesTested: number;
+  losChecks: number;
+  missileThreatCalls: number;
+  projectileHitTests: number;
+}
+
+export function createSimOpCounters(): SimOpCounters {
+  return {
+    gridCellsScanned: 0,
+    candidatesTested: 0,
+    losChecks: 0,
+    missileThreatCalls: 0,
+    projectileHitTests: 0,
+  };
+}
+
 export interface FireSolution {
   kind: "ship" | "missile";
   target: ShipState | ProjectileState;
@@ -393,6 +411,7 @@ function getShipEnemyCandidates(
   shipTeam: number,
   currentTick: number,
   hasIntel: boolean,
+  opCounters?: SimOpCounters,
 ): number {
   const sx = ship.pos[0];
   const sy = ship.pos[1];
@@ -438,12 +457,14 @@ function getShipEnemyCandidates(
       for (let cy = minY; cy <= maxY; cy++) {
         const row = cy * width;
         for (let cx = minX; cx <= maxX; cx++) {
+          if (opCounters) opCounters.gridCellsScanned++;
           for (let idx = heads[row + cx]; idx !== -1; idx = next[idx]) {
             candidates[idx >>> 5] |= 1 << (idx & 31);
           }
         }
       }
       for (let idx = nextFcGridIndex(0); idx < count; idx = nextFcGridIndex(idx + 1)) {
+        if (opCounters) opCounters.candidatesTested++;
         if ((flags[idx] & FC_FLAG_ELIGIBLE) === 0 || teamCode[idx] === shipTeam) continue;
         const dx = posX[idx] - sx;
         const dy = posY[idx] - sy;
@@ -455,6 +476,7 @@ function getShipEnemyCandidates(
   }
   if (!usedGrid) {
     for (let idx = 0; idx < count; idx++) {
+      if (opCounters) opCounters.candidatesTested++;
       if ((flags[idx] & FC_FLAG_ELIGIBLE) === 0 || teamCode[idx] === shipTeam) continue;
       if (!hasIntel) {
         const dx = posX[idx] - sx;
@@ -502,6 +524,7 @@ export interface AcquireShipPrecomputed {
   sinH: number;
   ewJammed: boolean;
   navCtx: NavigationContext | undefined;
+  opCounters?: SimOpCounters;
 }
 
 const acquireMuzzleScratch: Vector2 = [0, 0];
@@ -1086,6 +1109,7 @@ function getShipMissileCandidates(
   index: MissileContext,
   enemyMissiles: ProjectileState[],
   grid: MissileGrid | null,
+  opCounters?: SimOpCounters,
 ): number {
   const sx = ship.pos[0];
   const sy = ship.pos[1];
@@ -1125,7 +1149,9 @@ function getShipMissileCandidates(
     for (let cy = minCy; cy <= maxCy; cy++) {
       const row = cy * grid.width;
       for (let cx = minCx; cx <= maxCx; cx++) {
+        if (opCounters) opCounters.gridCellsScanned++;
         for (let i = grid.heads[row + cx]; i !== -1; i = grid.next[i]) {
+          if (opCounters) opCounters.candidatesTested++;
           const missile = enemyMissiles[i];
           if (
             missile.ownerTeam === shipTeam ||
@@ -1142,6 +1168,7 @@ function getShipMissileCandidates(
     }
   } else {
     for (let i = 0; i < enemyMissiles.length; i++) {
+      if (opCounters) opCounters.candidatesTested++;
       const missile = enemyMissiles[i];
       if (
         missile.ownerTeam === shipTeam ||
@@ -1299,7 +1326,9 @@ function evaluateAcquireScalar(
   tvx: number,
   tvy: number,
   targetSurfaceRadius = 0,
+  opCounters?: SimOpCounters,
 ): void {
+  if (opCounters) opCounters.losChecks++;
   if (!hasClearLineOfSight(muzzle, tx, ty, guided, launchSpread, turnRadius, mapObstacles)) return;
   const dx = tx - muzzleX;
   const dy = ty - muzzleY;
@@ -1328,6 +1357,7 @@ function evaluateAcquireScalar(
       )
     )
       return;
+    if (opCounters) opCounters.losChecks++;
     if (!hasClearLineOfSight(muzzle, aimX, aimY, guided, launchSpread, turnRadius, mapObstacles))
       return;
   }
@@ -1433,6 +1463,7 @@ export function acquireMountTarget(
   out?: FireSolution,
   outAim?: Vector2,
 ): FireSolution | null {
+  const opCounters = shipPrecomputed?.opCounters;
   const cosH = shipPrecomputed ? shipPrecomputed.cosH : Math.cos(ship.heading);
   const sinH = shipPrecomputed ? shipPrecomputed.sinH : Math.sin(ship.heading);
   const muzzleX = ship.pos[0] + (turret.offset[0] * cosH - turret.offset[1] * sinH);
@@ -1585,6 +1616,7 @@ export function acquireMountTarget(
             existingTarget.velocity[0],
             existingTarget.velocity[1],
             surfRadius,
+            opCounters,
           );
           if (state.bestTarget === existingTarget) {
             if (existingTarget.id !== primaryId) turret.sideTargetId = existingTarget.id;
@@ -1634,7 +1666,13 @@ export function acquireMountTarget(
     let useGrid = false;
     if (ship.turrets.length >= 4) {
       useShipCache = true;
-      shipCacheCount = getShipEnemyCandidates(ship, shipTeam, currentTick, intelStore !== undefined);
+      shipCacheCount = getShipEnemyCandidates(
+        ship,
+        shipTeam,
+        currentTick,
+        intelStore !== undefined,
+        opCounters,
+      );
     } else if (fireControlSoA.gridBuilt && (!intelStore || !allowBlindFire)) {
       const queryRadius = weapon.range + fireControlSoA.maxSurfaceBound;
       const pad = Math.max(1, queryRadius) * Number.EPSILON * 8;
@@ -1652,6 +1690,7 @@ export function acquireMountTarget(
         for (let cy = minY; cy <= maxY; cy++) {
           const row = cy * width;
           for (let cx = minX; cx <= maxX; cx++) {
+            if (opCounters) opCounters.gridCellsScanned++;
             for (let idx = heads[row + cx]; idx !== -1; idx = next[idx]) {
               candidates[idx >>> 5] |= 1 << (idx & 31);
             }
@@ -1665,6 +1704,7 @@ export function acquireMountTarget(
       useShipCache ? iter < shipCacheCount : iter < count;
       iter = useShipCache ? iter + 1 : useGrid ? nextFcGridIndex(iter + 1) : iter + 1
     ) {
+      if (opCounters) opCounters.candidatesTested++;
       const i = useShipCache ? shipEnemyCandidates[iter] : iter;
       const f = flags[i];
       if (!useShipCache && ((f & FC_FLAG_ELIGIBLE) === 0 || teamCode[i] === shipTeam)) continue;
@@ -1789,6 +1829,7 @@ export function acquireMountTarget(
         tvx,
         tvy,
         surfRadius,
+        opCounters,
       );
       if (capCandidates && ++evaluated >= maxCandidates) break;
     }
@@ -1796,6 +1837,7 @@ export function acquireMountTarget(
     const enemies = navCtx?.teamEnemies.get(ship.team) ?? ships;
     const resolveDefended = () => (defendedShips ??= getDefendedFleet(ships, ship));
     for (let i = 0; i < enemies.length; i++) {
+      if (opCounters) opCounters.candidatesTested++;
       const enemy = enemies[i];
       if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team) continue;
       let isGhost = false;
@@ -1896,6 +1938,7 @@ export function acquireMountTarget(
         tvx,
         tvy,
         surfRadius,
+        opCounters,
       );
     }
   }
@@ -1911,10 +1954,11 @@ export function acquireMountTarget(
       const grid = getEnemyMissileGrid(index, ship.team, enemyMissiles);
       const shipMissileCount =
         index.stablePayloads && ship.turrets.length >= 4
-          ? getShipMissileCandidates(ship, index, enemyMissiles, grid)
+          ? getShipMissileCandidates(ship, index, enemyMissiles, grid, opCounters)
           : -1;
       if (shipMissileCount >= 0) {
         for (let ci = 0; ci < shipMissileCount; ci++) {
+          if (opCounters) opCounters.candidatesTested++;
           const i = shipMissileIndicesScratch[ci];
           const missile = enemyMissiles[i];
           const mx = missile.pos[0];
@@ -1923,6 +1967,7 @@ export function acquireMountTarget(
           const dyM = my - muzzleY;
           if (dxM * dxM + dyM * dyM > rangeSq) continue;
           if (!inMountArcVector(dxM, dyM, circular, midCos, midSin, cosHalf, cosHalfSq)) continue;
+          if (opCounters) opCounters.missileThreatCalls++;
           const scored = lazyDefended
             ? scoreMissileThreatCached(
                 missile,
@@ -1964,6 +2009,8 @@ export function acquireMountTarget(
             my,
             missile.velocity[0],
             missile.velocity[1],
+            0,
+            opCounters,
           );
         }
       } else if (grid) {
@@ -1982,7 +2029,9 @@ export function acquireMountTarget(
         for (let cy = minCy; cy <= maxCy; cy++) {
           const row = cy * grid.width;
           for (let cx = minCx; cx <= maxCx; cx++) {
+            if (opCounters) opCounters.gridCellsScanned++;
             for (let i = grid.heads[row + cx]; i !== -1; i = grid.next[i]) {
+              if (opCounters) opCounters.candidatesTested++;
               const missile = enemyMissiles[i];
               if (
                 missile.ownerTeam === ship.team ||
@@ -1998,6 +2047,7 @@ export function acquireMountTarget(
               if (dxM * dxM + dyM * dyM > rangeSq) continue;
               if (!inMountArcVector(dxM, dyM, circular, midCos, midSin, cosHalf, cosHalfSq))
                 continue;
+              if (opCounters) opCounters.missileThreatCalls++;
               const scored = lazyDefended
                 ? scoreMissileThreatCached(
                     missile,
@@ -2043,12 +2093,15 @@ export function acquireMountTarget(
                 my,
                 missile.velocity[0],
                 missile.velocity[1],
+                0,
+                opCounters,
               );
             }
           }
         }
       } else {
         for (let i = 0; i < enemyMissiles.length; i++) {
+          if (opCounters) opCounters.candidatesTested++;
           const missile = enemyMissiles[i];
           if (
             missile.ownerTeam === ship.team ||
@@ -2063,6 +2116,7 @@ export function acquireMountTarget(
           const dyM = my - muzzleY;
           if (dxM * dxM + dyM * dyM > rangeSq) continue;
           if (!inMountArcVector(dxM, dyM, circular, midCos, midSin, cosHalf, cosHalfSq)) continue;
+          if (opCounters) opCounters.missileThreatCalls++;
           const scored = lazyDefended
             ? scoreMissileThreatCached(
                 missile,
@@ -2104,6 +2158,8 @@ export function acquireMountTarget(
             my,
             missile.velocity[0],
             missile.velocity[1],
+            0,
+            opCounters,
           );
         }
       }

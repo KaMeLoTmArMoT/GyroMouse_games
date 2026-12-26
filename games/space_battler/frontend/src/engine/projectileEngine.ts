@@ -1,7 +1,7 @@
 import type { ProjectileState, ShipState, Vector2, WeaponDefinition } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
 import { circleContactFraction, type MapObstacle, mapObstacleHitFraction } from "./battleMaps";
-import { guidedObstacleAvoidanceAngle, sweptHit } from "./fireControl";
+import { guidedObstacleAvoidanceAngle, type SimOpCounters, sweptHit } from "./fireControl";
 import { clamp, normalizeAngle, vecAdd, vecScale, vecSub } from "./math2d";
 import { EW_JAM_RADIUS_SQ, isJammedByEnemyEw, navigationContext } from "./navigationContext";
 import {
@@ -155,6 +155,7 @@ export class ProjectileEngine {
   private missileGridCandidates = new Uint32Array(8);
   private missileGridWordCount = 0;
   private maxMissileExtent = 0;
+  private opCounters?: SimOpCounters;
 
   constructor(context: ProjectileContext) {
     this.context = context;
@@ -255,9 +256,11 @@ export class ProjectileEngine {
     const width = this.gridWidth;
     const heads = this.missileGridHeads;
     const next = this.missileGridNext;
+    const opCounters = this.opCounters;
     for (let y = minY; y <= maxY; y++) {
       const rowOffset = y * width;
       for (let x = minX; x <= maxX; x++) {
+        if (opCounters) opCounters.gridCellsScanned++;
         for (let idx = heads[rowOffset + x]; idx !== -1; idx = next[idx]) {
           candidates[idx >>> 5] |= 1 << (idx & 31);
         }
@@ -316,6 +319,7 @@ export class ProjectileEngine {
 
         for (let x = xStart; x <= xEnd; x++) {
           if (r > 0 && !onYEdge && x !== cx - r && x !== cx + r) continue;
+          if (this.opCounters) this.opCounters.gridCellsScanned++;
           const head = this.gridHeads[rowOffset + x];
           if (head === -1) continue;
 
@@ -374,7 +378,9 @@ export class ProjectileEngine {
     mapObstacles?: readonly MapObstacle[],
     teamIntel?: TeamIntel,
     tick?: number,
+    opCounters?: SimOpCounters,
   ): void {
+    this.opCounters = opCounters;
     const shipCount = aliveShips.length;
     const navCtx = navigationContext(aliveShips);
     let fallbackEw: ShipState[] | undefined;
@@ -714,6 +720,7 @@ export class ProjectileEngine {
             const missile = activeMissiles[i];
             if (missile.ownerTeam === p.ownerTeam || missile.hp <= 0 || missile.lifetime <= 0)
               continue;
+            if (opCounters) opCounters.projectileHitTests++;
             const old = starts.get(missile.id) ?? missile.pos;
             const finish = vecAdd(
               old,
@@ -795,6 +802,7 @@ export class ProjectileEngine {
       const p = active[i];
       if (p.hp > 0) out.push(p);
     }
+    this.opCounters = undefined;
   }
 
   private refreshDamagedShip(
@@ -841,9 +849,11 @@ export class ProjectileEngine {
       const wordCount = this.gridWordCount;
       candidates.fill(0, 0, wordCount);
       const width = this.gridWidth;
+      const opCounters = this.opCounters;
       for (let y = minY; y <= maxY; y++) {
         const rowOffset = y * width;
         for (let x = minX; x <= maxX; x++) {
+          if (opCounters) opCounters.gridCellsScanned++;
           for (let idx = this.gridHeads[rowOffset + x]; idx !== -1; idx = this.gridNext[idx]) {
             candidates[idx >>> 5] |= 1 << (idx & 31);
           }
@@ -970,11 +980,13 @@ export class ProjectileEngine {
     let victim = -1;
     let first = Infinity;
     let bestDistance = Infinity;
+    const opCounters = this.opCounters;
 
     if (shipCount <= 32) {
       for (let i = 0; i < shipCount; i++) {
         const ship = aliveShips[i];
         if (!ship.isAlive || ship.team === team) continue;
+        if (opCounters) opCounters.projectileHitTests++;
         const offset = i * 5;
         const ox = shipSweeps[offset];
         const oy = shipSweeps[offset + 1];
@@ -1025,6 +1037,7 @@ export class ProjectileEngine {
     for (let y = minY; y <= maxY; y++) {
       const rowOffset = y * width;
       for (let x = minX; x <= maxX; x++) {
+        if (opCounters) opCounters.gridCellsScanned++;
         for (let idx = heads[rowOffset + x]; idx !== -1; idx = next[idx]) {
           candidates[idx >>> 5] |= 1 << (idx & 31);
         }
@@ -1040,6 +1053,7 @@ export class ProjectileEngine {
         bits ^= lsb;
         const ship = aliveShips[i];
         if (!ship.isAlive || ship.team === team) continue;
+        if (opCounters) opCounters.projectileHitTests++;
         const offset = i * 5;
         const ox = shipSweeps[offset];
         const oy = shipSweeps[offset + 1];
@@ -1101,9 +1115,11 @@ export class ProjectileEngine {
     const wordCount = this.gridWordCount;
     candidates.fill(0, 0, wordCount);
     const width = this.gridWidth;
+    const opCounters = this.opCounters;
     for (let y = minY; y <= maxY; y++) {
       const rowOffset = y * width;
       for (let x = minX; x <= maxX; x++) {
+        if (opCounters) opCounters.gridCellsScanned++;
         for (let idx = this.gridHeads[rowOffset + x]; idx !== -1; idx = this.gridNext[idx]) {
           candidates[idx >>> 5] |= 1 << (idx & 31);
         }
@@ -1124,6 +1140,7 @@ export class ProjectileEngine {
         const ship = aliveShips[i];
         if (!ship.isAlive || ship.isDebris || ship.team === ownerTeam) continue;
         if (piercedIds?.has(ship.id)) continue;
+        if (opCounters) opCounters.projectileHitTests++;
         const offset = i * 5;
         const ox = shipSweeps[offset];
         const oy = shipSweeps[offset + 1];
@@ -1199,9 +1216,11 @@ export class ProjectileEngine {
       const wordCount = this.gridWordCount;
       candidates.fill(0, 0, wordCount);
       const width = this.gridWidth;
+      const opCounters = this.opCounters;
       for (let y = minY; y <= maxY; y++) {
         const rowOffset = y * width;
         for (let x = minX; x <= maxX; x++) {
+          if (opCounters) opCounters.gridCellsScanned++;
           for (let idx = this.gridHeads[rowOffset + x]; idx !== -1; idx = this.gridNext[idx]) {
             candidates[idx >>> 5] |= 1 << (idx & 31);
           }

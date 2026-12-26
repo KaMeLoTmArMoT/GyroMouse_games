@@ -35,6 +35,7 @@ import {
   type AcquireShipPrecomputed,
   acquireMountTarget,
   prepareFireControlContext,
+  type SimOpCounters,
 } from "./fireControl";
 import { redeployFleetRemnants } from "./fleetBuilder";
 import { HarmonicShieldSystem } from "./harmonicShieldSystem";
@@ -58,6 +59,7 @@ import { TurretPool } from "./turretPool";
 
 export type { ActiveBeam, BeamFireCallback } from "./beamLaserSystem";
 export { type FighterWingVisual, WING_WAVE_DELAY } from "./fighterMissionSystem";
+export { createSimOpCounters, type SimOpCounters } from "./fireControl";
 export type { FlakBurstCallback } from "./projectileEngine";
 
 interface PendingShot {
@@ -247,6 +249,7 @@ export class ClientCombatSimulation {
   // Bounded pending cues remain available when a consumer attaches after fleet creation.
   audioEvents: CombatAudioEvent[] = [];
   observer?: CombatObserver;
+  opCounters?: SimOpCounters;
   stats: Record<number, TeamBattleStats> = {
     0: {
       damageDealt: 0,
@@ -751,6 +754,7 @@ export class ClientCombatSimulation {
       sinH: 0,
       ewJammed: false,
       navCtx,
+      opCounters: this.opCounters,
     };
     const hasBeamChannels = this.beamChannels.size > 0;
     const solutionAimScratch: Vector2 = [0, 0];
@@ -1050,6 +1054,7 @@ export class ClientCombatSimulation {
       this.mapObstacles,
       this.intelEnabled ? this.teamIntel : undefined,
       this.tickCount,
+      this.opCounters,
     );
   }
 }
