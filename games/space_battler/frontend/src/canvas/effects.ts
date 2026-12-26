@@ -222,6 +222,9 @@ export interface ParticleEffect {
   maxDuration: number;
   /** Optional world-space streak length for velocity-aligned exhaust trails (0 = circle). */
   streakLength?: number;
+  /** Optional unit aft axis for nozzle-aligned exhaust streaks (overrides velocity direction). */
+  axisX?: number;
+  axisY?: number;
 }
 
 export interface WarpGateEffect {
@@ -335,6 +338,8 @@ export class VisualEffectsManager {
     remainingDuration: number,
     maxDuration: number,
     streakLength = 0,
+    axisX?: number,
+    axisY?: number,
   ): ParticleEffect {
     const recycled = this.particlePool.pop();
     if (recycled) {
@@ -347,6 +352,8 @@ export class VisualEffectsManager {
       recycled.remainingDuration = remainingDuration;
       recycled.maxDuration = maxDuration;
       recycled.streakLength = streakLength;
+      recycled.axisX = axisX;
+      recycled.axisY = axisY;
       return recycled;
     }
     return {
@@ -357,6 +364,8 @@ export class VisualEffectsManager {
       remainingDuration,
       maxDuration,
       streakLength,
+      axisX,
+      axisY,
     };
   }
 
@@ -1123,6 +1132,8 @@ export class VisualEffectsManager {
             lifetime,
             lifetime,
             baseStreakLength,
+            -cos,
+            -sin,
           ),
         );
         if (speed > 0.55 && this.engineParticles.length < 560) {
@@ -1138,6 +1149,8 @@ export class VisualEffectsManager {
               coreLife,
               coreLife,
               baseStreakLength * 0.72,
+              -cos,
+              -sin,
             ),
           );
         }

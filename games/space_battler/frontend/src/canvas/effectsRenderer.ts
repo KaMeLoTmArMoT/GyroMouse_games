@@ -197,13 +197,23 @@ function renderEngineParticleBatch(
       const p = list[i];
       const streak = p.streakLength ?? 0;
       if (streak > 0) {
-        const vx = p.velocity[0];
-        const vy = p.velocity[1];
-        const speed = Math.hypot(vx, vy);
-        if (speed > 1) {
-          const inv = 1 / speed;
-          const ux = vx * inv;
-          const uy = vy * inv;
+        let ux = 0;
+        let uy = 0;
+        if (p.axisX !== undefined && p.axisY !== undefined) {
+          // axisX/axisY point aft (nozzle exit direction); flip so head stays at nozzle and tail trails aft.
+          ux = -p.axisX;
+          uy = -p.axisY;
+        } else {
+          const vx = p.velocity[0];
+          const vy = p.velocity[1];
+          const speed = Math.hypot(vx, vy);
+          if (speed > 1) {
+            const inv = 1 / speed;
+            ux = vx * inv;
+            uy = vy * inv;
+          }
+        }
+        if (ux !== 0 || uy !== 0) {
           const nx = -uy;
           const ny = ux;
           const life = Math.max(0.08, p.remainingDuration / p.maxDuration);
