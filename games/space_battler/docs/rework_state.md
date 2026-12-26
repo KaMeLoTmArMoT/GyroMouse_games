@@ -347,3 +347,19 @@ Added `frigate` hull model (`hullClass: "missile_frigate"`, `cost: 2400`) in `fr
 | `frigate_vs_frigate` | `4 vs 4` (`9.6k / 9.6k`) | **`3/2`** | `80.2–197.6s` | `49% / 0.29 / 19%` | Balanced duel (seed 19: `3` LdChg, `88%` Doubt) |
 | `frigates_vs_corvettes` | `2 vs 6` (`4.8k / 4.5k`) | `0/5` | `66.4–71.6s` | `68% / 0.33 / 50%` | Corvettes hard-counter slow frigates (`5/6` left) |
 | `giant_frigate_vs_giant_frigate` | `1G+2F vs 1G+2F` (`22.8k / 22.8k`) | `5/0` | `188.8s` | `90% / 0.19 / 0%` | Tight nailbiter (deterministic spawn, Giant down, escort finishes) |
+
+## Exhaust Nozzle Axis Fix, Frigate Drift/Standoff & PD Class Scaling
+
+- **Engine exhaust streaks (`effects.ts`, `effectsRenderer.ts`):** added optional `axisX`/`axisY` aft unit vector on `ParticleEffect` so nozzle-emitted streaks align strictly to the ship's nozzle heading (flipped to anchor head at nozzle and trail aft) rather than drifting with velocity direction.
+- **Frigate drift & standoff (`shipDoctrines.ts`, `shipNavigationSystem.ts`, `flightCapitalManeuvers.ts`, `reworkPresets.ts`):** raised `missile_frigate` standoff `1200u → 2100u`, tightened `lateralSpeedRatio` `0.3 → 0.25`, `breakoffAngle` `150° → 110°`, `breakoffSpeedRatio` `1.0 → 0.72`; applied `clampLateralVelocity` for `missile_frigate` outside obstacle/debris/boundary avoidance and in `capitalIntent` (fixing sideways drift).
+- **Escort PD class scaling (`reworkProfiles.ts`, `tests/reworkInvariants.test.ts`, `docs/ship_class_roadmap.md`):** scaled PD range & anti-missile DPS strictly by ship class (`corvette` `1050u` `cd 0.28`, `missileDmg 20/18` < `frigate` `1250u` `cd 0.26`, `missileDmg 28/24` < `giant`), enforced by new invariant test in `reworkInvariants.test.ts`.
+
+`npm run bench:rework -- --preset frigates_vs_corvettes,frigate_vs_frigate,giant_frigate_vs_giant_frigate,corvettes_vs_16_bombers,corvettes_vs_80_mosquitoes --seeds 1,7,19,42,99 --jobs 4`:
+
+| Preset | `T0/T1` | Time | Avg LdChg / Doubt% / Swing / Late% | Notes |
+|---|---|---|---|---|
+| `frigates_vs_corvettes` | **`5/0`** | `28.4–42.6s` | `0.0 / 38% / 0.30 / 0%` | Flipped `0/5 → 5/0`; `0/6` left, `T0` HU `100%` |
+| `frigate_vs_frigate` | **`1/4`** | `37.0–58.9s` | `2.2 / 77% / 0.36 / 34%` | Flipped `3/2 → 1/4`; high action (`6` & `5` LdChg on seeds 1 & 42) |
+| `giant_frigate_vs_giant_frigate` | **`5/0`** | `144.6s` | `1.0 / 99% / 0.20 / 90%` | Faster nailbiter (`188.8s → 144.6s`), `0.0/87.5/4.0%` left |
+| `corvettes_vs_16_bombers` | **`0/5`** | `10.9–18.9s` | `1.0 / 55% / 0.00 / 69%` | Flipped `2/3 → 0/5` after corvette PD nerf (`13–14/16` left) |
+| `corvettes_vs_80_mosquitoes` | **`0/5`** | `60.1–80.5s` | `0.0 / 72% / 0.34 / 0%` | `45–66/80` left (was `31–53/80`) |

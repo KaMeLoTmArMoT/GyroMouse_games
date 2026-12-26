@@ -8,8 +8,10 @@ Closes the **~30× scale gap** between current strike craft (`mosquito` `5u`, `t
 |---|---:|---|---:|---|---|
 | `mosquito` (piloted / drone) | `5` | `70 / 40 / 90` | `420` | `5.2` / `1100` (`∞`) | `750` (`Light Pulse Blaster`) |
 | `torpedo_bomber` | `11` | `160 / 100 / 200` | `315` | `3.1` / `800` | `2600` (`Heavy Siege Torpedo`) |
-| `corvette` (Human Escort Gunship) | `32` | `900 / 1200 / 1800` | `215` | `1.45` / `520` | `1450` (`Escort Autocannon`), `1150` (`Escort Flak PD` ×2) |
-| `corvette` (Alien Strike Corvette) | `30` | `1100 / 1050 / 1650` | `245` | `1.75` / `600` | `1550` (`Strike Pulse Cannon`), `1200` (`Wing Pulse PD` ×2) |
+| `corvette` (Human Escort Gunship) | `32` | `900 / 1200 / 1800` | `228` | `1.7` / `620` | `1450` (`Escort Autocannon`), `1050` (`Escort Flak PD` ×2) |
+| `corvette` (Alien Strike Corvette) | `30` | `1100 / 1050 / 1650` | `258` | `2.0` / `700` | `1550` (`Strike Pulse Cannon`), `1050` (`Wing Pulse PD` ×2) |
+| `frigate` (Human Siege Frigate) | `78` | `2800 / 4200 / 5800` | `128` | `0.85` / `240` | `1950` (`Frigate Twin Railgun`), `2900` (`Siege Torpedo` ×2), `1250` (`Frigate Flak PD` ×2) |
+| `frigate` (Alien Void Destroyer) | `74` | `3400 / 3700 / 5450` | `142` | `0.98` / `275` | `2200` (`Frigate Spinal Lance`), `3000` (`Void Torpedo` ×2), `1250` (`Frigate Pulse PD` ×2) |
 | `human_obereg_giant` | `400` | `24000 / 48000 / 80000` | `48` | `0.16` | `2450` (`Broadside Heavy Railgun`), `1550` / `1100` flak PD |
 | `alien_monolith_giant` | `400` | `26000 / 48000 / 72000` | `24` | `0.09` | `3900` (`Spinal Lance Laser`), `2400` plasma, `1520` / `750` PD |
 
@@ -18,15 +20,18 @@ Closes the **~30× scale gap** between current strike craft (`mosquito` `5u`, `t
 1. **Corvette / Gunship (`30–32u`) — IMPLEMENTED**
    - **Role:** Fast anti-swarm screen & flanker bridging strike craft and capitals.
    - **Shipped stats (`reworkProfiles.ts`, cost `750`):**
-     - **Human Escort Gunship (`size: 32`):** `900 / 1200 / 1800` SH/AR/HU (`regen: 40`, `delay: 4.5s`, `armorRating: 32`), speed `215`, turn `1.45`, latG `520`, 1× `Escort Autocannon` (AP railgun, `dmg: 38`, `cd: 0.42`, `range: 1450`, `pen: 52`) + 2× `Escort Flak PD` (`dmg: 4`, `cd: 0.26`, `range: 1150`, `missileDamage: 32`).
-     - **Alien Strike Corvette (`size: 30`):** `1100 / 1050 / 1650` SH/AR/HU (`regen: 55`, `delay: 4.0s`, `armorRating: 31`), speed `245`, turn `1.75`, latG `600`, 1× `Strike Pulse Cannon` (plasma, `dmg: 46`, `cd: 0.5`, `range: 1550`, `pen: 52`) + 2× `Wing Pulse PD` (`dmg: 4`, `cd: 0.28`, `range: 1200`, `missileDamage: 28`).
+     - **Human Escort Gunship (`size: 32`):** `900 / 1200 / 1800` SH/AR/HU (`regen: 40`, `delay: 4.5s`, `armorRating: 32`), speed `228`, turn `1.7`, latG `620`, 1× `Escort Autocannon` (AP railgun, `dmg: 38`, `cd: 0.42`, `range: 1450`, `pen: 52`) + 2× `Escort Flak PD` (`dmg: 4`, `cd: 0.28`, `range: 1050`, `missileDamage: 20`).
+     - **Alien Strike Corvette (`size: 30`):** `1100 / 1050 / 1650` SH/AR/HU (`regen: 55`, `delay: 4.0s`, `armorRating: 31`), speed `258`, turn `2.0`, latG `700`, 1× `Strike Pulse Cannon` (plasma, `dmg: 50`, `cd: 0.48`, `range: 1550`, `pen: 52`) + 2× `Wing Pulse PD` (`dmg: 4`, `cd: 0.28`, `range: 1050`, `missileDamage: 18`).
    - **Shipped presets (`reworkPresets.ts`):** `corvette_vs_corvette`, `corvettes_vs_80_mosquitoes`, `corvettes_vs_16_bombers`, `giant_escort_vs_mixed_strike`.
    - **Visual pipeline:** Concept sheet (`docs/assets/concepts/corvettes_sheet.jpg`) → `corvetteHull.ts` → `render_ship_preview.mjs` → `reworkHullMounts.test.ts`.
    - **Open balance follow-ups:** `corvettes_vs_80_mosquitoes` slow mop-up (~227s); `giant_escort_vs_mixed_strike` forms a strong 5/0 escort wall vs `130M+28B`.
 
-2. **Frigate / Destroyer (`~60–95u`)**
-   - **Role:** Line-combat workhorse (long-range rail/missiles or heavy PD/flak screen) enabling true `fleet_vs_fleet`.
-   - **RPS:** Checks corvettes and screens capitals from bombers; punished by cruisers and flanking swarms if unescorted.
+2. **Frigate / Destroyer (`74–78u`) — IMPLEMENTED**
+   - **Role:** Line-combat workhorse (long-range rail/lance + siege torpedoes + medium PD screen) enabling true `fleet_vs_fleet`.
+   - **Shipped stats (`reworkProfiles.ts`, cost `2400`):**
+     - **Human Siege Frigate (`size: 78`):** `2800 / 4200 / 5800` SH/AR/HU (`regen: 85`, `delay: 5.0s`, `armorRating: 68`), speed `128`, turn `0.85`, latG `240`, 1× `Frigate Twin Railgun` (`dmg: 175`, `cd: 1.95`, `range: 1950`, `pen: 140`) + 2× `Siege Torpedo` (`dmg: 1600`, `cd: 7.5`, `range: 2900`, `hp: 340`) + 2× `Frigate Flak PD` (`dmg: 5`, `cd: 0.26`, `range: 1250`, `missileDamage: 28`).
+     - **Alien Void Destroyer (`size: 74`):** `3400 / 3700 / 5450` SH/AR/HU (`regen: 105`, `delay: 4.5s`, `armorRating: 64`), speed `142`, turn `0.98`, latG `275`, 1× `Frigate Spinal Lance` (`dmg: 222`, `cd: 2.25`, `range: 2200`, `pen: 145`) + 2× `Void Torpedo` (`dmg: 1450`, `cd: 7.0`, `range: 3000`, `hp: 310`) + 2× `Frigate Pulse PD` (`dmg: 5`, `cd: 0.26`, `range: 1250`, `missileDamage: 24`).
+   - **RPS:** Checks corvettes and pressures capitals with siege torpedoes; punished by cruisers and flanking swarms if unescorted.
    - **Pacing:** Mid-range attrition with distinct salvo/volley rhythms and counter-battery exchanges ("качелі").
    - **Visual pipeline:** Concept-first hull sheet → `render_ship_preview.mjs` → `hullMountValidator.ts`.
 
@@ -41,6 +46,23 @@ Closes the **~30× scale gap** between current strike craft (`mosquito` `5u`, `t
    - **RPS:** Sustains line ships and projects strike power; fragile if caught by flankers or cruisers.
    - **Pacing:** High-value objective that creates push/counter-push tempo ("качелі") around protection vs. sniping.
    - **Visual pipeline:** Concept-first hull sheet → `render_ship_preview.mjs` → `hullMountValidator.ts`.
+
+## PD Scaling Table (`reworkProfiles.ts`)
+
+| Class | Human PD Weapon | Range | `missileDamage / cd` | Anti-Missile DPS / Turret | Alien PD Weapon | Range | `missileDamage / cd` | Anti-Missile DPS / Turret |
+|---|---|---:|---:|---:|---|---:|---:|---:|
+| **Corvette** (light CIWS, ×2) | `Escort Flak PD` | `1050` | `20 / 0.28` | `71.4` (`142.9`/ship) | `Wing Pulse PD` | `1050` | `18 / 0.28` | `64.3` (`128.6`/ship) |
+| **Frigate** (medium screen, ×2) | `Frigate Flak PD` | `1250` | `28 / 0.26` | `107.7` (`215.4`/ship) | `Frigate Pulse PD` | `1250` | `24 / 0.26` | `92.3` (`184.6`/ship) |
+| **Giant** (long-range screen, ×6) | `Long-Range Suppression Flak` | `1550` | `26 / 0.23` | `113.0` (`678.3`/ship) | `Pulse Intercept Array` | `1520` | `16 / 0.30` | `53.3` (`320.0`/ship) |
+| **Giant** (perimeter PD, ×32 / ×24) | `Heavy Flak PD` | `1100` | `45 / 1.10` | `40.9` | `Precision Laser PD` | `750` | `1 / 0.70` | `1.4` |
+
+## RPS Counter Ladder
+
+- `Mosquito > Bomber` (fast interceptors catch unescorted torpedo bombers)
+- `Corvette > Mosquito` (light CIWS and autocannons shred swarms)
+- `Frigate > Corvette & pressures Capitals` (line guns punish escorts; armored siege torpedoes threaten Giants)
+- `Bomber > Capitals if unscreened` (heavy salvo damage overwhelms lone capital PD)
+- `Cruiser > Frigate/Corvette` (planned pocket capital breaking line formations)
 
 ## Shared Acceptance Criteria
 

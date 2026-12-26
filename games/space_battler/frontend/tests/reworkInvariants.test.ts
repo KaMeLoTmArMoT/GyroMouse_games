@@ -161,6 +161,58 @@ describe("rework invariants", () => {
     }
   });
 
+  it("PD class scaling: range and anti-missile DPS/turret scale strictly by ship class", () => {
+    const antiMissileDps = (w: WeaponDefinition): number =>
+      (w.flak?.missileDamage ?? w.damage) / w.cooldown;
+    const maxPdDps = (ship: ShipState): number => {
+      let max = 0;
+      for (const turret of ship.turrets) {
+        if (turret.weapon.weaponType === "point_defense") {
+          const dps = antiMissileDps(turret.weapon);
+          if (dps > max) max = dps;
+        }
+      }
+      return max;
+    };
+
+    const humanGiant = createHumanBroadsideGiant(0, [0, 0], 0, "pd_g_0");
+    const suppressionFlak = humanGiant.turrets.find(
+      (t) => t.weapon.name === "Long-Range Suppression Flak",
+    )?.weapon;
+    expect(suppressionFlak, "expected Long-Range Suppression Flak on human giant").toBeDefined();
+    if (!suppressionFlak) return;
+    const suppressionDps = antiMissileDps(suppressionFlak);
+
+    for (const team of [0, 1] as const) {
+      const corvette = createCorvette(team, [0, 0], 0, `pd_c_${team}`);
+      const frigate = createFrigate(team, [0, 0], 0, `pd_f_${team}`);
+      const giant = team === 0 ? humanGiant : createAlienNoseSniperGiant(team, [0, 0], 0, "pd_g_1");
+
+      const corvetteRange = maxWeaponRange(corvette, (w) => w.weaponType === "point_defense");
+      const frigateRange = maxWeaponRange(frigate, (w) => w.weaponType === "point_defense");
+      const giantRange = maxWeaponRange(giant, (w) => w.weaponType === "point_defense");
+
+      expect(corvetteRange, `team ${team}: corvette PD range < frigate PD range`).toBeLessThan(
+        frigateRange,
+      );
+      expect(frigateRange, `team ${team}: frigate PD range < giant PD range`).toBeLessThan(
+        giantRange,
+      );
+
+      const corvetteDps = maxPdDps(corvette);
+      const frigateDps = maxPdDps(frigate);
+
+      expect(
+        corvetteDps,
+        `team ${team}: corvette PD anti-missile DPS/turret <= frigate`,
+      ).toBeLessThanOrEqual(frigateDps);
+      expect(
+        corvetteDps,
+        `team ${team}: corvette PD anti-missile DPS/turret <= HUMAN_SUPPRESSION_FLAK`,
+      ).toBeLessThanOrEqual(suppressionDps);
+    }
+  });
+
   it("preset/UI consistency: metadata covers every preset ID and matches spawn counts & costs", () => {
     const metaKeys = Object.keys(REWORK_PRESET_META).sort();
     const presetIds = [...REWORK_PRESETS].sort();

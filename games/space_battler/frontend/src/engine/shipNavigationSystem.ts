@@ -1272,6 +1272,22 @@ export function updateShipNavigation(
     controlledX = controlledVelocity[0];
     controlledY = controlledVelocity[1];
   } else if (
+    ship.hullClass === "missile_frigate" &&
+    !avoidingDebris &&
+    !avoidingObstacle &&
+    !returningToArena
+  ) {
+    const flight = SHIP_DOCTRINES.missile_frigate.flight;
+    const lateralSpeedRatio = flight.kind === "skirmish" ? flight.lateralSpeedRatio : 0.25;
+    const controlledVelocity = clampLateralVelocity(
+      ship,
+      [controlledX, controlledY],
+      lateralSpeedRatio,
+      rangePhase ?? "engage",
+    );
+    controlledX = controlledVelocity[0];
+    controlledY = controlledVelocity[1];
+  } else if (
     rangePhase &&
     !evadingOrdnance &&
     !maintainingStandoff &&

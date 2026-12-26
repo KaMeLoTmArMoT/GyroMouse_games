@@ -435,11 +435,11 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
     case "giant_frigate_vs_giant_frigate": {
       return [
         createHumanBroadsideGiant(0, [-2400, 0], 0, "human_giant_0"),
-        createFrigate(0, [-1950, -520], 0, "frigate_0_0"),
-        createFrigate(0, [-1950, 520], 0, "frigate_0_1"),
+        createFrigate(0, [-2480, -680], 0, "frigate_0_0"),
+        createFrigate(0, [-2480, 680], 0, "frigate_0_1"),
         createAlienNoseSniperGiant(1, [2400, 0], Math.PI, "alien_giant_0"),
-        createFrigate(1, [1950, -520], Math.PI, "frigate_1_0"),
-        createFrigate(1, [1950, 520], Math.PI, "frigate_1_1"),
+        createFrigate(1, [2480, -680], Math.PI, "frigate_1_0"),
+        createFrigate(1, [2480, 680], Math.PI, "frigate_1_1"),
       ];
     }
 

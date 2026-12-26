@@ -717,12 +717,12 @@ export function capitalIntent(
         defensiveStandoff(
           ship,
           ships,
-          intent.rangePhase === "approach"
+          ship.hullClass === "missile_frigate" || intent.rangePhase === "approach"
             ? clampLateralVelocity(
                 { heading: intent.heading, maxSpeed: ship.maxSpeed },
                 velocity,
                 doctrine.lateralSpeedRatio,
-                intent.rangePhase,
+                intent.rangePhase ?? "engage",
               )
             : velocity,
           effectiveStandoffRadius,
