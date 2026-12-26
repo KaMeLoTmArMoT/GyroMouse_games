@@ -1,10 +1,15 @@
 # Space Battler Rework — Phase 1 State
 
-Branch: `feat/space-battler-rework-p1` · HEAD: `7d928a5`
+Branch: `feat/space-battler-rework-p1` · HEAD: `0a2eee4`
+
+## Recent Completed Milestones
+
+- **`9ca814a` — Asteroids, orbital station, and combat VFX:** 9 irregular non-circular asteroid variants + concave polygon collision (`asteroidModels.ts`, `battleMaps.ts`), concept-faithful `drawOrbitalStation`, fixed Human Giant detached cyan engine circles + dynamic giant plumes, pre-baked radiation tile (`tacticalOverlays.ts`), zero-`shadowBlur` `havenRenderer.ts`, Fresnel/dual-ripple shield impacts + `Map` lookup (`effectsRenderer.ts`).
+- **`0a2eee4` — Turrets, projectile scale, 24× zoom, and strike balance:** `MAX_CAMERA_ZOOM` `8.0 → 24.0`, sleek brutalist/obsidian-crimson turrets on all non-small ships (skipped oversized blobs on `mosquito`/`torpedo_bomber`), ~10× smaller mosquito plasma with screen-space min floor & full projectile scale hierarchy (`projectileRenderer.ts`, `glowSprites.ts`), non-Giant balance tuning (`BOMBER_TORPEDO`, `mixed_strike` `90+12`; Human Giant `6/10`, Alien Giant `6/10`, `0` timeouts).
 
 ## Completed (Phase 1 Vertical Slice + Polish)
 
-- **Architecture invariants:** `Float64` deterministic worker, `FIXED_STEP = 1/60`, `Float32` snapshots, `OffscreenCanvas` sprite baking, strictly 2D collisions, flat `TurretPool = 32768`, `DEFAULT_ARENA_RADIUS = 7000`, `MIN_CAMERA_ZOOM = 0.025`, `MAX_CAMERA_ZOOM = 8.0`.
+- **Architecture invariants:** `Float64` deterministic worker, `FIXED_STEP = 1/60`, `Float32` snapshots, `OffscreenCanvas` sprite baking, strictly 2D collisions, flat `TurretPool = 32768`, `DEFAULT_ARENA_RADIUS = 7000`, `MIN_CAMERA_ZOOM = 0.025`, `MAX_CAMERA_ZOOM = 24.0`.
 - **Damage & ballistics:** 8-sector armor (`directionalSurfaceRadius` dynamic shield → ellipse hull), 5 subsystems + dynamic `repairCap` + death-spiral caps, `railgun` `penBudget`, `AP` `unarmedPierces`, shared `HE`/torpedo AoE using **surface distance** (`3928fb4`), universal **surface-relative weapon range** for all ships (`f6bded3`).
 - **Hulls & visuals:** stepped brutalist `human_obereg_giant` (`human_v2_heavy_slab`, `d20b53f`) & `alien_monolith_giant` (`alien_v1_monolith_base`, `be25868`), legacy stern plumes suppressed, grouped range overlays + bottom-right legend (`text-[15px]`), `#<ship.id>` Copy chip.
 - **Weapons & AI:** `HUMAN_SUPPRESSION_FLAK` (6 turrets, `range: 1550`, `cd: 0.22`, `damage: 2`, `spread: 0.095`, `blastRadius: 48`, `missileDamage: 28`, `a6ab774`), `HUMAN_FLAK_PD` (`range: 1100`, `lifetime: 0.9`, `cd: 0.9`), bow-arc approach (`1.10×` standoff), Alien nose-locked reverse (`0.58`), `PARALLEL_WINGS_PER_WAVE = 3`, `WING_WAVE_DELAY = 0.5`.
@@ -70,11 +75,12 @@ Reproduce via the single unified CLI: `npm run bench:rework` (stress bench: `npm
 ## Known Gaps / Tech Debt
 
 - Hardcoded `110 DPS` laser PD branch in `shipWeaponSystem.ts` still exists (worked around via `projectileSpeed: 2200` on `ALIEN_LASER_PD`).
+- Discrete circular `engineParticles` dots behind Mosquitoes (`frontend/src/canvas/effects.ts:1049–1070`).
 - 16 pre-existing React warnings in `oxlint` (`0` errors).
 
 ## Next Decision
 
-Choose next vertical slice: **intermediate ship classes** (corvette / frigate / destroyer / cruiser) vs **Phase 2 Alien exotic weapons** (Graviton beam/singularity pulse without turn-rate debuff; Quark disruptor).
+Execute bottom-up ship class progression per [ship_class_roadmap.md](./ship_class_roadmap.md) (starting with **Corvette / Gunship**) vs **Phase 2 Alien exotic weapons** (Graviton beam/singularity pulse without turn-rate debuff; Quark disruptor).
 
 
 ## Baseline before pacing pass (cap 300s)
