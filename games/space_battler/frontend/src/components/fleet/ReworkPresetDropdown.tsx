@@ -2,11 +2,42 @@ import { ChevronDown } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { REWORK_PRESETS, type ReworkPresetId } from "../../engine/reworkPresets";
 
+export const REWORK_UNIT_COSTS = {
+  mosquito: 80,
+  bomber: 180,
+  corvette: 750,
+  giant: 18000,
+} as const;
+
+interface SideComposition {
+  giant?: number;
+  corvette?: number;
+  mosquito?: number;
+  bomber?: number;
+}
+
+function calcSideCost(comp: SideComposition): number {
+  return (
+    (comp.giant ?? 0) * REWORK_UNIT_COSTS.giant +
+    (comp.corvette ?? 0) * REWORK_UNIT_COSTS.corvette +
+    (comp.mosquito ?? 0) * REWORK_UNIT_COSTS.mosquito +
+    (comp.bomber ?? 0) * REWORK_UNIT_COSTS.bomber
+  );
+}
+
+export function formatFleetCost(cost: number): string {
+  if (cost >= 10000 && cost % 1000 === 0) return `${cost / 1000}k`;
+  if (cost >= 1000) return `${(cost / 1000).toFixed(1)}k`;
+  return String(cost);
+}
+
 export interface ReworkPresetMeta {
   id: ReworkPresetId;
   group: "Giant Duels" | "Corvette Tests" | "Swarm & Fleet";
   blue: string;
   red: string;
+  blueCost: number;
+  redCost: number;
 }
 
 export const REWORK_PRESET_GROUPS: readonly ReworkPresetMeta["group"][] = [
@@ -16,39 +47,131 @@ export const REWORK_PRESET_GROUPS: readonly ReworkPresetMeta["group"][] = [
 ];
 
 export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "id">> = {
-  giant_vs_giant: { group: "Giant Duels", blue: "1 Giant", red: "Alien Giant" },
-  giant_vs_100_mosquitoes: { group: "Giant Duels", blue: "1 Giant", red: "100M" },
-  giant_vs_200_mosquitoes: { group: "Giant Duels", blue: "1 Giant", red: "200M" },
-  giant_vs_20_bombers: { group: "Giant Duels", blue: "1 Giant", red: "20B" },
-  giant_vs_mixed_strike: { group: "Giant Duels", blue: "1 Giant", red: "90M + 12B" },
-  alien_vs_100_mosquitoes: { group: "Giant Duels", blue: "Alien Giant", red: "100M" },
-  alien_vs_200_mosquitoes: { group: "Giant Duels", blue: "Alien Giant", red: "200M" },
-  alien_vs_20_bombers: { group: "Giant Duels", blue: "Alien Giant", red: "20B" },
-  alien_vs_mixed_strike: { group: "Giant Duels", blue: "Alien Giant", red: "90M + 12B" },
-  corvette_vs_corvette: { group: "Corvette Tests", blue: "6 Corv", red: "6 Corv" },
-  corvettes_vs_80_mosquitoes: { group: "Corvette Tests", blue: "4 Corv", red: "80M" },
-  corvettes_vs_16_bombers: { group: "Corvette Tests", blue: "4 Corv", red: "16B" },
+  giant_vs_giant: {
+    group: "Giant Duels",
+    blue: "1 Giant",
+    red: "1 Alien Giant",
+    blueCost: calcSideCost({ giant: 1 }),
+    redCost: calcSideCost({ giant: 1 }),
+  },
+  giant_vs_100_mosquitoes: {
+    group: "Giant Duels",
+    blue: "1 Giant",
+    red: "100 Mosq",
+    blueCost: calcSideCost({ giant: 1 }),
+    redCost: calcSideCost({ mosquito: 100 }),
+  },
+  giant_vs_200_mosquitoes: {
+    group: "Giant Duels",
+    blue: "1 Giant",
+    red: "200 Mosq",
+    blueCost: calcSideCost({ giant: 1 }),
+    redCost: calcSideCost({ mosquito: 200 }),
+  },
+  giant_vs_20_bombers: {
+    group: "Giant Duels",
+    blue: "1 Giant",
+    red: "20 Bomb",
+    blueCost: calcSideCost({ giant: 1 }),
+    redCost: calcSideCost({ bomber: 20 }),
+  },
+  giant_vs_mixed_strike: {
+    group: "Giant Duels",
+    blue: "1 Giant",
+    red: "90 Mosq + 12 Bomb",
+    blueCost: calcSideCost({ giant: 1 }),
+    redCost: calcSideCost({ mosquito: 90, bomber: 12 }),
+  },
+  alien_vs_100_mosquitoes: {
+    group: "Giant Duels",
+    blue: "1 Alien Giant",
+    red: "100 Mosq",
+    blueCost: calcSideCost({ giant: 1 }),
+    redCost: calcSideCost({ mosquito: 100 }),
+  },
+  alien_vs_200_mosquitoes: {
+    group: "Giant Duels",
+    blue: "1 Alien Giant",
+    red: "200 Mosq",
+    blueCost: calcSideCost({ giant: 1 }),
+    redCost: calcSideCost({ mosquito: 200 }),
+  },
+  alien_vs_20_bombers: {
+    group: "Giant Duels",
+    blue: "1 Alien Giant",
+    red: "20 Bomb",
+    blueCost: calcSideCost({ giant: 1 }),
+    redCost: calcSideCost({ bomber: 20 }),
+  },
+  alien_vs_mixed_strike: {
+    group: "Giant Duels",
+    blue: "1 Alien Giant",
+    red: "90 Mosq + 12 Bomb",
+    blueCost: calcSideCost({ giant: 1 }),
+    redCost: calcSideCost({ mosquito: 90, bomber: 12 }),
+  },
+  corvette_vs_corvette: {
+    group: "Corvette Tests",
+    blue: "6 Corvettes",
+    red: "6 Corvettes",
+    blueCost: calcSideCost({ corvette: 6 }),
+    redCost: calcSideCost({ corvette: 6 }),
+  },
+  corvettes_vs_80_mosquitoes: {
+    group: "Corvette Tests",
+    blue: "4 Corvettes",
+    red: "80 Mosq",
+    blueCost: calcSideCost({ corvette: 4 }),
+    redCost: calcSideCost({ mosquito: 80 }),
+  },
+  corvettes_vs_16_bombers: {
+    group: "Corvette Tests",
+    blue: "4 Corvettes",
+    red: "16 Bomb",
+    blueCost: calcSideCost({ corvette: 4 }),
+    redCost: calcSideCost({ bomber: 16 }),
+  },
   giant_escort_vs_mixed_strike: {
     group: "Corvette Tests",
-    blue: "1 Giant + 3 Corv",
-    red: "130M + 28B",
+    blue: "1 Giant + 3 Corvettes",
+    red: "130 Mosq + 28 Bomb",
+    blueCost: calcSideCost({ giant: 1, corvette: 3 }),
+    redCost: calcSideCost({ mosquito: 130, bomber: 28 }),
   },
-  mosquito_vs_mosquito: { group: "Swarm & Fleet", blue: "50M", red: "50M" },
+  mosquito_vs_mosquito: {
+    group: "Swarm & Fleet",
+    blue: "50 Mosq",
+    red: "50 Mosq",
+    blueCost: calcSideCost({ mosquito: 50 }),
+    redCost: calcSideCost({ mosquito: 50 }),
+  },
   mosquito_warp_waves: {
     group: "Swarm & Fleet",
-    blue: "300M (+4×100)",
-    red: "300M (+4×100)",
+    blue: "300 Mosq (+4×100)",
+    red: "300 Mosq (+4×100)",
+    blueCost: calcSideCost({ mosquito: 300 }),
+    redCost: calcSideCost({ mosquito: 300 }),
   },
-  bomber_vs_bomber: { group: "Swarm & Fleet", blue: "20B", red: "20B" },
+  bomber_vs_bomber: {
+    group: "Swarm & Fleet",
+    blue: "20 Bomb",
+    red: "20 Bomb",
+    blueCost: calcSideCost({ bomber: 20 }),
+    redCost: calcSideCost({ bomber: 20 }),
+  },
   mixed_strike_vs_mixed_strike: {
     group: "Swarm & Fleet",
-    blue: "50M + 14B",
-    red: "50M + 14B",
+    blue: "50 Mosq + 14 Bomb",
+    red: "50 Mosq + 14 Bomb",
+    blueCost: calcSideCost({ mosquito: 50, bomber: 14 }),
+    redCost: calcSideCost({ mosquito: 50, bomber: 14 }),
   },
   fleet_vs_fleet: {
     group: "Swarm & Fleet",
-    blue: "Giant + 50M + 14B",
-    red: "Alien + 50M + 14B",
+    blue: "Giant + 50 Mosq + 14 Bomb",
+    red: "Alien + 50 Mosq + 14 Bomb",
+    blueCost: calcSideCost({ giant: 1, mosquito: 50, bomber: 14 }),
+    redCost: calcSideCost({ giant: 1, mosquito: 50, bomber: 14 }),
   },
 };
 
@@ -193,61 +316,89 @@ export function ReworkPresetDropdown({ value, onChange }: ReworkPresetDropdownPr
           aria-label="Rework Phase 1 Presets"
           tabIndex={-1}
           onKeyDown={handleKeyDown}
-          className="absolute bottom-full left-0 mb-1.5 z-50 w-max min-w-full max-w-[min(92vw,420px)] max-h-[min(60vh,460px)] overflow-y-auto rounded-xl border border-zinc-700/80 bg-zinc-950/95 backdrop-blur-sm shadow-2xl shadow-black/80 py-1"
+          className="absolute bottom-full left-0 mb-1.5 z-50 w-max min-w-full max-w-[min(94vw,540px)] max-h-[min(65vh,500px)] overflow-y-auto rounded-xl border border-zinc-700/80 bg-zinc-950/95 backdrop-blur-sm shadow-2xl shadow-black/80"
         >
+          <div className="sticky top-0 z-10 px-3 py-1.5 grid grid-cols-[44px_1fr_auto_1fr_44px] items-center gap-x-2.5 border-l-2 border-transparent border-b border-b-zinc-800 bg-zinc-950 text-[10px] font-mono font-semibold uppercase tracking-wider tabular-nums">
+            <span className="text-right text-zinc-500">COST</span>
+            <span className="text-right text-cyan-400">BLUE (T0)</span>
+            <span className="text-zinc-600">VS</span>
+            <span className="text-left text-rose-400">RED (T1)</span>
+            <span className="text-left text-zinc-500">COST</span>
+          </div>
           {REWORK_PRESET_GROUPS.map((groupName) => {
             const items = REWORK_PRESETS.filter((id) => REWORK_PRESET_META[id].group === groupName);
             return (
-              <div key={groupName} className="not-first:mt-1">
-                <div className="px-3 py-1 text-[10px] font-mono font-semibold uppercase tracking-widest text-zinc-500 bg-zinc-900/80 border-y border-zinc-800/80">
+              <div key={groupName} className="not-first:mt-0.5">
+                <div className="px-3 py-1 text-[10px] font-mono font-semibold uppercase tracking-widest text-zinc-500 bg-zinc-900/85 border-y border-zinc-800/80">
                   {groupName}
                 </div>
-                {items.map((id) => {
-                  const index = REWORK_PRESETS.indexOf(id);
-                  const meta = REWORK_PRESET_META[id];
-                  const isSelected = id === selectedId;
-                  const isHighlighted = index === activeIndex;
-                  return (
-                    <button
-                      key={id}
-                      ref={(el) => {
-                        optionRefs.current[index] = el;
-                      }}
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      data-preset-id={`rework:${id}`}
-                      onMouseEnter={() => setActiveIndex(index)}
-                      onClick={() => selectPreset(id)}
-                      className={`w-full px-3 py-1.5 grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 text-xs font-mono tabular-nums cursor-pointer border-l-2 transition-colors ${
-                        isSelected
-                          ? "border-cyan-400 bg-cyan-500/12"
-                          : isHighlighted
-                            ? "border-zinc-500 bg-zinc-800/70"
-                            : "border-transparent hover:bg-zinc-900/70"
-                      }`}
-                    >
-                      <span
-                        className={`text-right truncate ${
-                          isSelected ? "text-cyan-200 font-semibold" : "text-cyan-300"
+                <div className="divide-y divide-zinc-800/40">
+                  {items.map((id) => {
+                    const index = REWORK_PRESETS.indexOf(id);
+                    const meta = REWORK_PRESET_META[id];
+                    const isSelected = id === selectedId;
+                    const isHighlighted = index === activeIndex;
+                    return (
+                      <button
+                        key={id}
+                        ref={(el) => {
+                          optionRefs.current[index] = el;
+                        }}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        data-preset-id={`rework:${id}`}
+                        onMouseEnter={() => setActiveIndex(index)}
+                        onClick={() => selectPreset(id)}
+                        className={`w-full px-3 py-1.5 grid grid-cols-[44px_1fr_auto_1fr_44px] items-center gap-x-2.5 text-xs font-mono tabular-nums cursor-pointer border-l-2 transition-colors ${
+                          isSelected
+                            ? "border-cyan-400 bg-cyan-500/12"
+                            : isHighlighted
+                              ? "border-zinc-500 bg-zinc-800/70"
+                              : "border-transparent hover:bg-zinc-900/70"
                         }`}
                       >
-                        {meta.blue}
-                      </span>
-                      <span className="text-zinc-500 text-[10px] uppercase tracking-wider">vs</span>
-                      <span
-                        className={`text-left truncate ${
-                          isSelected ? "text-rose-200 font-semibold" : "text-rose-300"
-                        }`}
-                      >
-                        {meta.red}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <span
+                          className={`text-right text-[11px] ${
+                            isSelected ? "text-zinc-300" : "text-zinc-500"
+                          }`}
+                        >
+                          {formatFleetCost(meta.blueCost)}
+                        </span>
+                        <span
+                          className={`text-right whitespace-nowrap ${
+                            isSelected ? "text-cyan-200 font-semibold" : "text-cyan-300"
+                          }`}
+                        >
+                          {meta.blue}
+                        </span>
+                        <span className="text-zinc-600 text-[10px] uppercase tracking-wider">
+                          vs
+                        </span>
+                        <span
+                          className={`text-left whitespace-nowrap ${
+                            isSelected ? "text-rose-200 font-semibold" : "text-rose-300"
+                          }`}
+                        >
+                          {meta.red}
+                        </span>
+                        <span
+                          className={`text-left text-[11px] ${
+                            isSelected ? "text-zinc-300" : "text-zinc-500"
+                          }`}
+                        >
+                          {formatFleetCost(meta.redCost)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             );
           })}
+          <div className="sticky bottom-0 z-10 px-3 py-1.5 border-t border-zinc-800 bg-zinc-950 text-[10px] font-mono text-zinc-500 text-center whitespace-nowrap">
+            Mosq = 80 · Bomb = 180 · Corv = 750 · Giant = 18k &nbsp;|&nbsp; Color = team (T0 / T1)
+          </div>
         </div>
       )}
     </div>
