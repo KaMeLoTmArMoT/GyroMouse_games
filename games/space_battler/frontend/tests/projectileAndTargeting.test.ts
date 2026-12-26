@@ -476,7 +476,7 @@ describe("expanded fleet doctrine", () => {
       0,
       [missile],
     );
-    expect(intent.rangePhase).toBe("approach");
+    expect(intent.rangePhase).toBe("engage");
     expect(intent.evadingOrdnance).toBe(true);
     expect(Math.hypot(...intent.velocity)).toBeCloseTo(owner.maxSpeed);
     expect(

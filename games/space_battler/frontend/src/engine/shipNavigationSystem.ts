@@ -1273,6 +1273,7 @@ export function updateShipNavigation(
     controlledY = controlledVelocity[1];
   } else if (
     ship.hullClass === "missile_frigate" &&
+    !evadingOrdnance &&
     !avoidingDebris &&
     !avoidingObstacle &&
     !returningToArena

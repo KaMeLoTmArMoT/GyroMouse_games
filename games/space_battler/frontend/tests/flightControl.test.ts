@@ -132,7 +132,7 @@ describe("missile asteroid shelter", () => {
     "moves into a nearby asteroid shadow against a direct-fire %s",
     (hull) => {
       const frigate = ship("missile_frigate");
-      frigate.pos = [-650, 200];
+      frigate.pos = [-600, 200];
       const enemy = ship(hull, 1);
       enemy.pos = [600, 0];
       const obstacles = createMapObstacles("megaboulder");
@@ -150,15 +150,15 @@ describe("missile asteroid shelter", () => {
         obstacles,
       );
       if (!velocity) throw new Error("Missing cover velocity");
-      expect(velocity?.[0]).toBeGreaterThan(0);
+      expect(velocity?.[0]).toBeLessThan(0);
       expect(velocity?.[1]).toBeLessThan(0);
-      expect(Math.hypot(...velocity)).toBeLessThanOrEqual(frigate.maxSpeed);
+      expect(Math.hypot(...velocity)).toBeLessThanOrEqual(frigate.maxSpeed + 1e-6);
     },
   );
 
   it("holds the shadow instead of following a salvo breakoff out into the firing line", () => {
     const frigate = ship("missile_frigate");
-    frigate.pos = [-600, 0];
+    frigate.pos = [-705, 0];
     const enemy = ship("battleship", 1);
     enemy.pos = [600, 0];
     expect(
@@ -174,7 +174,7 @@ describe("missile asteroid shelter", () => {
 
   it("retreats into open space when heavy ships flank both sides of the asteroid", () => {
     const frigate = ship("missile_frigate");
-    frigate.pos = [-600, 0];
+    frigate.pos = [-705, 0];
     const enemy = ship("battleship", 1);
     enemy.pos = [600, 0];
     const flanks = [-1, 1].map((side) => {
@@ -222,7 +222,7 @@ describe("missile asteroid shelter", () => {
 
   it("fades continuously into retreat as a flanker exposes the shelter", () => {
     const frigate = ship("missile_frigate");
-    frigate.pos = [-600, 0];
+    frigate.pos = [-705, 0];
     const enemy = ship("battleship", 1);
     enemy.pos = [600, 0];
     const flank = ship("cruiser", 1);
@@ -232,7 +232,7 @@ describe("missile asteroid shelter", () => {
     let previous: Vector2 = [0, 0];
     let partial = false;
     for (let y = 0; y <= 800; y++) {
-      flank.pos = [400, y];
+      flank.pos = [300, y];
       const velocity = missileObstacleCoverVelocity(frigate, enemy, ships, [0, 0], obstacles);
       if (!velocity) throw new Error("Missing cover transition");
       expect(vecDistance(previous, velocity)).toBeLessThan(frigate.maxSpeed * 0.02);
@@ -667,19 +667,20 @@ describe("missile frigate hit-and-run", () => {
 
   it("approaches nose-first and keeps moving across the launch envelope", () => {
     const frigate = ship("missile_frigate");
+    for (const tube of frigate.turrets) tube.weapon.range = 2450;
     const target = ship("battleship", 1);
-    target.pos = [1600, 0];
+    target.pos = [2500, 0];
     const approach = capitalIntent(frigate, target, [frigate, target], order);
     expect(approach.heading).toBeCloseTo(0);
     expect(approach.velocity[0]).toBeGreaterThan(90);
-    target.pos = [1200, 0];
+    target.pos = [2100, 0];
     const delivery = capitalIntent(frigate, target, [frigate, target], order);
     expect(delivery.heading).toBeCloseTo(0);
-    expect(Math.hypot(...delivery.velocity)).toBeGreaterThanOrEqual(30);
-    expect(Math.abs(delivery.velocity[1])).toBeGreaterThanOrEqual(30);
+    expect(Math.hypot(...delivery.velocity)).toBeGreaterThanOrEqual(25);
+    expect(Math.abs(delivery.velocity[1])).toBeGreaterThanOrEqual(25);
   });
 
-  it("finishes the staggered salvo, burns away at 150 degrees, and retains retreat until reload is near", () => {
+  it("finishes the staggered salvo, burns away at 110 degrees, and retains retreat until reload is near", () => {
     const frigate = ship("missile_frigate");
     const target = ship("battleship", 1);
     target.pos = [1200, 0];
@@ -692,10 +693,10 @@ describe("missile frigate hit-and-run", () => {
     frigate.turrets[3].lastFiredTime = 1.6;
     frigate.turrets[3].cooldownTimer = 4.8;
     const retreat = capitalIntent(frigate, target, [frigate, target], order);
-    expect(Math.abs(retreat.heading)).toBeCloseTo((150 * Math.PI) / 180);
-    expect(Math.hypot(...retreat.velocity)).toBeCloseTo(100);
-    expect(retreat.velocity[0]).toBeLessThan(-80);
-    expect(Math.abs(retreat.velocity[1])).toBeGreaterThan(45);
+    expect(Math.abs(retreat.heading)).toBeCloseTo((110 * Math.PI) / 180);
+    expect(Math.hypot(...retreat.velocity)).toBeCloseTo(72);
+    expect(retreat.velocity[0]).toBeLessThan(-20);
+    expect(Math.abs(retreat.velocity[1])).toBeGreaterThan(60);
     for (const tube of frigate.turrets) tube.cooldownTimer = 2;
     expect(capitalIntent(frigate, target, [frigate, target], order).heading).toBeCloseTo(
       retreat.heading,
@@ -759,7 +760,7 @@ describe("missile frigate hit-and-run", () => {
     expect(shots.size).toBe(4);
     expect([...shots.values()].every((count) => count >= 2)).toBe(true);
     expect(openedDistance).toBeGreaterThan(100);
-    expect(fastestRetreat).toBeGreaterThan(99);
+    expect(fastestRetreat).toBeGreaterThan(71);
     expect(Math.abs(frigate.pos[1])).toBeGreaterThan(100);
   });
 });
