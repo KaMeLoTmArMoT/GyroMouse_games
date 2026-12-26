@@ -11,6 +11,12 @@ Branch: `feat/space-battler-rework-p1` · HEAD: `0a2eee4`
   - Added 4 presets (`reworkPresets.ts`): `corvette_vs_corvette`, `corvettes_vs_80_mosquitoes`, `corvettes_vs_16_bombers`, `giant_escort_vs_mixed_strike`.
   - Replaced discrete circular `engineParticles` dots behind Mosquitoes/Bombers with sleek tapered engine trails (`effects.ts`, `effectsRenderer.ts`).
   - Open balance follow-ups: `corvettes_vs_80_mosquitoes` slow mop-up (~227s); `giant_escort_vs_mixed_strike` strong 5/0 escort wall vs `130M+28B`.
+- **Mosquito flak-fear deadlock fix (current):**
+  - Unblocked healthy committed attackers in `fighterMissionSystem.ts`: `isUnderSeriousDanger`, `updateWings` (`healthy` filter, pre-launch & end-of-loop phase writes), and `updateCycle` no longer force healthy (`shieldOfflineTimer <= 0 && hpRatio >= 0.5`) `"attack"` craft into `"egress"` solely for `flakCount >= 2`; damaged/offline-shield craft and `intercept` still egress immediately.
+  - Guarded `corvetteFlakEgress` so healthy attackers fire this pass (`lastMissionShotTime >= wing.phaseStarted`) or hit the `4.0s` pass timeout before peeling off (`engagementElapsed >= 1.5s` or target behind nose).
+  - Lowered 16-sector steering flak penalty from `8` → `0.4` only for healthy committed `"attack"` craft (full `8` retained for `staging`/`rejoin`/`egress`/`recover` and damaged craft).
+  - Updated `healthyWingAttack.test.ts` and `fighterAndEscortTactics.test.ts` to match; `swarmFlakFear` in `flightThreats.ts` naturally relaxes once attackers stay in `"attack"`.
+  - Bench (`reworkSliceBench --seeds 1,7,19,42,99 --jobs 4`, before → after): `corvettes_vs_80_mosquitoes` `5G/0S (204–239s)` → **`5S/0G (65–76s, 49–65/80 left, Doubt% 67%)`**; `giant_escort_vs_mixed_strike` `5G/0S (85–225s)` → **`4S/1G (30–53s, 1G 82.5s)`**; `corvettes_vs_16_bombers` `1G/4S (18–105s)` → **`5S/0G (11–14s)`**; zero regression on `corvette_vs_corvette`, `giant_vs_mixed_strike`, `mosquito_vs_mosquito`.
 
 ## Completed (Phase 1 Vertical Slice + Polish)
 

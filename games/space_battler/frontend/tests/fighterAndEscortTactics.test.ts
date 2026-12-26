@@ -393,7 +393,7 @@ describe("fighter flak denial", () => {
     expect(egress).toHaveBeenCalledOnce();
   });
 
-  it("aborts a moving corvette pass that cannot discharge within 1.5 seconds", () => {
+  it("aborts a moving corvette pass that cannot discharge before the pass timeout", () => {
     const craft = tacticsShip("pilot", "strike_craft", [-500, 0]);
     craft.turrets[0].cooldownTimer = 10;
     const target = tacticsShip("gunboat", "corvette", [0, 0], 1);
@@ -401,6 +401,9 @@ describe("fighter flak denial", () => {
     const { system, context } = mission(ships);
     system.updateWings(ships);
     context.timeElapsed = 1.6;
+    system.updateWings(ships);
+    expect(craft.fighterPhase).toBe("attack");
+    context.timeElapsed = 4.1;
     system.updateWings(ships);
     expect(craft.fighterPhase).toBe("egress");
   });
@@ -432,7 +435,7 @@ describe("fighter flak denial", () => {
     }
   });
 
-  it("breaks cached attack intent immediately when a second corvette enters local range", () => {
+  it("keeps healthy attack intent committed under a second corvette and egresses once vulnerable", () => {
     const craft = tacticsShip("pilot", "strike_craft", [-500, 0]);
     const first = tacticsShip("flak-a", "corvette", [0, 100], 1);
     const second = tacticsShip("flak-b", "corvette", [1000, -100], 1);
@@ -441,6 +444,10 @@ describe("fighter flak denial", () => {
     system.updateCycle(craft, first, 1 / 60, ships);
     second.pos = [0, -100];
     context.timeElapsed = 0.001;
+    system.updateCycle(craft, first, 1 / 60, ships);
+    expect(craft.fighterPhase).toBe("attack");
+    craft.shieldOfflineTimer = 1;
+    context.timeElapsed = 0.002;
     system.updateCycle(craft, first, 1 / 60, ships);
     expect(craft.fighterPhase).toBe("egress");
   });

@@ -93,12 +93,45 @@ describe("continuous attack for healthy wings", () => {
     expect(onEgress).toHaveBeenCalledOnce();
   });
 
-  it("forces egress for a healthy mosquito under overlapping flak (flak >= 2)", () => {
+  it("keeps a healthy mosquito committed to attack under overlapping flak and closes inside 750u", () => {
+    const mosquito = makeShip("m1", "strike_craft", [-1300, 0], 0, "mosquito");
+    const flakA = makeShip("fa", "corvette", [0, 100], 1);
+    const flakB = makeShip("fb", "corvette", [0, -100], 1);
+    const ships = [mosquito, flakA, flakB];
+    const { system, context, onEgress } = makeMission(ships);
+
+    expect(mosquito.fighterPhase).toBe("attack");
+    expect(onEgress).not.toHaveBeenCalled();
+
+    const dt = 1 / 60;
+    let minDist = Infinity;
+    for (let tick = 1; tick <= 240; tick++) {
+      context.timeElapsed = tick * dt;
+      system.updateWings(ships);
+      const decision = system.updateCycle(mosquito, flakA, dt, ships);
+      mosquito.heading = decision.heading;
+      mosquito.velocity = [
+        Math.cos(decision.heading) * decision.speed,
+        Math.sin(decision.heading) * decision.speed,
+      ];
+      mosquito.pos = [
+        mosquito.pos[0] + mosquito.velocity[0] * dt,
+        mosquito.pos[1] + mosquito.velocity[1] * dt,
+      ];
+      const dist = Math.hypot(mosquito.pos[0] - flakA.pos[0], mosquito.pos[1] - flakA.pos[1]);
+      if (dist < minDist) minDist = dist;
+    }
+
+    expect(minDist).toBeLessThan(750);
+  });
+
+  it("still forces egress for a damaged or shield-offline mosquito under overlapping flak", () => {
     const mosquito = makeShip("m1", "strike_craft", [-300, 0], 0, "mosquito");
     const capital = makeShip("cap", "battleship", [1000, 0], 1);
     capital.turrets = [];
     const flakA = makeShip("fa", "corvette", [0, 100], 1);
     const flakB = makeShip("fb", "corvette", [0, -100], 1);
+    mosquito.shieldOfflineTimer = 2;
     const ships = [mosquito, capital, flakA, flakB];
     const { system, onEgress } = makeMission(ships);
 
@@ -109,7 +142,13 @@ describe("continuous attack for healthy wings", () => {
   it("forces egress for a healthy mosquito inside hard clearance distance", () => {
     const capital = makeShip("cap", "battleship", [0, 0], 1);
     capital.turrets = [];
-    const mosquito = makeShip("m1", "strike_craft", [-Math.max(1, capital.size - 10), 0], 0, "mosquito");
+    const mosquito = makeShip(
+      "m1",
+      "strike_craft",
+      [-Math.max(1, capital.size - 10), 0],
+      0,
+      "mosquito",
+    );
     const ships = [mosquito, capital];
     const { system, onEgress } = makeMission(ships);
 
