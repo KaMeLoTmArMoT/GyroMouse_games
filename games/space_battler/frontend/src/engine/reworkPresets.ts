@@ -1,5 +1,6 @@
 import type { ShipState } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
+import { shieldEnvelopeRadius } from "./shieldGeometry";
 import {
   createAlienNoseSniperGiant,
   createCorvette,
@@ -49,6 +50,12 @@ export interface ReworkReinforcements {
 export interface ReworkPreset {
   id: ReworkPresetId;
   reinforcements?: ReworkReinforcements;
+}
+
+const REPULSOR_ZONE = 20;
+
+function minClearDist(a: ShipState, b: ShipState, pad = 20): number {
+  return shieldEnvelopeRadius(a) + shieldEnvelopeRadius(b) + REPULSOR_ZONE + pad;
 }
 
 function spawnMosquitoRings(
@@ -435,23 +442,63 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
     }
 
     case "fleet_line_battle": {
+      const anchorX = 2400;
+      const t0Giant = createHumanBroadsideGiant(0, [-anchorX, 0], 0, "human_giant_0");
+      const t0Cruiser = createCruiser(0, [-anchorX, 0], 0, "cruiser_0_0");
+      const t0Frigate0 = createFrigate(0, [-anchorX, 0], 0, "frigate_0_0");
+      const t0Frigate1 = createFrigate(0, [-anchorX, 0], 0, "frigate_0_1");
+      const t0Corv0 = createCorvette(0, [-anchorX, 0], 0, "corvette_0_0");
+      const t0Corv1 = createCorvette(0, [-anchorX, 0], 0, "corvette_0_1");
+      const t0Corv2 = createCorvette(0, [-anchorX, 0], 0, "corvette_0_2");
+
+      const t1Giant = createAlienNoseSniperGiant(1, [anchorX, 0], Math.PI, "alien_giant_0");
+      const t1Cruiser = createCruiser(1, [anchorX, 0], Math.PI, "cruiser_1_0");
+      const t1Frigate0 = createFrigate(1, [anchorX, 0], Math.PI, "frigate_1_0");
+      const t1Frigate1 = createFrigate(1, [anchorX, 0], Math.PI, "frigate_1_1");
+      const t1Corv0 = createCorvette(1, [anchorX, 0], Math.PI, "corvette_1_0");
+      const t1Corv1 = createCorvette(1, [anchorX, 0], Math.PI, "corvette_1_1");
+      const t1Corv2 = createCorvette(1, [anchorX, 0], Math.PI, "corvette_1_2");
+
+      const clear = (a0: ShipState, b0: ShipState, a1: ShipState, b1: ShipState): number =>
+        Math.max(minClearDist(a0, b0), minClearDist(a1, b1));
+
+      // Shared mirrored offsets relative to the Giant anchor (team 0 faces +x, team 1 faces -x).
+      const corvBackX = clear(t0Giant, t0Corv2, t1Giant, t1Corv2);
+      const corvFlankY = clear(t0Giant, t0Corv0, t1Giant, t1Corv0);
+      const cruiserY = -Math.max(
+        clear(t0Giant, t0Cruiser, t1Giant, t1Cruiser),
+        corvFlankY + clear(t0Corv0, t0Cruiser, t1Corv0, t1Cruiser),
+      );
+      const frigate0Y = Math.max(
+        clear(t0Giant, t0Frigate0, t1Giant, t1Frigate0),
+        corvFlankY + clear(t0Corv1, t0Frigate0, t1Corv1, t1Frigate0),
+      );
+      const frigate1Y = cruiserY - clear(t0Cruiser, t0Frigate1, t1Cruiser, t1Frigate1);
+
+      const placeTeam = (
+        sign: -1 | 1,
+        giant: ShipState,
+        cruiser: ShipState,
+        frigate0: ShipState,
+        frigate1: ShipState,
+        corv0: ShipState,
+        corv1: ShipState,
+        corv2: ShipState,
+      ): ShipState[] => {
+        const ax = sign * anchorX;
+        giant.pos = [ax, 0];
+        cruiser.pos = [ax + sign * 150, cruiserY];
+        frigate0.pos = [ax + sign * 220, frigate0Y];
+        frigate1.pos = [ax + sign * 280, frigate1Y];
+        corv0.pos = [ax + sign * 120, -corvFlankY];
+        corv1.pos = [ax + sign * 120, corvFlankY];
+        corv2.pos = [ax + sign * corvBackX, 0];
+        return [giant, cruiser, frigate0, frigate1, corv0, corv1, corv2];
+      };
+
       return [
-        // Team 0 (Human): Giant forward, escorts abreast/slightly behind
-        createHumanBroadsideGiant(0, [-2400, 0], 0, "human_giant_0"),
-        createCruiser(0, [-2550, -760], 0, "cruiser_0_0"),
-        createFrigate(0, [-2620, 680], 0, "frigate_0_0"),
-        createFrigate(0, [-2680, -1240], 0, "frigate_0_1"),
-        createCorvette(0, [-2520, -480], 0, "corvette_0_0"),
-        createCorvette(0, [-2520, 480], 0, "corvette_0_1"),
-        createCorvette(0, [-2760, 0], 0, "corvette_0_2"),
-        // Team 1 (Alien): Mirrored squadron, escorts abreast/slightly behind
-        createAlienNoseSniperGiant(1, [2400, 0], Math.PI, "alien_giant_0"),
-        createCruiser(1, [2550, -760], Math.PI, "cruiser_1_0"),
-        createFrigate(1, [2620, 680], Math.PI, "frigate_1_0"),
-        createFrigate(1, [2680, -1240], Math.PI, "frigate_1_1"),
-        createCorvette(1, [2520, -480], Math.PI, "corvette_1_0"),
-        createCorvette(1, [2520, 480], Math.PI, "corvette_1_1"),
-        createCorvette(1, [2760, 0], Math.PI, "corvette_1_2"),
+        ...placeTeam(-1, t0Giant, t0Cruiser, t0Frigate0, t0Frigate1, t0Corv0, t0Corv1, t0Corv2),
+        ...placeTeam(1, t1Giant, t1Cruiser, t1Frigate0, t1Frigate1, t1Corv0, t1Corv1, t1Corv2),
       ];
     }
 
@@ -520,12 +567,18 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
     }
 
     case "giant_escort_vs_mixed_strike": {
-      const ships: ShipState[] = [
-        createHumanBroadsideGiant(0, [0, 0], 0, "human_giant_0"),
-        createCorvette(0, [560, 0], 0, "corvette_0_0"),
-        createCorvette(0, [-320, -480], -Math.PI / 2, "corvette_0_1"),
-        createCorvette(0, [-320, 480], Math.PI / 2, "corvette_0_2"),
-      ];
+      const giant = createHumanBroadsideGiant(0, [0, 0], 0, "human_giant_0");
+      const corv0 = createCorvette(0, [0, 0], 0, "corvette_0_0");
+      const corv1 = createCorvette(0, [0, 0], -Math.PI / 2, "corvette_0_1");
+      const corv2 = createCorvette(0, [0, 0], Math.PI / 2, "corvette_0_2");
+      const r0 = minClearDist(giant, corv0);
+      const r1 = minClearDist(giant, corv1);
+      const r2 = minClearDist(giant, corv2);
+      const flankAngle = Math.atan2(480, -320);
+      corv0.pos = [r0, 0];
+      corv1.pos = [r1 * Math.cos(-flankAngle), r1 * Math.sin(-flankAngle)];
+      corv2.pos = [r2 * Math.cos(flankAngle), r2 * Math.sin(flankAngle)];
+      const ships: ShipState[] = [giant, corv0, corv1, corv2];
       spawnMixedStrike(ships, 1, 130, 36, rng);
       return ships;
     }

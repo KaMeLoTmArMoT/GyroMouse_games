@@ -153,7 +153,7 @@ export function TacticalCanvas({
 
     let animId: number;
     let lastTime: number | null = null;
-    let skipPerfFrames = 0;
+    let skipPerfFrames = 6;
     let focused = document.hasFocus();
     const handleBlur = () => {
       focused = false;
