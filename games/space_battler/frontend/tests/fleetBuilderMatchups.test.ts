@@ -159,6 +159,9 @@ describe("fleet builder matchups", () => {
       "rework:alien_vs_200_mosquitoes",
       "rework:alien_vs_20_bombers",
       "rework:alien_vs_mixed_strike",
+      "rework:frigate_vs_frigate",
+      "rework:frigates_vs_corvettes",
+      "rework:giant_frigate_vs_giant_frigate",
       "rework:corvette_vs_corvette",
       "rework:corvettes_vs_80_mosquitoes",
       "rework:corvettes_vs_16_bombers",
@@ -188,6 +191,7 @@ describe("fleet builder matchups", () => {
     expect(openText).toContain("6.4k");
     expect(openText).toContain("Color = team (T0 / T1)");
     expect(openText).toContain("Giant Duels");
+    expect(openText).toContain("Frigate Tests");
     expect(openText).toContain("Corvette Tests");
     expect(openText).toContain("Swarm & Fleet");
   });

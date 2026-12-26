@@ -5,6 +5,7 @@ import type { HullModelId, ShipState } from "../types/combat";
 import { drawAlienMonolithGiant } from "./alienGiantHull";
 import { drawTorpedoBomberHull } from "./bomberHull";
 import { drawCorvetteHull } from "./corvetteHull";
+import { drawFrigateHull } from "./frigateHull";
 import { drawHumanOberegGiant } from "./humanGiantHull";
 import { drawMosquitoHull } from "./mosquitoHull";
 
@@ -32,6 +33,9 @@ export function drawReworkHull(
       break;
     case "corvette":
       drawCorvetteHull(ctx, ship);
+      break;
+    case "frigate":
+      drawFrigateHull(ctx, ship);
       break;
   }
   ctx.restore();

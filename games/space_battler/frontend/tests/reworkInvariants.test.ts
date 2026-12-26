@@ -1,0 +1,231 @@
+import { describe, expect, it } from "vitest";
+import {
+  REWORK_PRESET_GROUPS,
+  REWORK_PRESET_META,
+  REWORK_UNIT_COSTS,
+} from "../src/components/fleet/ReworkPresetDropdown";
+import { assembleReworkPreset, REWORK_PRESETS } from "../src/engine/reworkPresets";
+import {
+  createAlienNoseSniperGiant,
+  createCorvette,
+  createFrigate,
+  createHumanBroadsideGiant,
+  createMosquito,
+  createTorpedoBomber,
+} from "../src/engine/reworkProfiles";
+import { hullEllipseAxes, shieldEnvelopeRadius } from "../src/engine/shieldGeometry";
+import { SENSOR_PROFILES } from "../src/engine/teamIntel";
+import type { ShipState, WeaponDefinition } from "../src/types/combat";
+
+// Intentional stand-off / siege weapons whose range may exceed same-class forward optics.
+const STANDOFF_WEAPON_ALLOWLIST = new Set([
+  "Heavy Siege Torpedo", // BOMBER_TORPEDO (2600u): stand-off torpedo launched past bomber optics.
+  "Spinal Lance Laser", // ALIEN_MAIN_LANCE (3900u): siege lance sized for extreme-range sniping.
+]);
+
+function buildAllReworkProfiles(): ShipState[] {
+  return [
+    createHumanBroadsideGiant(0, [0, 0], 0, "inv_human_giant"),
+    createAlienNoseSniperGiant(1, [0, 0], 0, "inv_alien_giant"),
+    createCorvette(0, [0, 0], 0, "inv_human_corvette"),
+    createCorvette(1, [0, 0], 0, "inv_alien_corvette"),
+    createFrigate(0, [0, 0], 0, "inv_human_frigate"),
+    createFrigate(1, [0, 0], 0, "inv_alien_frigate"),
+    createTorpedoBomber(0, [0, 0], 0, "inv_human_bomber"),
+    createTorpedoBomber(1, [0, 0], 0, "inv_alien_bomber"),
+    createMosquito(0, [0, 0], 0, "inv_human_mosq_piloted", true),
+    createMosquito(0, [0, 0], 0, "inv_human_mosq_drone", false),
+    createMosquito(1, [0, 0], 0, "inv_alien_mosq_piloted", true),
+    createMosquito(1, [0, 0], 0, "inv_alien_mosq_drone", false),
+  ];
+}
+
+function sameClassOpticsRange(ship: ShipState): number {
+  const profile = SENSOR_PROFILES[ship.hullClass];
+  return profile.opticsRadius * profile.signature;
+}
+
+function radarRangeVsClass(observer: ShipState, targetClass: ShipState["hullClass"]): number {
+  return SENSOR_PROFILES[observer.hullClass].radarRadius * SENSOR_PROFILES[targetClass].signature;
+}
+
+function maxWeaponRange(ship: ShipState, predicate: (w: WeaponDefinition) => boolean): number {
+  let max = 0;
+  for (const turret of ship.turrets) {
+    if (predicate(turret.weapon) && turret.weapon.range > max) {
+      max = turret.weapon.range;
+    }
+  }
+  return max;
+}
+
+function countByRole(ships: readonly ShipState[]) {
+  const counts = { giant: 0, frigate: 0, corvette: 0, mosquito: 0, bomber: 0 };
+  for (const s of ships) {
+    if (s.hullModel === "human_obereg_giant" || s.hullModel === "alien_monolith_giant") {
+      counts.giant++;
+    } else if (s.hullModel === "frigate") {
+      counts.frigate++;
+    } else if (s.hullModel === "corvette") {
+      counts.corvette++;
+    } else if (s.hullModel === "mosquito") {
+      counts.mosquito++;
+    } else if (s.hullModel === "torpedo_bomber") {
+      counts.bomber++;
+    }
+  }
+  return counts;
+}
+
+function parseLabelCounts(label: string) {
+  const counts = { giant: 0, frigate: 0, corvette: 0, mosquito: 0, bomber: 0 };
+  const base = label.replace(/\s*\(.*?\)\s*/g, "");
+  for (const part of base.split("+")) {
+    const match = part
+      .trim()
+      .match(/^(?:(\d+)\s+)?(Alien Giant|Alien|Giant|Frig|Corvettes?|Mosq|Bomb)$/i);
+    expect(match, `Unrecognized preset label token "${part.trim()}" in "${label}"`).not.toBeNull();
+    if (!match) continue;
+    const qty = match[1] ? Number(match[1]) : 1;
+    const unit = match[2].toLowerCase();
+    if (unit === "giant" || unit === "alien giant" || unit === "alien") counts.giant += qty;
+    else if (unit === "frig") counts.frigate += qty;
+    else if (unit === "corvette" || unit === "corvettes") counts.corvette += qty;
+    else if (unit === "mosq") counts.mosquito += qty;
+    else if (unit === "bomb") counts.bomber += qty;
+  }
+  return counts;
+}
+
+describe("rework invariants", () => {
+  const profiles = buildAllReworkProfiles();
+
+  it("hull vs shield radius: shield envelope strictly exceeds rendered hull radius/half-size", () => {
+    for (const ship of profiles) {
+      if (ship.shieldMax <= 0) continue;
+      const shieldR = shieldEnvelopeRadius(ship);
+      const axes = hullEllipseAxes(ship);
+      const maxHullHalf = axes ? Math.max(ship.size, axes[0], axes[1]) : ship.size;
+      expect(
+        shieldR,
+        `${ship.id}: shield radius ${shieldR} must exceed hull radius ${maxHullHalf}`,
+      ).toBeGreaterThan(maxHullHalf);
+    }
+  });
+
+  it("sensor vs weapon range: same-class forward optics >= primary weapon range (except allowlisted stand-off)", () => {
+    for (const ship of profiles) {
+      const opticsR = sameClassOpticsRange(ship);
+      for (const turret of ship.turrets) {
+        const w = turret.weapon;
+        if (w.weaponType === "point_defense" || STANDOFF_WEAPON_ALLOWLIST.has(w.name)) continue;
+        expect(
+          opticsR,
+          `${ship.id} (${ship.hullClass}): same-class optics ${opticsR} < ${w.name} range ${w.range}`,
+        ).toBeGreaterThanOrEqual(w.range);
+      }
+    }
+  });
+
+  it("sensor vs PD range: giants detect strike_craft on radar beyond own PD/flak range", () => {
+    const giants = [
+      createHumanBroadsideGiant(0, [0, 0], 0, "human_giant"),
+      createAlienNoseSniperGiant(1, [0, 0], 0, "alien_giant"),
+    ];
+    for (const giant of giants) {
+      const radarVsStrike = radarRangeVsClass(giant, "strike_craft");
+      const maxPdRange = maxWeaponRange(giant, (w) => w.weaponType === "point_defense");
+      expect(maxPdRange, `${giant.id}: expected PD weapons`).toBeGreaterThan(0);
+      expect(
+        radarVsStrike,
+        `${giant.id}: radar vs strike_craft ${radarVsStrike} < PD range ${maxPdRange}`,
+      ).toBeGreaterThanOrEqual(maxPdRange);
+    }
+  });
+
+  it("class speed hierarchy: mosquito > torpedo_bomber > corvette > frigate > giant for both factions", () => {
+    for (const team of [0, 1] as const) {
+      const mosquito = createMosquito(team, [0, 0], 0, `m_${team}`, true);
+      const bomber = createTorpedoBomber(team, [0, 0], 0, `b_${team}`);
+      const corvette = createCorvette(team, [0, 0], 0, `c_${team}`);
+      const frigate = createFrigate(team, [0, 0], 0, `f_${team}`);
+      const giant =
+        team === 0
+          ? createHumanBroadsideGiant(team, [0, 0], 0, "g_0")
+          : createAlienNoseSniperGiant(team, [0, 0], 0, "g_1");
+
+      expect(mosquito.maxSpeed, `team ${team}: mosquito > bomber`).toBeGreaterThan(bomber.maxSpeed);
+      expect(bomber.maxSpeed, `team ${team}: bomber > corvette`).toBeGreaterThan(corvette.maxSpeed);
+      expect(corvette.maxSpeed, `team ${team}: corvette > frigate`).toBeGreaterThan(frigate.maxSpeed);
+      expect(frigate.maxSpeed, `team ${team}: frigate > giant`).toBeGreaterThan(giant.maxSpeed);
+    }
+  });
+
+  it("preset/UI consistency: metadata covers every preset ID and matches spawn counts & costs", () => {
+    const metaKeys = Object.keys(REWORK_PRESET_META).sort();
+    const presetIds = [...REWORK_PRESETS].sort();
+    expect(metaKeys).toEqual(presetIds);
+
+    expect(REWORK_UNIT_COSTS.mosquito).toBe(createMosquito(0, [0, 0], 0, "cost_m", true).cost);
+    expect(REWORK_UNIT_COSTS.bomber).toBe(createTorpedoBomber(0, [0, 0], 0, "cost_b").cost);
+    expect(REWORK_UNIT_COSTS.corvette).toBe(createCorvette(0, [0, 0], 0, "cost_c").cost);
+    expect(REWORK_UNIT_COSTS.frigate).toBe(createFrigate(0, [0, 0], 0, "cost_f").cost);
+    expect(REWORK_UNIT_COSTS.giant).toBe(createHumanBroadsideGiant(0, [0, 0], 0, "cost_g").cost);
+
+    for (const id of REWORK_PRESETS) {
+      const meta = REWORK_PRESET_META[id];
+      expect(REWORK_PRESET_GROUPS).toContain(meta.group);
+
+      const ships = assembleReworkPreset(id, 42);
+      const team0 = ships.filter((s) => s.team === 0);
+      const team1 = ships.filter((s) => s.team === 1);
+
+      const expectedBlue = parseLabelCounts(meta.blue);
+      const expectedRed = parseLabelCounts(meta.red);
+      expect(countByRole(team0), `${id} blue counts`).toEqual(expectedBlue);
+      expect(countByRole(team1), `${id} red counts`).toEqual(expectedRed);
+
+      const calcCost = (c: typeof expectedBlue) =>
+        c.giant * REWORK_UNIT_COSTS.giant +
+        c.frigate * REWORK_UNIT_COSTS.frigate +
+        c.corvette * REWORK_UNIT_COSTS.corvette +
+        c.mosquito * REWORK_UNIT_COSTS.mosquito +
+        c.bomber * REWORK_UNIT_COSTS.bomber;
+      expect(meta.blueCost, `${id} blueCost`).toBe(calcCost(expectedBlue));
+      expect(meta.redCost, `${id} redCost`).toBe(calcCost(expectedRed));
+    }
+  });
+
+  it("weapon sanity: finite positive damage/cooldown/range and valid missileAccel speed cap", () => {
+    const seen = new Map<string, WeaponDefinition>();
+    for (const ship of profiles) {
+      for (const turret of ship.turrets) {
+        if (!seen.has(turret.weapon.name)) {
+          seen.set(turret.weapon.name, turret.weapon);
+        }
+      }
+    }
+    expect(seen.size).toBeGreaterThan(0);
+
+    for (const [name, w] of seen) {
+      expect(Number.isFinite(w.damage) && w.damage > 0, `${name}: invalid damage ${w.damage}`).toBe(
+        true,
+      );
+      expect(
+        Number.isFinite(w.cooldown) && w.cooldown > 0,
+        `${name}: invalid cooldown ${w.cooldown}`,
+      ).toBe(true);
+      expect(Number.isFinite(w.range) && w.range > 0, `${name}: invalid range ${w.range}`).toBe(
+        true,
+      );
+      if (w.missileAccel !== undefined && w.missileAccel > 0) {
+        expect(
+          w.missileMaxSpeed !== undefined &&
+            Number.isFinite(w.missileMaxSpeed) &&
+            w.missileMaxSpeed >= w.projectileSpeed,
+          `${name}: missileMaxSpeed ${w.missileMaxSpeed} must be >= projectileSpeed ${w.projectileSpeed}`,
+        ).toBe(true);
+      }
+    }
+  });
+});

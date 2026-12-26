@@ -15,7 +15,12 @@ export type HullClass =
   | "scout"
   | "strike_craft";
 export type HullModelId =
-  "human_obereg_giant" | "alien_monolith_giant" | "corvette" | "mosquito" | "torpedo_bomber";
+  | "human_obereg_giant"
+  | "alien_monolith_giant"
+  | "frigate"
+  | "corvette"
+  | "mosquito"
+  | "torpedo_bomber";
 export type TargetPriority = "capitals" | "screen_and_defend" | "strike_craft" | "nearest";
 export type EngagementStance = "max_range" | "optimal_range" | "brawl";
 export type IntelView = "god" | "blue" | "red";

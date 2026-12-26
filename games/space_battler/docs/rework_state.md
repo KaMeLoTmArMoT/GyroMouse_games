@@ -316,3 +316,34 @@ Kept `BOMBER_TORPEDO` (`900 / 3.9 / 145`), Giant, and Mosquito stats untouched; 
 | `giant_escort_vs_mixed_strike` | `130M+28B → 130M+36B` | `5/0` | **`3/2`** | `40.2–129.3s` | `T0` wins `63.1–98.8%` HU |
 
 Rollup: Human Giant Defending `10W/0L → 6W/4L`, Alien Giant Defending `10W/0L → 6W/4L`, `0` timeouts.
+
+## Stale Pre-Rework Constants Audit
+
+**Critical constants fixed (this pass):**
+- `fireControl.ts` (`scoreMissileThreat`): `hitRadius` `defended.size + 80` → `defended.size + Math.max(80, defended.size * 0.25)`; `urgentTorpedo` radius `300u` (`90000`) → `defended.size + 300`.
+- `projectileEngine.ts`: `MISSILE_SEEKER_RANGE` `450` → `1200`.
+- `teamIntel.ts`: `UNGUIDED_PROJECTILE_REVEAL_RADIUS_SQ` `900 * 900` → `1800 * 1800`; `setGhostPing` offset scaled via `Math.max(EW_GHOST_OFFSET, ship.size * 0.6)`.
+
+**Remaining legacy constants (future classes):**
+- `HARMONIC_RANGE = 500` (`harmonicShieldSystem.ts:5`)
+- `EW_JAM_RADIUS = 600` (`navigationContext.ts:255`) + umbrella `850` (`shipNavigationSystem.ts:549`)
+- `EW_RALLY_RADIUS = 260` & `EW_ANTICAMP_THREAT_RADIUS_SQ = 1100^2` (`fighterMissionSystem.ts:50-51`)
+- `orbitVelocity(..., radius = 300)` (`flightSupportEscort.ts:31`)
+- `flightCapitalManeuvers.ts:170` (`500`) & `:921` (`600`)
+- `shipNavigationSystem.ts:891` (`500` baseline)
+
+## Frigate / Destroyer Class & 3rd-Tier Heavy Siege Torpedoes
+
+Added `frigate` hull model (`hullClass: "missile_frigate"`, `cost: 2400`) in `frigateHull.ts`, `reworkHullRenderer.ts`, `shipRenderer.ts`, `render_ship_preview.mjs`, `reworkProfiles.ts`, `reworkPresets.ts`, and `ReworkPresetDropdown.tsx` (concept: `docs/assets/concepts/frigates_sheet.jpg`, invariants: `tests/reworkInvariants.test.ts`):
+- **Human Siege Frigate (`T0`, `78u`):** `2800/4200/5800` (`SH regen 85`, `AR rating 68`, `maxSpeed 128`, `turnRate 0.85`, `maxLateralG 240`), dorsal `Frigate Twin Railgun` (`175 / 1.95s`, `range 1950`), 2× `Siege Torpedo`, 2× `Frigate Flak PD`.
+- **Alien Void Destroyer (`T1`, `74u`):** `3400/3700/5450` (`SH regen 105`, `AR rating 64`, `maxSpeed 142`, `turnRate 0.98`, `maxLateralG 275`), spinal `Frigate Spinal Lance` (`222 / 2.25s`, `range 2200`, tuned from `210 / 2.35s` & `3300/5300`), 2× `Void Torpedo`, 2× `Frigate Pulse PD`.
+- **3rd-tier Heavy Siege / Void Torpedoes:** `HUMAN_SIEGE_TORPEDO` (`dmg 1600`, `cd 7.5s`, `speed 260`, `accel 140`, `maxSpeed 760`, `turnRate 0.42`, `hitRadius 8`, `hp 340`, `aoe 80`) and `ALIEN_VOID_TORPEDO` (`dmg 1450`, `cd 7.0s`, `speed 280`, `accel 150`, `maxSpeed 800`, `turnRate 0.46`, `hitRadius 7.5`, `hp 310`, `aoe 75`).
+- **3 new presets (`reworkPresets.ts`):** `frigate_vs_frigate` (`4 vs 4`, `9.6k vs 9.6k`), `frigates_vs_corvettes` (`2 vs 6`, `4.8k vs 4.5k`, adjusted from `2 vs 8`), `giant_frigate_vs_giant_frigate` (`1G+2F vs 1G+2F`, `22.8k vs 22.8k`).
+
+`reworkSliceBench --preset frigate_vs_frigate,frigates_vs_corvettes,giant_frigate_vs_giant_frigate --seeds 1,7,19,42,99 --jobs 4`:
+
+| Preset | Counts (Cost) | `T0/T1` | Time | Avg Doubt% / Swing / Late% | Notes |
+|---|---|---|---|---|---|
+| `frigate_vs_frigate` | `4 vs 4` (`9.6k / 9.6k`) | **`3/2`** | `80.2–197.6s` | `49% / 0.29 / 19%` | Balanced duel (seed 19: `3` LdChg, `88%` Doubt) |
+| `frigates_vs_corvettes` | `2 vs 6` (`4.8k / 4.5k`) | `0/5` | `66.4–71.6s` | `68% / 0.33 / 50%` | Corvettes hard-counter slow frigates (`5/6` left) |
+| `giant_frigate_vs_giant_frigate` | `1G+2F vs 1G+2F` (`22.8k / 22.8k`) | `5/0` | `188.8s` | `90% / 0.19 / 0%` | Tight nailbiter (deterministic spawn, Giant down, escort finishes) |

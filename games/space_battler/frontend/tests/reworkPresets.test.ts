@@ -32,6 +32,9 @@ const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; te
   alien_vs_200_mosquitoes: { total: 201, team0: 1, team1: 200 },
   alien_vs_20_bombers: { total: 32, team0: 1, team1: 31 },
   alien_vs_mixed_strike: { total: 113, team0: 1, team1: 112 },
+  frigate_vs_frigate: { total: 8, team0: 4, team1: 4 },
+  frigates_vs_corvettes: { total: 8, team0: 2, team1: 6 },
+  giant_frigate_vs_giant_frigate: { total: 6, team0: 3, team1: 3 },
   corvette_vs_corvette: { total: 12, team0: 6, team1: 6 },
   corvettes_vs_80_mosquitoes: { total: 84, team0: 4, team1: 80 },
   corvettes_vs_16_bombers: { total: 20, team0: 4, team1: 16 },
@@ -58,7 +61,7 @@ function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number
 }
 
 describe("rework presets", () => {
-  it("exposes all 18 expected preset ids", () => {
+  it("exposes all 21 expected preset ids", () => {
     expect(REWORK_PRESETS).toEqual([
       "giant_vs_giant",
       "giant_vs_100_mosquitoes",
@@ -69,6 +72,9 @@ describe("rework presets", () => {
       "alien_vs_200_mosquitoes",
       "alien_vs_20_bombers",
       "alien_vs_mixed_strike",
+      "frigate_vs_frigate",
+      "frigates_vs_corvettes",
+      "giant_frigate_vs_giant_frigate",
       "corvette_vs_corvette",
       "corvettes_vs_80_mosquitoes",
       "corvettes_vs_16_bombers",

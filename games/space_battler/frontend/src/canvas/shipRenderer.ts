@@ -390,13 +390,14 @@ const ARMOR_ARC_PX = 90;
 const ARMOR_SECTOR_STEP = Math.PI / 4;
 const ARMOR_SECTOR_HALF_SPAN = Math.PI / 8 - 0.04;
 
-export type TacticalIconShape = "dart" | "delta" | "corvette" | "arrow";
+export type TacticalIconShape = "dart" | "delta" | "corvette" | "frigate" | "arrow";
 
-/** Mosquito = narrow dart, torpedo bomber = wide delta with rear bar, corvette = twin-wing chevron, others = arrow. */
+/** Mosquito = narrow dart, torpedo bomber = wide delta with rear bar, corvette = twin-wing chevron, frigate = diamond-arrow, others = arrow. */
 export function tacticalIconShape(hullModel: ShipState["hullModel"]): TacticalIconShape {
   if (hullModel === "mosquito") return "dart";
   if (hullModel === "torpedo_bomber") return "delta";
   if (hullModel === "corvette") return "corvette";
+  if (hullModel === "frigate") return "frigate";
   return "arrow";
 }
 
@@ -408,7 +409,7 @@ function renderTacticalIcon(
 ): void {
   const safeZoom = Math.max(cameraZoom, 1e-4);
   const shape = tacticalIconShape(ship.hullModel);
-  const minPx = shape === "corvette" ? 9 : shape === "delta" ? 7 : 5;
+  const minPx = shape === "frigate" ? 12.5 : shape === "corvette" ? 9 : shape === "delta" ? 7 : 5;
   const r = Math.max(ship.size, minPx / safeZoom);
   const speed = Math.hypot(ship.velocity[0], ship.velocity[1]);
 
@@ -449,6 +450,15 @@ function renderTacticalIcon(
     ctx.lineTo(-r * 0.9, r * 0.35);
     ctx.lineTo(-r * 0.65, r * 0.82);
     ctx.lineTo(r * 0.25, r * 0.72);
+  } else if (shape === "frigate") {
+    ctx.moveTo(r * 1.28, 0);
+    ctx.lineTo(r * 0.12, -r * 0.74);
+    ctx.lineTo(-r * 0.42, -r * 0.52);
+    ctx.lineTo(-r * 0.88, -r * 0.66);
+    ctx.lineTo(-r * 0.66, 0);
+    ctx.lineTo(-r * 0.88, r * 0.66);
+    ctx.lineTo(-r * 0.42, r * 0.52);
+    ctx.lineTo(r * 0.12, r * 0.74);
   } else {
     ctx.moveTo(r * 1.2, 0);
     ctx.lineTo(-r * 0.75, -r * 0.65);

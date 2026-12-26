@@ -3,6 +3,7 @@ import { ARENA_RADIUS } from "./arenaBoundary";
 import {
   createAlienNoseSniperGiant,
   createCorvette,
+  createFrigate,
   createHumanBroadsideGiant,
   createMosquito,
   createTorpedoBomber,
@@ -18,6 +19,9 @@ export const REWORK_PRESETS = [
   "alien_vs_200_mosquitoes",
   "alien_vs_20_bombers",
   "alien_vs_mixed_strike",
+  "frigate_vs_frigate",
+  "frigates_vs_corvettes",
+  "giant_frigate_vs_giant_frigate",
   "corvette_vs_corvette",
   "corvettes_vs_80_mosquitoes",
   "corvettes_vs_16_bombers",
@@ -403,6 +407,40 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
       const ships: ShipState[] = [createAlienNoseSniperGiant(0, [0, 0], 0, "alien_giant_0")];
       spawnMixedStrike(ships, 1, 90, 22, rng);
       return ships;
+    }
+
+    case "frigate_vs_frigate": {
+      const ships: ShipState[] = [];
+      spawnMirroredGrid(ships, 4, 2, 1650, 280, 360, 24, rng, (team, pos, heading, i) =>
+        createFrigate(team, pos, heading, `frigate_${team}_${i}`),
+      );
+      return ships;
+    }
+
+    case "frigates_vs_corvettes": {
+      const ships: ShipState[] = [
+        createFrigate(0, [-1500, -180], 0, "frigate_0_0"),
+        createFrigate(0, [-1500, 180], 0, "frigate_0_1"),
+      ];
+      for (let i = 0; i < 6; i++) {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const x = 1400 + col * 180 + (rng() - 0.5) * 20;
+        const y = (row - 1.0) * 220 + (rng() - 0.5) * 20;
+        ships.push(createCorvette(1, [x, y], Math.PI, `corvette_1_${i}`));
+      }
+      return ships;
+    }
+
+    case "giant_frigate_vs_giant_frigate": {
+      return [
+        createHumanBroadsideGiant(0, [-2400, 0], 0, "human_giant_0"),
+        createFrigate(0, [-1950, -520], 0, "frigate_0_0"),
+        createFrigate(0, [-1950, 520], 0, "frigate_0_1"),
+        createAlienNoseSniperGiant(1, [2400, 0], Math.PI, "alien_giant_0"),
+        createFrigate(1, [1950, -520], Math.PI, "frigate_1_0"),
+        createFrigate(1, [1950, 520], Math.PI, "frigate_1_1"),
+      ];
     }
 
     case "corvette_vs_corvette": {

@@ -20,6 +20,7 @@ const VALID_SHIPS = [
   "mosquito",
   "torpedo_bomber",
   "corvette",
+  "frigate",
   "human_obereg_giant",
   "alien_monolith_giant",
 ];
@@ -101,6 +102,7 @@ function buildRendererSource() {
   const profilesPath = join(FRONTEND_SRC, "engine/reworkProfiles.ts").replaceAll("\\", "/");
   const rendererPath = join(FRONTEND_SRC, "canvas/reworkHullRenderer.ts").replaceAll("\\", "/");
   const corvettePath = join(FRONTEND_SRC, "canvas/corvetteHull.ts").replaceAll("\\", "/");
+  const frigatePath = join(FRONTEND_SRC, "canvas/frigateHull.ts").replaceAll("\\", "/");
 
   return `
 import {
@@ -114,6 +116,10 @@ import {
 	getAlienCorvetteDeckPolygons,
 	getHumanCorvetteDeckPolygons,
 } from "${corvettePath}";
+import {
+	getAlienFrigateDeckPolygons,
+	getHumanFrigateDeckPolygons,
+} from "${frigatePath}";
 
 const TACTICAL_ICON_PX = 5.5;
 
@@ -163,6 +169,41 @@ function makeAlienCorvetteStub() {
 	};
 }
 
+function makeHumanFrigateStub() {
+	const s = 78;
+	return {
+		id: "prev_human_frigate",
+		name: "Human Frigate / Destroyer",
+		team: 0,
+		hullClass: "missile_frigate",
+		hullModel: "frigate",
+		size: s,
+		turrets: [
+			makePreviewTurret("rail", [-0.02 * s, 0], "railgun", 5.5, 16),
+			makePreviewTurret("vls_port", [-0.155 * s, -0.295 * s], "missile", 3.5, 6),
+			makePreviewTurret("vls_stbd", [-0.155 * s, 0.295 * s], "missile", 3.5, 6),
+		],
+	};
+}
+
+function makeAlienFrigateStub() {
+	const s = 74;
+	return {
+		id: "prev_alien_frigate",
+		name: "Alien Frigate / Destroyer",
+		team: 1,
+		hullClass: "missile_frigate",
+		hullModel: "frigate",
+		size: s,
+		turrets: [
+			makePreviewTurret("dorsal", [-0.14 * s, 0], "plasma", 5.0, 14),
+			makePreviewTurret("torp_port", [-0.06 * s, -0.352 * s], "missile", 3.5, 7),
+			makePreviewTurret("torp_stbd", [-0.06 * s, 0.352 * s], "missile", 3.5, 7),
+			makePreviewTurret("lance", [0.45 * s, 0], "beam_laser", 3.2, 10),
+		],
+	};
+}
+
 const FACTORIES = {
 	mosquito: [
 		{
@@ -197,6 +238,24 @@ const FACTORIES = {
 			team: 1,
 			create: () => makeAlienCorvetteStub(),
 			deckPolygons: (s) => getAlienCorvetteDeckPolygons(s),
+			icon: "arrow",
+		},
+	],
+	frigate: [
+		{
+			hullModel: "frigate",
+			label: "Human Frigate / Destroyer",
+			team: 0,
+			create: () => makeHumanFrigateStub(),
+			deckPolygons: (s) => getHumanFrigateDeckPolygons(s),
+			icon: "arrow",
+		},
+		{
+			hullModel: "frigate",
+			label: "Alien Frigate / Destroyer",
+			team: 1,
+			create: () => makeAlienFrigateStub(),
+			deckPolygons: (s) => getAlienFrigateDeckPolygons(s),
 			icon: "arrow",
 		},
 	],
@@ -538,7 +597,10 @@ async function main() {
   });
 
   const jsCode = bundle.outputFiles[0].text;
-  const rowCount = ships.reduce((sum, s) => sum + (s === "corvette" ? 2 : 1), 0);
+  const rowCount = ships.reduce(
+    (sum, s) => sum + (s === "corvette" || s === "frigate" ? 2 : 1),
+    0,
+  );
   const width = 1400;
   const height = 68 + rowCount * 314 + 20;
 
