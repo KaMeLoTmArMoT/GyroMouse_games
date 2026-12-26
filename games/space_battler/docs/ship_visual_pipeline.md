@@ -37,3 +37,14 @@ Each ship row renders three panels:
 
 - **Legacy hulls** (`lightHullDepth.ts`, `capitalHullDepth.ts`, `shipRenderer.ts`): validated by `games/space_battler/backend/src/balance/hull_geometry.py` (`uv run pytest -q` in `games/space_battler/backend`). It parses literal Canvas path statements and does not cover the rework procedural hulls.
 - **Rework hulls** (`human_obereg_giant`, `alien_monolith_giant`, `mosquito`, `torpedo_bomber`): validated in TypeScript via Vitest (`npm run test:fast`) and visually verified with `render_ship_preview.mjs --show-mounts`.
+
+## Reference Concepts
+
+Compressed final concept references (`max 1024 px` long edge, JPEG quality 80):
+
+| Ship / Sheet | Reference Image |
+| --- | --- |
+| Human Giant (`human_obereg_giant`) | [human_obereg_giant.jpg](./assets/concepts/human_obereg_giant.jpg) |
+| Alien Giant (`alien_monolith_giant`) | [alien_monolith_giant.jpg](./assets/concepts/alien_monolith_giant.jpg) |
+| Mosquito Interceptor (`mosquito`, Human top / Alien bottom) | [mosquito_sheet.jpg](./assets/concepts/mosquito_sheet.jpg) |
+| Torpedo Bomber (`torpedo_bomber`, Human top / Alien bottom) | [torpedo_bomber_sheet.jpg](./assets/concepts/torpedo_bomber_sheet.jpg) |
