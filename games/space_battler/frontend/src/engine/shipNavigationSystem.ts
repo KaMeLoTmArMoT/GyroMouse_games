@@ -110,15 +110,35 @@ export function fighterTacticalTick(
   if (time + 1e-9 >= state.nextAt) {
     let combat = ship.fighterPhase === "attack" || ship.fighterPhase === "intercept";
     if (!combat) {
-      const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
+      const ctx = navigationContext(ships);
       const thresholdSq = FLAK_THREAT_RANGE * FLAK_THREAT_RANGE;
-      for (const enemy of enemies) {
-        if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
-        const dx = enemy.pos[0] - ship.pos[0];
-        const dy = enemy.pos[1] - ship.pos[1];
-        if (dx * dx + dy * dy <= thresholdSq) {
-          combat = true;
-          break;
+      if (ctx && ctx.separationGrid.ships === ships && ships.length > 48) {
+        const grid = ctx.separationGrid;
+        grid.queryCoords(ship.pos[0], ship.pos[1], FLAK_THREAT_RANGE);
+        for (
+          let index = grid.nextIndex(0);
+          index < ships.length;
+          index = grid.nextIndex(index + 1)
+        ) {
+          const enemy = ships[index];
+          if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
+          const dx = enemy.pos[0] - ship.pos[0];
+          const dy = enemy.pos[1] - ship.pos[1];
+          if (dx * dx + dy * dy <= thresholdSq) {
+            combat = true;
+            break;
+          }
+        }
+      } else {
+        const enemies = ctx?.teamEnemies.get(ship.team) ?? ships;
+        for (const enemy of enemies) {
+          if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
+          const dx = enemy.pos[0] - ship.pos[0];
+          const dy = enemy.pos[1] - ship.pos[1];
+          if (dx * dx + dy * dy <= thresholdSq) {
+            combat = true;
+            break;
+          }
         }
       }
     }
@@ -339,6 +359,31 @@ function selectNavigationTarget(
       }
     }
   }
+  // O(1) fast path: for strike craft (never in a corvette pack), a valid safe wingTarget
+  // is guaranteed to survive filtering and win unconditionally over `best`.
+  if (fighter && wingTargetId && context) {
+    const wt = context.byId.get(wingTargetId);
+    if (
+      wt &&
+      wt.team !== ship.team &&
+      (!teamIntel || teamIntel.isKnown(ship.team, wt)) &&
+      navigationCandidate(ship, wt, pursuitShips, hasNonFighterEnemy) &&
+      safeNavigationTarget(wt, aliveShips, context)
+    ) {
+      return wt;
+    }
+  }
+  const capitalPriority =
+    ship.hullClass === "carrier" ||
+    ship.hullClass === "battleship" ||
+    ship.hullClass === "dreadnought" ||
+    ship.hullClass === "missile_frigate" ||
+    ship.hullClass === "cruiser" ||
+    order.priority === "capitals";
+  const coordinated =
+    ship.hullClass === "corvette" ||
+    ship.hullClass === "missile_frigate" ||
+    ship.hullClass === "cruiser";
   // Global preferences must be known before scoring; this metadata pass retains no candidates.
   const candidates = candidatesScratch;
   candidates.length = 0;
@@ -346,12 +391,35 @@ function selectNavigationTarget(
   let hasCapital = false;
   let hasCraft = false;
   let hasCloseCapitalThreat = false;
+  const enemyCapitals = context?.teamEnemyCapitals.get(ship.team);
   if (
+    context &&
+    !coordinated &&
+    enemyCapitals &&
+    enemyCapitals.length > 0 &&
+    (capitalPriority || (fighter && order.priority !== "strike_craft"))
+  ) {
+    for (let i = 0; i < enemyCapitals.length; i++) {
+      const enemy = enemyCapitals[i];
+      if (teamIntel && !teamIntel.isKnown(ship.team, enemy)) continue;
+      if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
+      const safe = !fighter || safeNavigationTarget(enemy, aliveShips, context);
+      if (fighter && !safe) continue;
+      hasSafeTarget = true;
+      hasCapital = true;
+      candidates.push(enemy);
+      hasCloseCapitalThreat ||=
+        combatCapital &&
+        closeNavigationThreat(enemy, rangeSquared, navigationDistanceSquared(ship, enemy));
+    }
+  }
+  if (
+    candidates.length === 0 &&
     fighter &&
     enemies.length > 48 &&
     context &&
     context.separationGrid.ships === aliveShips &&
-    (!context.hasNonFighterEnemy(ship.team) || order.priority === "strike_craft")
+    (!enemyCapitals || enemyCapitals.length === 0 || order.priority === "strike_craft")
   ) {
     const grid = context.separationGrid;
     grid.query(ship, 768);
@@ -402,21 +470,10 @@ function selectNavigationTarget(
     }
   }
   const previousId = previousTargetId ?? ship.maneuverTargetId;
-  const capitalPriority =
-    ship.hullClass === "carrier" ||
-    ship.hullClass === "battleship" ||
-    ship.hullClass === "dreadnought" ||
-    ship.hullClass === "missile_frigate" ||
-    ship.hullClass === "cruiser" ||
-    order.priority === "capitals";
   const preferCapital =
     hasCapital && (capitalPriority || (fighter && order.priority !== "strike_craft"));
   const preferCraft = !capitalPriority && order.priority === "strike_craft" && hasCraft;
   const pack = ship.hullClass === "corvette" ? corvetteWolfpack(ship, aliveShips) : undefined;
-  const coordinated =
-    ship.hullClass === "corvette" ||
-    ship.hullClass === "missile_frigate" ||
-    ship.hullClass === "cruiser";
   const hunter = pack?.[0] ?? ship;
   const localEngagementRadius = Math.min(1000 * spatialScale, Math.max(600 * spatialScale, range));
   const packEngagementRadius = tacticalSupportRadius(hunter) * 1.5;

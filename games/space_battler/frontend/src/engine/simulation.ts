@@ -31,7 +31,11 @@ import type { CombatObserver } from "./combatTelemetry";
 import type { CrewVeterancy } from "./crewVeterancy";
 import { canRegenShield, tickCrewRepair } from "./damageModel";
 import { FighterMissionSystem, type FighterWingVisual } from "./fighterMissionSystem";
-import { acquireMountTarget, prepareFireControlContext } from "./fireControl";
+import {
+  type AcquireShipPrecomputed,
+  acquireMountTarget,
+  prepareFireControlContext,
+} from "./fireControl";
 import { redeployFleetRemnants } from "./fleetBuilder";
 import { HarmonicShieldSystem } from "./harmonicShieldSystem";
 import { compareById, normalizeAngle, vecAdd, vecAddScaledInto, vecScale } from "./math2d";
@@ -710,6 +714,12 @@ export class ClientCombatSimulation {
     const missileLocks = this.missileLocks;
     missileLocks.length = 0;
     const navCtx = navigationContext(aliveShips);
+    const shipPrecomputed: AcquireShipPrecomputed = {
+      cosH: 1,
+      sinH: 0,
+      ewJammed: false,
+      navCtx,
+    };
     for (const ship of aliveShips) {
       if (!ship.isAlive) continue;
       const trackSoftTargets = ship.turrets.length >= 6;
@@ -718,6 +728,9 @@ export class ClientCombatSimulation {
       const ewJammed =
         ship.hullClass === "strike_craft" &&
         isJammedByEnemyEw(ship.pos[0], ship.pos[1], ship.team, navCtx);
+      shipPrecomputed.cosH = Math.cos(ship.heading);
+      shipPrecomputed.sinH = Math.sin(ship.heading);
+      shipPrecomputed.ewJammed = ewJammed;
       for (const turret of ship.turrets) {
         const channel = this.beamChannels.get(turret);
         if (channel) {
@@ -740,6 +753,7 @@ export class ClientCombatSimulation {
           this.intelEnabled ? this.teamIntel : undefined,
           this.tickCount,
           softTargetLoads,
+          shipPrecomputed,
         );
         if (
           softTargetLoads &&
