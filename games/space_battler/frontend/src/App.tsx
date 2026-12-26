@@ -15,16 +15,16 @@ import {
   loadInitialPerformanceHud,
   loadInitialRedSlots,
   loadInitialSelectedMap,
-  slotsFromComposition,
   STORAGE_KEYS,
+  slotsFromComposition,
   writeStorage,
 } from "./components/hud/storage";
 import { useBattleHotkeys } from "./components/hud/useBattleHotkeys";
 import { useWorkerSimulation } from "./components/hud/useWorkerSimulation";
 import { VictoryModal } from "./components/hud/VictoryModal";
 import { PerformanceHud, PerformanceSamples } from "./components/PerformanceHud";
-import { spaceAudio } from "./engine/audioEngine";
 import { configureArena, DEFAULT_ARENA_RADIUS } from "./engine/arenaBoundary";
+import { spaceAudio } from "./engine/audioEngine";
 import type { BattleMapId } from "./engine/battleMaps";
 import { FleetBreakdown } from "./engine/fleetBreakdown";
 import {
@@ -36,9 +36,9 @@ import { FLEET_PRESETS } from "./engine/fleetPresets";
 import {
   assembleReworkPreset,
   getReworkPreset,
-  reinforcementsDue,
   REWORK_PRESETS,
   type ReworkPresetId,
+  reinforcementsDue,
 } from "./engine/reworkPresets";
 import { SCENARIOS } from "./engine/scenarios";
 import { isCapitalShip } from "./engine/shieldGeometry";
@@ -52,7 +52,7 @@ function parseReworkPresetId(id: string): ReworkPresetId | undefined {
   return REWORK_PRESETS.find((preset) => preset === candidate);
 }
 
-function assembleSimulation(
+export function assembleSimulation(
   blueSlots: FleetSlot[],
   redSlots: FleetSlot[],
   selectedMap: BattleMapId,
@@ -62,7 +62,7 @@ function assembleSimulation(
 ): ClientCombatSimulation {
   if (reworkPresetId) {
     configureArena(DEFAULT_ARENA_RADIUS);
-    const s = new ClientCombatSimulation("empty_void", { intelEnabled });
+    const s = new ClientCombatSimulation(selectedMap, { intelEnabled });
     s.crewVeterancy = { 0: crewVeterancy.blue, 1: crewVeterancy.red };
     const reinforcements = getReworkPreset(reworkPresetId).reinforcements;
     if (reinforcements) {
@@ -128,7 +128,9 @@ export default function App() {
       parseReworkPresetId(enemyPresetId),
     ),
   );
-  const [selectedShipId, setSelectedShipId] = useState<string | null>(() => sim.ships[0]?.id ?? null);
+  const [selectedShipId, setSelectedShipId] = useState<string | null>(
+    () => sim.ships[0]?.id ?? null,
+  );
   const [selectedProjectileId, setSelectedProjectileId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -163,8 +165,14 @@ export default function App() {
   }, [speed]);
 
   useEffect(() => writeStorage(STORAGE_KEYS.activeTab, activeTab), [activeTab]);
-  useEffect(() => writeStorage(STORAGE_KEYS.builderActiveSide, builderActiveSide), [builderActiveSide]);
-  useEffect(() => writeStorage(STORAGE_KEYS.performanceHud, String(showPerformance)), [showPerformance]);
+  useEffect(
+    () => writeStorage(STORAGE_KEYS.builderActiveSide, builderActiveSide),
+    [builderActiveSide],
+  );
+  useEffect(
+    () => writeStorage(STORAGE_KEYS.performanceHud, String(showPerformance)),
+    [showPerformance],
+  );
   useEffect(() => writeStorage(STORAGE_KEYS.fogOfWar, String(fogOfWar)), [fogOfWar]);
   useEffect(() => writeStorage(STORAGE_KEYS.intelView, intelView), [intelView]);
   useEffect(() => writeStorage(STORAGE_KEYS.userSlots, JSON.stringify(blueSlots)), [blueSlots]);

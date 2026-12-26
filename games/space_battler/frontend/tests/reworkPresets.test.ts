@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { assembleSimulation } from "../src/App";
 import { DEFAULT_ARENA_RADIUS } from "../src/engine/arenaBoundary";
+import type { BattleMapId } from "../src/engine/battleMaps";
 import {
   assembleReworkPreset,
   assembleReworkStressScenario,
@@ -9,6 +11,7 @@ import {
   reinforcementsDue,
 } from "../src/engine/reworkPresets";
 import { ClientCombatSimulation } from "../src/engine/simulation";
+import { SimulationWorkerHost } from "../src/engine/simulationWorkerHost";
 import {
   createSimulationSnapshotBuffer,
   MAX_WORKER_MOUNTS,
@@ -323,4 +326,67 @@ describe("rework presets", () => {
     sim2.update(FIXED_STEP);
     expect(sim2.winner).toBe(0);
   });
+
+  it.each<{
+    mapId: BattleMapId;
+    expectedCount: number;
+    expectedKind: "asteroid" | "station";
+  }>([
+    { mapId: "megaboulder", expectedCount: 1, expectedKind: "asteroid" },
+    { mapId: "twin_pillars", expectedCount: 2, expectedKind: "asteroid" },
+    { mapId: "drifting_field", expectedCount: 8, expectedKind: "asteroid" },
+    { mapId: "orbital_station", expectedCount: 1, expectedKind: "station" },
+  ])(
+    "preserves selectedMap ($mapId) obstacles when assembling a rework preset and initializing worker host",
+    ({ mapId, expectedCount, expectedKind }) => {
+      const sim = assembleSimulation(
+        [],
+        [],
+        mapId,
+        { blue: "pilot", red: "pilot" },
+        false,
+        "giant_vs_giant",
+      );
+      expect(sim.selectedMap).toBe(mapId);
+      expect(sim.mapObstacles).toHaveLength(expectedCount);
+      for (const obstacle of sim.mapObstacles) {
+        expect(obstacle.kind).toBe(expectedKind);
+        if (expectedKind === "asteroid") {
+          expect(typeof obstacle.variantIndex).toBe("number");
+        } else {
+          expect(obstacle.variantIndex).toBeUndefined();
+        }
+      }
+
+      const host = new SimulationWorkerHost(() => {}, true);
+      try {
+        host.receive({
+          type: "INIT",
+          epoch: 1,
+          buffers: [createSimulationSnapshotBuffer()],
+          config: {
+            selectedMap: sim.selectedMap,
+            arenaRadius: DEFAULT_ARENA_RADIUS,
+            crewVeterancy: sim.crewVeterancy,
+            fleets: [],
+            ships: sim.ships,
+            orders: [...sim.orders.values()],
+            intelEnabled: false,
+          },
+        });
+        expect(host.simulation?.selectedMap).toBe(mapId);
+        expect(host.simulation?.mapObstacles).toHaveLength(expectedCount);
+        for (const obstacle of host.simulation?.mapObstacles ?? []) {
+          expect(obstacle.kind).toBe(expectedKind);
+          if (expectedKind === "asteroid") {
+            expect(typeof obstacle.variantIndex).toBe("number");
+          } else {
+            expect(obstacle.variantIndex).toBeUndefined();
+          }
+        }
+      } finally {
+        host.dispose();
+      }
+    },
+  );
 });

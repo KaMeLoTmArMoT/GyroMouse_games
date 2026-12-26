@@ -2,11 +2,12 @@ import { ChevronDown, ChevronUp, Plus, Shield, Swords, Trash2 } from "lucide-rea
 import type React from "react";
 import { BATTLE_MAPS, type BattleMapId } from "../../engine/battleMaps";
 import { type FleetSlot, fleetSlotCost } from "../../engine/fleetBuilder";
-import { REWORK_PRESETS, type ReworkPresetId } from "../../engine/reworkPresets";
+import { REWORK_PRESETS } from "../../engine/reworkPresets";
 import { HULL_PROFILES } from "../../engine/shipProfiles";
 import type { HullClass } from "../../types/combat";
 import { ShipPreview } from "../FleetPreviews";
 import { calculateMaxAffordable, GROUP_THEMES, HULL_SPECS } from "./fleetBuilderHelpers";
+import { ReworkPresetDropdown } from "./ReworkPresetDropdown";
 import { RosterCountInput } from "./RosterCountInput";
 import { ShipSilhouette } from "./ShipSilhouette";
 
@@ -607,47 +608,18 @@ export function renderFleetBuilderFooter({
   onSelectMap: (map: BattleMapId) => void;
   onStartBattle: () => void;
 }) {
-  const REWORK_PRESET_LABELS: Record<ReworkPresetId, string> = {
-    giant_vs_giant: "Giant vs Giant (7000u)",
-    giant_vs_100_mosquitoes: "Giant vs 100 Mosquitoes (7000u)",
-    giant_vs_200_mosquitoes: "Giant vs 200 Mosquitoes (7000u)",
-    giant_vs_20_bombers: "Giant vs 20 Torpedo Bombers (7000u)",
-    giant_vs_mixed_strike: "Giant vs Mixed Strike (26 Bombers + 150 Mosquitoes)",
-    alien_vs_100_mosquitoes: "Alien Giant vs 100 Mosquitoes (7000u)",
-    alien_vs_200_mosquitoes: "Alien Giant vs 200 Mosquitoes (7000u)",
-    alien_vs_20_bombers: "Alien Giant vs 20 Torpedo Bombers (7000u)",
-    alien_vs_mixed_strike: "Alien Giant vs Mixed Strike (28 Bombers + 150 Mosquitoes)",
-    corvette_vs_corvette: "6 Human Corvettes vs 6 Alien Corvettes",
-    corvettes_vs_80_mosquitoes: "4 Human Corvettes vs 80 Alien Mosquitoes",
-    corvettes_vs_16_bombers: "4 Human Corvettes vs 16 Alien Torpedo Bombers",
-    giant_escort_vs_mixed_strike: "Giant + 3 Corvettes vs Mixed Strike (18B + 110M)",
-    mosquito_vs_mosquito: "50 Mosquitoes vs 50 Mosquitoes (7000u)",
-    mosquito_warp_waves: "300v300 Mosquito Warp Waves (+4x100/side, 1400 total)",
-    bomber_vs_bomber: "20 Torpedo Bombers vs 20 Torpedo Bombers (7000u)",
-    mixed_strike_vs_mixed_strike: "Mixed Strike vs Mixed Strike (50M + 14B)",
-    fleet_vs_fleet: "Fleet vs Fleet (Human Giant + 50M + 14B vs Alien Giant + 50M + 14B)",
-  };
   const selectedRework = REWORK_PRESETS.find((id) => `rework:${id}` === enemyPresetId);
+  const activeMapLabel = BATTLE_MAPS.find((map) => map.id === selectedMap)?.label ?? "Empty Void";
   const canStart =
     Boolean(selectedRework) || (blueSlotsCount > 0 && redSlotsCount > 0 && !isOverBudget);
 
   return (
     <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 shrink-0 select-text">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
-        <label className="block min-w-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Rework Phase 1 Presets
-          <select
-            value={selectedRework ? enemyPresetId : `rework:${REWORK_PRESETS[0]}`}
-            onChange={(e) => onSelectEnemyPreset(e.target.value)}
-            className="mt-1 w-full min-w-0 max-w-full bg-zinc-950 border border-zinc-800 rounded-lg p-1.5 text-xs text-zinc-200 font-mono focus:border-cyan-500 focus:outline-none"
-          >
-            {REWORK_PRESETS.map((id) => (
-              <option key={id} value={`rework:${id}`}>
-                {REWORK_PRESET_LABELS[id]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ReworkPresetDropdown
+          value={selectedRework ? enemyPresetId : `rework:${REWORK_PRESETS[0]}`}
+          onChange={onSelectEnemyPreset}
+        />
         <label className="block min-w-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           Battle Arena
           <select
@@ -685,7 +657,7 @@ export function renderFleetBuilderFooter({
       </div>
       <p className="text-[11px] text-zinc-500 italic mt-1 select-text">
         {selectedRework
-          ? "Loads the selected Rework Phase 1 matchup on an empty void arena (no center asteroid)."
+          ? `Loads the selected Rework Phase 1 matchup on ${activeMapLabel}.`
           : "Edit either fleet in the hangar to build your own matchup."}
       </p>
     </div>

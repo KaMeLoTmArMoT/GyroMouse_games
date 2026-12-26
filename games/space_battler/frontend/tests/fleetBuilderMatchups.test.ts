@@ -3,6 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
 import { TacticalCanvas } from "../src/canvas/TacticalCanvas";
 import { FleetBuilder } from "../src/components/FleetBuilder";
+import {
+  ReworkPresetDropdown,
+  type ReworkPresetDropdownProps,
+} from "../src/components/fleet/ReworkPresetDropdown";
 import type { ClientCombatSimulation } from "../src/engine/simulation";
 
 const hooks = vi.hoisted(() => ({
@@ -91,10 +95,20 @@ function selector(tree: ReactNode, label: string): Element {
   return select;
 }
 
+function presetPicker(tree: ReactNode): ReactElement<ReworkPresetDropdownProps> {
+  const picker = elements(tree).find((element) => element.type === ReworkPresetDropdown);
+  if (!picker) throw new Error("Rework preset dropdown not found");
+  return picker as unknown as ReactElement<ReworkPresetDropdownProps>;
+}
+
+function renderPresetPicker(props: ReworkPresetDropdownProps) {
+  hooks.scope = "presetDropdown";
+  hooks.index = 0;
+  return ReworkPresetDropdown(props);
+}
+
 function selectReworkPreset(id: string) {
-  selector(renderBuilder(), "Rework Phase 1 Presets").props.onChange({
-    target: { value: id },
-  });
+  presetPicker(renderBuilder()).props.onChange(id);
 }
 
 describe("fleet builder matchups", () => {
@@ -117,11 +131,24 @@ describe("fleet builder matchups", () => {
     expect(content).not.toContain("Opposing Fleet Presets");
     expect(content).not.toContain("Tactical Scenarios");
 
-    const select = selector(tree, "Rework Phase 1 Presets");
-    expect(select.props.value).toBe("rework:giant_vs_giant");
-    const optionValues = elements(select)
-      .filter((element) => element.type === "option")
-      .map((element) => element.props.value);
+    const picker = presetPicker(tree);
+    expect(picker.props.value).toBe("rework:giant_vs_giant");
+    const closedPicker = renderPresetPicker(picker.props);
+    const trigger = elements(closedPicker).find(
+      (element) =>
+        element.type === "button" &&
+        (element.props as { "aria-haspopup"?: string })["aria-haspopup"] === "listbox",
+    );
+    expect(trigger).toBeDefined();
+    trigger!.props.onClick();
+
+    const openPicker = renderPresetPicker(picker.props);
+    const options = elements(openPicker).filter(
+      (element) => (element.props as { role?: string }).role === "option",
+    );
+    const optionValues = options.map(
+      (element) => (element.props as { "data-preset-id"?: string })["data-preset-id"],
+    );
     expect(optionValues).toEqual([
       "rework:giant_vs_giant",
       "rework:giant_vs_100_mosquitoes",
@@ -142,6 +169,20 @@ describe("fleet builder matchups", () => {
       "rework:mixed_strike_vs_mixed_strike",
       "rework:fleet_vs_fleet",
     ]);
+    const selectedOption = options.find(
+      (element) => (element.props as { "aria-selected"?: boolean })["aria-selected"] === true,
+    );
+    expect(selectedOption).toBeDefined();
+    expect(
+      (selectedOption?.props as { "data-preset-id"?: string } | undefined)?.["data-preset-id"],
+    ).toBe("rework:giant_vs_giant");
+    const openText = text(openPicker);
+    expect(openText).not.toContain("7000u");
+    expect(openText).toContain("90M + 12B");
+    expect(openText).toContain("130M + 28B");
+    expect(openText).toContain("Giant Duels");
+    expect(openText).toContain("Corvette Tests");
+    expect(openText).toContain("Swarm & Fleet");
   });
 
   it("launches giant vs giant matchup on an empty void arena", () => {
@@ -180,7 +221,7 @@ describe("fleet builder matchups", () => {
       hooks.values = {};
       selectReworkPreset(testCase.id);
       const tree = renderBuilder();
-      expect(selector(tree, "Rework Phase 1 Presets").props.value).toBe(testCase.id);
+      expect(presetPicker(tree).props.value).toBe(testCase.id);
       button(tree, "Engage Fleet Simulator").props.onClick();
       const canvas = elements(renderApp()).find((element) => element.type === TacticalCanvas);
       expect(canvas).toBeDefined();
