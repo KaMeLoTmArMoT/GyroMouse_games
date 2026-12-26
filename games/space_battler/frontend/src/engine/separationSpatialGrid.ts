@@ -46,6 +46,8 @@ export class SeparationSpatialGrid {
   private maxEnvelope = 0;
   private maxVelocityX = 0;
   private maxVelocityY = 0;
+  private maxObstacleVelocityX = 0;
+  private maxObstacleVelocityY = 0;
 
   rebuild(ships: ShipState[]): void {
     this.ships = ships;
@@ -93,6 +95,8 @@ export class SeparationSpatialGrid {
     this.maxEnvelope = 0;
     this.maxVelocityX = 0;
     this.maxVelocityY = 0;
+    this.maxObstacleVelocityX = 0;
+    this.maxObstacleVelocityY = 0;
     // Include docked, debris and dead entries: separation's eligibility remains live.
     for (let index = 0; index < ships.length; index++) {
       const ship = ships[index];
@@ -152,6 +156,10 @@ export class SeparationSpatialGrid {
       this.maxEnvelope = Math.max(this.maxEnvelope, envelope);
       this.maxVelocityX = Math.max(this.maxVelocityX, Math.abs(vx));
       this.maxVelocityY = Math.max(this.maxVelocityY, Math.abs(vy));
+      if (capital || ship.size >= 30) {
+        this.maxObstacleVelocityX = Math.max(this.maxObstacleVelocityX, Math.abs(vx));
+        this.maxObstacleVelocityY = Math.max(this.maxObstacleVelocityY, Math.abs(vy));
+      }
     }
   }
 
@@ -259,6 +267,11 @@ export class SeparationSpatialGrid {
 
   maxSpeedBound(): number {
     return Math.hypot(this.maxVelocityX, this.maxVelocityY);
+  }
+
+  /** Speed bound for hulls eligible as ship-avoidance obstacles (capitals or size >= 30). */
+  maxObstacleSpeedBound(): number {
+    return Math.hypot(this.maxObstacleVelocityX, this.maxObstacleVelocityY);
   }
 
   /** O(1) 3x3 cell-neighborhood team counts for alive, undocked, non-debris hulls. */

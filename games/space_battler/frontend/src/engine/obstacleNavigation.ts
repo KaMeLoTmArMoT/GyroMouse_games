@@ -236,7 +236,7 @@ export function obstacleCourseCorrection(
 
     if (context && grid && gridShips) {
       const queryRadius =
-        810 + shipShield + grid.maxObstacleBound() + horizon * grid.maxSpeedBound();
+        810 + shipShield + grid.maxObstacleBound() + horizon * grid.maxObstacleSpeedBound();
       grid.query(ship, queryRadius);
       for (
         let index = grid.nextIndex(0);

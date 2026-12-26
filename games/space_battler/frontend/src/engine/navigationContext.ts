@@ -294,6 +294,17 @@ export interface SpinalOrBeamTurretEntry {
   isBeam: boolean;
 }
 
+interface CachedShipTurretProfile {
+  turretsRef: ShipState["turrets"];
+  turretCount: number;
+  hullClass: ShipState["hullClass"];
+  spinalOrBeamEntries: readonly SpinalOrBeamTurretEntry[];
+  hasPointDefense: boolean;
+}
+
+const EMPTY_SPINAL_OR_BEAM_ENTRIES: readonly SpinalOrBeamTurretEntry[] = [];
+const shipTurretProfileCache = new WeakMap<ShipState, CachedShipTurretProfile>();
+
 export class NavigationContext {
   readonly ewByTeam: readonly [ShipState[], ShipState[]] = [[], []];
   ewCount = 0;
@@ -340,7 +351,6 @@ export class NavigationContext {
   private readonly activeShipsScratch: ShipState[] = [];
   private readonly spinalOrBeamScratch: ShipState[] = [];
   private readonly spinalOrBeamTurretsScratch: SpinalOrBeamTurretEntry[] = [];
-  private readonly spinalOrBeamTurretEntryPool: SpinalOrBeamTurretEntry[] = [];
   private readonly spinalOrBeamTurretArrayPool: SpinalOrBeamTurretEntry[][] = [];
   private readonly strikeByTeamScratch = new Map<number, number>();
   private readonly pointDefenseScratch: ShipState[] = [];
@@ -406,12 +416,6 @@ export class NavigationContext {
       this.spinalOrBeamTurretArrayPool.push(arr);
     }
     this.spinalOrBeamTurretsByTeam.clear();
-    for (let i = 0; i < this.spinalOrBeamTurretsScratch.length; i++) {
-      const entry = this.spinalOrBeamTurretsScratch[i];
-      entry.enemy = null as unknown as ShipState;
-      entry.turret = null as unknown as TurretMountState;
-      this.spinalOrBeamTurretEntryPool.push(entry);
-    }
     this.spinalOrBeamTurretsScratch.length = 0;
     this.enemyStrikeCountByTeam.clear();
     this.spatialScaleCache.clear();
@@ -572,33 +576,46 @@ export class NavigationContext {
       const ship = ships[i];
       if (!ship.isAlive) continue;
       const turrets = ship.turrets;
-      const isBeamHull = ship.hullClass === "cruiser" || ship.hullClass === "battleship";
-      let hasSpinalOrBeam = false;
-      let hasPointDefense = false;
-      for (let t = 0; t < turrets.length; t++) {
-        const turret = turrets[t];
-        const isSpinal = Boolean(turret.isSpinalGimbal);
-        const isBeam = isBeamHull && turret.weapon.weaponType === "beam_laser";
-        if (isSpinal || isBeam) {
-          if (!hasSpinalOrBeam) {
-            hasSpinalOrBeam = true;
-            spinalOrBeamShips.push(ship);
+      let profile = shipTurretProfileCache.get(ship);
+      if (
+        !profile ||
+        profile.turretsRef !== turrets ||
+        profile.turretCount !== turrets.length ||
+        profile.hullClass !== ship.hullClass
+      ) {
+        const isBeamHull = ship.hullClass === "cruiser" || ship.hullClass === "battleship";
+        let entries: SpinalOrBeamTurretEntry[] | null = null;
+        let hasPointDefense = false;
+        for (let t = 0; t < turrets.length; t++) {
+          const turret = turrets[t];
+          const isSpinal = Boolean(turret.isSpinalGimbal);
+          const isBeam = isBeamHull && turret.weapon.weaponType === "beam_laser";
+          if (isSpinal || isBeam) {
+            if (!entries) entries = [];
+            entries.push({ enemy: ship, turret, isSpinal, isBeam });
           }
-          let entry = this.spinalOrBeamTurretEntryPool.pop();
-          if (entry) {
-            entry.enemy = ship;
-            entry.turret = turret;
-            entry.isSpinal = isSpinal;
-            entry.isBeam = isBeam;
-          } else {
-            entry = { enemy: ship, turret, isSpinal, isBeam };
+          if (!hasPointDefense && turret.weapon.weaponType === "point_defense") {
+            hasPointDefense = true;
           }
-          spinalOrBeamTurrets.push(entry);
         }
-        if (!hasPointDefense && turret.weapon.weaponType === "point_defense") {
-          hasPointDefense = true;
-          pointDefenseShips.push(ship);
+        profile = {
+          turretsRef: turrets,
+          turretCount: turrets.length,
+          hullClass: ship.hullClass,
+          spinalOrBeamEntries: entries ?? EMPTY_SPINAL_OR_BEAM_ENTRIES,
+          hasPointDefense,
+        };
+        shipTurretProfileCache.set(ship, profile);
+      }
+      const entries = profile.spinalOrBeamEntries;
+      if (entries.length > 0) {
+        spinalOrBeamShips.push(ship);
+        for (let e = 0; e < entries.length; e++) {
+          spinalOrBeamTurrets.push(entries[e]);
         }
+      }
+      if (profile.hasPointDefense) {
+        pointDefenseShips.push(ship);
       }
     }
     for (const team of this.teams.keys()) {

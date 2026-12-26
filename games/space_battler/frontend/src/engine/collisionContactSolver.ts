@@ -2,8 +2,7 @@ import type { ShipState, Vector2 } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
 import { sharesCarrierCorridor } from "./carrierHangar";
 import { noteShieldCollapse } from "./damageModel";
-import { limitVelocity } from "./flightBehaviors";
-import { vecAdd, vecDistance, vecDot, vecNormalize, vecScale, vecSub } from "./math2d";
+import { vecAdd, vecDistance, vecDot, vecScale, vecSub } from "./math2d";
 import {
   activeShieldRadius,
   isCapitalShip,
@@ -59,6 +58,7 @@ export class CollisionContactSolver {
   private nextContacts = new Set<number>();
   private readonly idsScratch: number[] = [];
   private readonly envelopesScratch: number[] = [];
+  private repulsorStepsScratch = new Float64Array(256);
   private readonly cruisersScratch: ShipState[] = [];
   private readonly contactIds = new WeakMap<ShipState, number>();
   private nextContactId = 0;
@@ -88,24 +88,50 @@ export class CollisionContactSolver {
   clear(): void {
     this.contacts.clear();
     this.nextContacts.clear();
+    this.repulsorStepsScratch.fill(0);
   }
 
   resolveShipCollisions(
     aliveShips: ShipState[],
     dt: number,
     tetheredPass: boolean,
-    repulsorSteps = new Map<string, number>(),
+    repulsorSteps?: Map<string, number>,
+    reuseRepulsorSteps = false,
   ): void {
+    const shipCount = aliveShips.length;
+    if (tetheredPass) {
+      let hasTethered = false;
+      for (let i = 0; i < shipCount; i++) {
+        if (aliveShips[i].havenState === "tethered") {
+          hasTethered = true;
+          break;
+        }
+      }
+      if (!hasTethered) return;
+    }
     const contacts = this.nextContacts;
     contacts.clear();
     if (tetheredPass) {
       for (const pair of this.contacts) contacts.add(pair);
     }
+    if (shipCount > this.repulsorStepsScratch.length) {
+      this.repulsorStepsScratch = new Float64Array(
+        Math.max(shipCount, this.repulsorStepsScratch.length * 2),
+      );
+    }
+    const stepArr = this.repulsorStepsScratch;
+    if (repulsorSteps) {
+      for (let i = 0; i < shipCount; i++) {
+        stepArr[i] = repulsorSteps.get(aliveShips[i].id) ?? 0;
+      }
+    } else if (!reuseRepulsorSteps) {
+      stepArr.fill(0, 0, shipCount);
+    }
     const ids = this.idsScratch;
-    ids.length = aliveShips.length;
+    ids.length = shipCount;
     const envelopes = this.envelopesScratch;
-    envelopes.length = aliveShips.length;
-    for (let i = 0; i < aliveShips.length; i++) {
+    envelopes.length = shipCount;
+    for (let i = 0; i < shipCount; i++) {
       const ship = aliveShips[i];
       let id = this.contactIds.get(ship);
       if (id === undefined) {
@@ -118,22 +144,14 @@ export class CollisionContactSolver {
         Math.max(isCapitalShip(ship) ? 210 : 0, ship.size, shieldEnvelopeRadius(ship)) + 25;
     }
     const hotLoops = this.hotLoops;
-    hotLoops.ensureCapacity(aliveShips.length);
+    hotLoops.ensureCapacity(shipCount);
     const positions = hotLoops.collisionShips;
     const tethers = hotLoops.tetherFlags;
-    let tetheredCount = 0;
-    for (let i = 0; i < aliveShips.length; i++) {
+    for (let i = 0; i < shipCount; i++) {
       positions[i * 3] = aliveShips[i].pos[0];
       positions[i * 3 + 1] = aliveShips[i].pos[1];
       positions[i * 3 + 2] = envelopes[i];
-      const tethered = Number(aliveShips[i].havenState === "tethered");
-      tethers[i] = tethered;
-      tetheredCount += tethered;
-    }
-    if (tetheredPass && tetheredCount === 0) {
-      this.nextContacts = this.contacts;
-      this.contacts = contacts;
-      return;
+      tethers[i] = Number(aliveShips[i].havenState === "tethered");
     }
     const useGrid = aliveShips.length >= 256;
     if (useGrid) this.rebuildCollisionGrid(aliveShips.length, positions);
@@ -227,8 +245,8 @@ export class CollisionContactSolver {
         const pair = (high * (high + 1)) / 2 + low;
         if (d < repulsorZone + 5 && this.contacts.has(pair)) contacts.add(pair);
         if (d >= repulsorZone) continue;
-        const normal: Vector2 =
-          d > 0.001 ? vecNormalize(vecSub(a.pos, b.pos)) : [0, a.id < b.id ? -1 : 1];
+        const nx = d > 0.001 ? dx / d : 0;
+        const ny = d > 0.001 ? dy / d : a.id < b.id ? -1 : 1;
         const massA = a.isDebris ? wreckMassFactor(a) : shipMass(a.hullClass);
         const massB = b.isDebris ? wreckMassFactor(b) : shipMass(b.hullClass);
         const totalMass = massA + massB;
@@ -248,7 +266,7 @@ export class CollisionContactSolver {
         const pushRatioA = fixedA ? 0 : fixedB ? 1 : massB / totalMass;
         const pushRatioB = fixedB ? 0 : fixedA ? 1 : massA / totalMass;
         // Cancel only closing normal velocity so hulls slide tangentially.
-        const closingSpeed = vecDot(vecSub(a.velocity, b.velocity), normal);
+        const closingSpeed = (a.velocity[0] - b.velocity[0]) * nx + (a.velocity[1] - b.velocity[1]) * ny;
         if (
           debrisContact &&
           a.isDebris !== b.isDebris &&
@@ -267,20 +285,32 @@ export class CollisionContactSolver {
           }
         }
         if (closingSpeed < 0) {
-          a.velocity = vecSub(a.velocity, vecScale(normal, closingSpeed * pushRatioA));
-          b.velocity = vecAdd(b.velocity, vecScale(normal, closingSpeed * pushRatioB));
+          const scaleA = closingSpeed * pushRatioA;
+          const scaleB = closingSpeed * pushRatioB;
+          let avx = a.velocity[0] - nx * scaleA;
+          let avy = a.velocity[1] - ny * scaleA;
+          let bvx = b.velocity[0] + nx * scaleB;
+          let bvy = b.velocity[1] + ny * scaleB;
           if (pushRatioA > 0 && a.isAlive && !a.isDebris) {
-            a.velocity = limitVelocity(
-              a.velocity,
-              a.maxSpeed * (a.hullClass === "tender" ? 1.35 : 1),
-            );
+            const maxA = a.maxSpeed * (a.hullClass === "tender" ? 1.35 : 1);
+            const speedA = Math.sqrt(avx * avx + avy * avy);
+            if (speedA > maxA) {
+              const s = maxA / speedA;
+              avx *= s;
+              avy *= s;
+            }
           }
           if (pushRatioB > 0 && b.isAlive && !b.isDebris) {
-            b.velocity = limitVelocity(
-              b.velocity,
-              b.maxSpeed * (b.hullClass === "tender" ? 1.35 : 1),
-            );
+            const maxB = b.maxSpeed * (b.hullClass === "tender" ? 1.35 : 1);
+            const speedB = Math.sqrt(bvx * bvx + bvy * bvy);
+            if (speedB > maxB) {
+              const s = maxB / speedB;
+              bvx *= s;
+              bvy *= s;
+            }
           }
+          a.velocity = [avx, avy];
+          b.velocity = [bvx, bvy];
         }
         // Immediate hull exclusion; soft pressure shares one per-ship budget each tick.
         const hullCorrection = Math.max(0, hullClearance - d);
@@ -291,18 +321,20 @@ export class CollisionContactSolver {
           (d <= minBubbleDist && a.team !== b.team);
         const softCorrection = Math.min(
           Math.max(0, repulsorZone - d - hullCorrection),
-          pushRatioA > 0
-            ? Math.max(0, MAX_REPULSOR_STEP - (repulsorSteps.get(a.id) ?? 0)) / pushRatioA
-            : Infinity,
-          pushRatioB > 0
-            ? Math.max(0, MAX_REPULSOR_STEP - (repulsorSteps.get(b.id) ?? 0)) / pushRatioB
-            : Infinity,
+          pushRatioA > 0 ? Math.max(0, MAX_REPULSOR_STEP - stepArr[i]) / pushRatioA : Infinity,
+          pushRatioB > 0 ? Math.max(0, MAX_REPULSOR_STEP - stepArr[j]) / pushRatioB : Infinity,
         );
-        repulsorSteps.set(a.id, (repulsorSteps.get(a.id) ?? 0) + softCorrection * pushRatioA);
-        repulsorSteps.set(b.id, (repulsorSteps.get(b.id) ?? 0) + softCorrection * pushRatioB);
+        stepArr[i] += softCorrection * pushRatioA;
+        stepArr[j] += softCorrection * pushRatioB;
+        if (repulsorSteps) {
+          repulsorSteps.set(a.id, stepArr[i]);
+          repulsorSteps.set(b.id, stepArr[j]);
+        }
         const correction = hullCorrection + softCorrection;
-        a.pos = vecAdd(a.pos, vecScale(normal, correction * pushRatioA));
-        b.pos = vecSub(b.pos, vecScale(normal, correction * pushRatioB));
+        const pushA = correction * pushRatioA;
+        const pushB = correction * pushRatioB;
+        a.pos = [a.pos[0] + nx * pushA, a.pos[1] + ny * pushA];
+        b.pos = [b.pos[0] - nx * pushB, b.pos[1] - ny * pushB];
         positions[i * 3] = a.pos[0];
         positions[i * 3 + 1] = a.pos[1];
         positions[j * 3] = b.pos[0];

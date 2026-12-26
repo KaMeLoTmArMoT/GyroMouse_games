@@ -1296,25 +1296,42 @@ export function updateShipNavigation(
       const shipPosY = ship.pos[1];
       const shipClearanceBase = shieldEnvelopeRadius(ship) + ship.size * 3;
       const capitals = ctx ? ctx.aliveCapitals : aliveShips;
+      const useReachBound = ctx !== undefined && ctx.separationGrid.ships === aliveShips;
+      // +10 u/s margin conservatively covers intra-tick capital acceleration (<2 u/s).
+      const maxCapitalBound = useReachBound
+        ? ctx.separationGrid.maxObstacleBound() +
+          shipClearanceBase +
+          0.5 * (ctx.separationGrid.maxObstacleSpeedBound() + 10) +
+          1
+        : Infinity;
+      let maxReachSq = useReachBound
+        ? (maxCapitalBound + 0.5 * (Math.abs(controlledX) + Math.abs(controlledY))) ** 2
+        : Infinity;
       for (let index = 0; index < capitals.length; index++) {
         const capital = capitals[index];
         if (!capital.isAlive || (!ctx && !isCapitalShip(capital))) continue;
         const dx = capital.pos[0] - shipPosX;
         const dy = capital.pos[1] - shipPosY;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        if (distance < 1e-6) continue;
+        const distSq = dx * dx + dy * dy;
+        if (distSq >= maxReachSq || distSq < 1e-12) continue;
+        const relVx = controlledX - capital.velocity[0];
+        const relVy = controlledY - capital.velocity[1];
+        if (relVx * dx + relVy * dy <= 0) continue;
+        const distance = Math.sqrt(distSq);
         const clearance = shieldEnvelopeRadius(capital) + shipClearanceBase;
         const inverseDistance = 1 / distance;
         const towardX = dx * inverseDistance;
         const towardY = dy * inverseDistance;
-        const closing =
-          (controlledX - capital.velocity[0]) * towardX +
-          (controlledY - capital.velocity[1]) * towardY;
+        const closing = relVx * towardX + relVy * towardY;
         const safeClosing = Math.max(0, (distance - clearance) / 0.5);
         if (closing > safeClosing) {
           const excessClosing = closing - safeClosing;
           controlledX = controlledX - towardX * excessClosing;
           controlledY = controlledY - towardY * excessClosing;
+          if (useReachBound) {
+            const reach = maxCapitalBound + 0.5 * (Math.abs(controlledX) + Math.abs(controlledY));
+            maxReachSq = reach * reach;
+          }
         }
       }
     }

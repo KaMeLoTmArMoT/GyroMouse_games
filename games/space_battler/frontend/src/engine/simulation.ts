@@ -162,7 +162,6 @@ export class ClientCombatSimulation {
   private readonly missileLocks: Array<{ targetId: string; weapon: TurretMountState["weapon"] }> =
     [];
   private readonly softTargetLoads = new Map<string, number>();
-  private readonly repulsorSteps = new Map<string, number>();
   private readonly shipByIdMap = new Map<string, ShipState>();
   private neighborhoodCache = new NavigationNeighborhoodCache();
   private readonly fighterMissions = new FighterMissionSystem(this, (ship) =>
@@ -432,7 +431,6 @@ export class ClientCombatSimulation {
     this.pendingShots.length = 0;
     this.pendingShotPool.length = 0;
     this.missileLocks.length = 0;
-    this.repulsorSteps.clear();
     this.neighborhoodCache = new NavigationNeighborhoodCache();
     this.accumulator = 0;
     this.timeElapsed = 0;
@@ -705,16 +703,14 @@ export class ClientCombatSimulation {
     const aliveShips = this.aliveShipsBuffer;
     const activeWrecks = this.activeWrecksBuffer;
     this.shieldHaven.refreshAmplification(combatShips);
-    const repulsorSteps = this.repulsorSteps;
-    repulsorSteps.clear();
     const collisionShips = this.collisionShipsBuffer;
     collisionShips.length = 0;
     for (let i = 0; i < aliveShips.length; i++) collisionShips.push(aliveShips[i]);
     for (let i = 0; i < activeWrecks.length; i++) collisionShips.push(activeWrecks[i]);
-    this.resolveShipCollisions(collisionShips, dt, false, repulsorSteps);
+    this.resolveShipCollisions(collisionShips, dt, false);
     this.contactSolver.resolveCruiserClearance(aliveShips);
     this.shieldHaven.attachGuests(aliveShips, dt);
-    this.resolveShipCollisions(collisionShips, dt, true, repulsorSteps);
+    this.resolveShipCollisions(collisionShips, dt, true, undefined, true);
     resolveMapContacts(
       collisionShips,
       this.mapObstacles,
@@ -1019,9 +1015,16 @@ export class ClientCombatSimulation {
     aliveShips: ShipState[],
     dt: number,
     tetheredPass: boolean,
-    repulsorSteps = new Map<string, number>(),
+    repulsorSteps?: Map<string, number>,
+    reuseRepulsorSteps = false,
   ): void {
-    this.contactSolver.resolveShipCollisions(aliveShips, dt, tetheredPass, repulsorSteps);
+    this.contactSolver.resolveShipCollisions(
+      aliveShips,
+      dt,
+      tetheredPass,
+      repulsorSteps,
+      reuseRepulsorSteps,
+    );
   }
 
   private fireWeapon(
