@@ -4,6 +4,8 @@ import { engineNozzles, hasFighterHazard, VisualEffectsManager } from "../src/ca
 import { drawPreviewDeckDetail, previewDeckDetails } from "../src/canvas/previewDeckDetails";
 import * as previewDepth from "../src/canvas/previewDepth";
 import { previewDepthFactor } from "../src/canvas/previewDepth";
+import { projectileCompositeSprite } from "../src/canvas/glowSprites";
+import { projectileSeed, renderProjectile } from "../src/canvas/projectileRenderer";
 import { projectileAtPoint } from "../src/canvas/projectileSelection";
 import { renderShip, renderShipPreview } from "../src/canvas/shipRenderer";
 import { ShipSpriteCache } from "../src/canvas/shipSpriteCache";
@@ -1049,5 +1051,100 @@ describe("selected ship vision zones", () => {
     const debrisArcs = debrisCalls.get("arc")?.mock.calls ?? [];
     expect(debrisArcs.some((args) => Math.abs(args[2] - profile.radarRadius) < 1e-6)).toBe(false);
     expect(debrisArcs.some((args) => Math.abs(args[2] - profile.opticsRadius) < 1e-6)).toBe(false);
+  });
+});
+
+describe("projectile renderer optimizations", () => {
+  it("caches deterministic projectileSeed per ProjectileState instance", () => {
+    const a = { id: "proj-42" } as ProjectileState;
+    const b = { id: "proj-42" } as ProjectileState;
+    const seedA = projectileSeed(a);
+    expect(seedA).toBeGreaterThanOrEqual(0);
+    expect(seedA).toBeLessThan(1);
+    expect(projectileSeed(b)).toBe(seedA);
+    // Subsequent lookup hits WeakMap cache even if id were mutated in a synthetic test.
+    a.id = "mutated";
+    expect(projectileSeed(a)).toBe(seedA);
+  });
+
+  it("uses setTransform without per-projectile save/restore when baseTransform is supplied", () => {
+    const { ctx, calls } = context();
+    ctx.globalAlpha = 0.75;
+    const base = { a: 2, b: 0, c: 0, d: 1.5, e: 400, f: 300 } as DOMMatrix;
+    const proj = {
+      id: "rail-1",
+      pos: [10, 20],
+      velocity: [0, 100],
+      ownerTeam: 0,
+      weaponType: "railgun",
+      damage: 260,
+    } as ProjectileState;
+
+    renderProjectile(ctx, proj, 1, 2, base, 0.5);
+
+    expect(calls.get("save")).toBeUndefined();
+    expect(calls.get("restore")).toBeUndefined();
+    const setTransformCall = calls.get("setTransform")?.mock.calls[0];
+    expect(setTransformCall).toBeDefined();
+    expect(setTransformCall?.[0]).toBeCloseTo(0);
+    expect(setTransformCall?.[1]).toBeCloseTo(0.75);
+    expect(setTransformCall?.[2]).toBeCloseTo(-1);
+    expect(setTransformCall?.[3]).toBeCloseTo(0);
+    expect(setTransformCall?.[4]).toBeCloseTo(420);
+    expect(setTransformCall?.[5]).toBeCloseTo(330);
+    expect(ctx.globalAlpha).toBeCloseTo(0.75);
+  });
+
+  it("falls back cleanly to save/translate/rotate/restore on headless contexts without baseTransform", () => {
+    const { ctx, calls } = context();
+    const proj = {
+      id: "plasma-1",
+      pos: [15, -5],
+      velocity: [100, 0],
+      ownerTeam: 1,
+      weaponType: "plasma",
+      damage: 130,
+    } as ProjectileState;
+
+    renderProjectile(ctx, proj, 1, 2);
+
+    expect(calls.get("save")).toHaveBeenCalledTimes(1);
+    expect(calls.get("translate")).toHaveBeenCalledWith(15, -5);
+    expect(calls.get("rotate")).toHaveBeenCalledWith(0);
+    expect(calls.get("restore")).toHaveBeenCalledTimes(1);
+  });
+
+  it("collapses micro-salvo tracers to one drawImage per bolt when composite sprites are available", () => {
+    const createdCanvases: unknown[] = [];
+    vi.stubGlobal("document", {
+      createElement: () => {
+        const canvas = {
+          width: 0,
+          height: 0,
+          getContext: () => context().ctx,
+        };
+        createdCanvases.push(canvas);
+        return canvas;
+      },
+    });
+    const sprite = projectileCompositeSprite("rail_blue");
+    expect(sprite).not.toBeNull();
+    expect(projectileCompositeSprite("rail_blue")).toBe(sprite);
+
+    const { ctx, calls } = context();
+    const base = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } as DOMMatrix;
+    const mainRail = {
+      id: "rail-main",
+      pos: [0, 0],
+      velocity: [100, 0],
+      ownerTeam: 0,
+      weaponType: "railgun",
+      damage: 260,
+    } as ProjectileState;
+
+    renderProjectile(ctx, mainRail, 1, 1, base);
+    // Triple main-caliber micro-salvo uses 3 composite drawImage calls and zero vector fills.
+    expect(calls.get("drawImage")).toHaveBeenCalledTimes(3);
+    expect(calls.get("fill")).toBeUndefined();
   });
 });

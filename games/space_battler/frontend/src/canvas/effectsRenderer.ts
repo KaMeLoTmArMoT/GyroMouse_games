@@ -449,36 +449,47 @@ export function renderPreHullEffects(
     ctx.stroke();
   }
 
-  const zoom = Math.hypot(ctx.getTransform().a, ctx.getTransform().b);
-  for (let i = 0; i < projectiles.length; i++) {
-    const proj = projectiles[i];
-    if (filterIntel && !isProjectileVisibleInIntel(proj, ships, intelView, fogOfWarEnabled)) {
-      continue;
-    }
-    const cullR = proj.weaponType === "railgun" ? 56 : 30;
-    if (!discVisible(viewport, proj.pos, cullR)) continue;
-    renderProjectile(ctx, proj, 1, zoom);
-  }
-  for (let i = 0; i < effects.expiredProjectiles.length; i++) {
-    const effect = effects.expiredProjectiles[i];
-    if (
-      filterIntel &&
-      !isProjectileVisibleInIntel(effect.projectile, ships, intelView, fogOfWarEnabled)
-    ) {
-      continue;
-    }
-    const cullR = effect.projectile.weaponType === "railgun" ? 56 : 30;
-    if (!discVisible(viewport, effect.projectile.pos, cullR)) continue;
-    const alpha = effect.remainingDuration / effect.maxDuration;
+  const rawTransform = typeof ctx.getTransform === "function" ? ctx.getTransform() : null;
+  const zoom = rawTransform ? Math.hypot(rawTransform.a, rawTransform.b) : 1;
+  const baseTransform =
+    rawTransform &&
+    typeof ctx.setTransform === "function" &&
+    Number.isFinite(rawTransform.a) &&
+    Number.isFinite(rawTransform.b) &&
+    Number.isFinite(rawTransform.c) &&
+    Number.isFinite(rawTransform.d) &&
+    Number.isFinite(rawTransform.e) &&
+    Number.isFinite(rawTransform.f)
+      ? rawTransform
+      : null;
+
+  if (projectiles.length > 0 || effects.expiredProjectiles.length > 0) {
     ctx.save();
-    ctx.globalAlpha = alpha;
-    if (effect.projectile.weaponType !== "missile") {
-      const [x, y] = effect.projectile.pos;
-      ctx.translate(x, y);
-      ctx.scale(alpha, alpha);
-      ctx.translate(-x, -y);
+    const baseAlpha = ctx.globalAlpha;
+    for (let i = 0; i < projectiles.length; i++) {
+      const proj = projectiles[i];
+      if (filterIntel && !isProjectileVisibleInIntel(proj, ships, intelView, fogOfWarEnabled)) {
+        continue;
+      }
+      const cullR = proj.weaponType === "railgun" ? 56 : 30;
+      if (!discVisible(viewport, proj.pos, cullR)) continue;
+      renderProjectile(ctx, proj, 1, zoom, baseTransform);
     }
-    renderProjectile(ctx, effect.projectile, alpha * 0.4, zoom);
+    for (let i = 0; i < effects.expiredProjectiles.length; i++) {
+      const effect = effects.expiredProjectiles[i];
+      if (
+        filterIntel &&
+        !isProjectileVisibleInIntel(effect.projectile, ships, intelView, fogOfWarEnabled)
+      ) {
+        continue;
+      }
+      const cullR = effect.projectile.weaponType === "railgun" ? 56 : 30;
+      if (!discVisible(viewport, effect.projectile.pos, cullR)) continue;
+      const alpha = effect.remainingDuration / effect.maxDuration;
+      ctx.globalAlpha = baseAlpha * alpha;
+      const scale = effect.projectile.weaponType !== "missile" ? alpha : 1;
+      renderProjectile(ctx, effect.projectile, alpha * 0.4, zoom, baseTransform, scale);
+    }
     ctx.restore();
   }
 }
