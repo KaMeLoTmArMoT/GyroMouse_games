@@ -39,7 +39,7 @@ const DOUBT_BAND = 0.15;
 const MIXED_STRIKE_SEEDS = [1, 7, 19, 42, 99];
 const DEFAULT_SEEDS = [42];
 
-type PresetArg = ReworkPresetId[] | "all" | "stress" | "proj-stress";
+type PresetArg = ReworkPresetId[] | "all" | "stress" | "proj-stress" | "mega-stress" | "capital-wall";
 type OutputFormat = "table" | "json";
 
 interface CliOptions {
@@ -94,13 +94,19 @@ function parseArgs(argv: string[]): CliOptions {
     if (arg === "--profile") {
       profile = true;
     } else if (arg === "--preset" && next) {
-      if (next === "all" || next === "stress" || next === "proj-stress") {
+      if (
+        next === "all" ||
+        next === "stress" ||
+        next === "proj-stress" ||
+        next === "mega-stress" ||
+        next === "capital-wall"
+      ) {
         preset = next;
       } else {
         const list = next.split(",").map((s) => s.trim());
         if (list.length === 0 || list.some((p) => !REWORK_PRESETS.includes(p as ReworkPresetId))) {
           throw new Error(
-            `Unknown preset "${next}". Valid: ${REWORK_PRESETS.join(", ")}, all, stress, proj-stress`,
+            `Unknown preset "${next}". Valid: ${REWORK_PRESETS.join(", ")}, all, stress, proj-stress, mega-stress, capital-wall`,
           );
         }
         preset = list as ReworkPresetId[];
@@ -223,6 +229,132 @@ function assembleProjStressScenario(seed = 42): ShipState[] {
   return ships;
 }
 
+/** 2× proj-stress (~976 ships, ~3,584 turrets): 2 staggered battle lines inside DEFAULT_ARENA_RADIUS = 7000. */
+function assembleMegaStressScenario(seed = 42): ShipState[] {
+  const rng = createBenchRng(seed);
+  const ships: ShipState[] = [];
+
+  for (let team = 0; team < 2; team++) {
+    const dir = team === 0 ? -1 : 1;
+    const heading = team === 0 ? 0 : Math.PI;
+    const broadside = team === 0 ? Math.PI / 2 : -Math.PI / 2;
+
+    // 12 Human Broadside Giants (2 lines of 6)
+    for (let i = 0; i < 12; i++) {
+      const line = Math.floor(i / 6);
+      const slot = i % 6;
+      const x = dir * (1600 + line * 520);
+      const y = (slot - 2.5) * 420 + (line === 1 ? 210 : 0);
+      ships.push(createHumanBroadsideGiant(team, [x, y], broadside, `ms_human_giant_${team}_${i}`));
+    }
+    // 4 Alien Sniper Giants (2 lines of 2)
+    for (let i = 0; i < 4; i++) {
+      const line = Math.floor(i / 2);
+      const slot = i % 2;
+      const x = dir * (2500 + line * 500);
+      const y = (slot - 0.5) * 900 + (line === 1 ? 300 : -300);
+      ships.push(createAlienNoseSniperGiant(team, [x, y], heading, `ms_alien_giant_${team}_${i}`));
+    }
+    // 16 Cruisers (2 lines of 8)
+    for (let i = 0; i < 16; i++) {
+      const line = Math.floor(i / 8);
+      const slot = i % 8;
+      const x = dir * (1900 + line * 420);
+      const y = (slot - 3.5) * 320 + (line === 1 ? 160 : 0);
+      ships.push(createCruiser(team, [x, y], heading, `ms_cruiser_${team}_${i}`));
+    }
+    // 24 Frigates (2 lines of 12)
+    for (let i = 0; i < 24; i++) {
+      const line = Math.floor(i / 12);
+      const slot = i % 12;
+      const x = dir * (1240 + line * 220) + (rng() - 0.5) * 25;
+      const y = (slot - 5.5) * 240 + (line === 1 ? 120 : 0) + (rng() - 0.5) * 25;
+      ships.push(createFrigate(team, [x, y], heading, `ms_frigate_${team}_${i}`));
+    }
+    // 32 Corvettes (2 lines of 16)
+    for (let i = 0; i < 32; i++) {
+      const line = Math.floor(i / 16);
+      const slot = i % 16;
+      const x = dir * (900 + line * 160) + (rng() - 0.5) * 25;
+      const y = (slot - 7.5) * 190 + (line === 1 ? 95 : 0) + (rng() - 0.5) * 25;
+      ships.push(createCorvette(team, [x, y], heading, `ms_corvette_${team}_${i}`));
+    }
+    // 240 Torpedo Bombers
+    for (let i = 0; i < 240; i++) {
+      const col = i % 8;
+      const row = Math.floor(i / 8);
+      const x = dir * (1400 + col * 85) + (rng() - 0.5) * 25;
+      const y = (row - 14.5) * 105 + (rng() - 0.5) * 25;
+      ships.push(createTorpedoBomber(team, [x, y], heading, `ms_bomber_${team}_${i}`));
+    }
+    // 160 Mosquitoes
+    for (let i = 0; i < 160; i++) {
+      const col = i % 5;
+      const row = Math.floor(i / 5);
+      const x = dir * (650 + col * 75) + (rng() - 0.5) * 20;
+      const y = (row - 15.5) * 95 + (rng() - 0.5) * 20;
+      ships.push(createMosquito(team, [x, y], heading, `ms_mosq_${team}_${i}`, i % 2 === 0));
+    }
+  }
+
+  return ships;
+}
+
+/** Capital-heavy wall (~192 ships, ~3,200+ turrets, 0 strike craft) inside DEFAULT_ARENA_RADIUS = 7000. */
+function assembleCapitalWallScenario(seed = 42): ShipState[] {
+  const rng = createBenchRng(seed);
+  const ships: ShipState[] = [];
+
+  for (let team = 0; team < 2; team++) {
+    const dir = team === 0 ? -1 : 1;
+    const heading = team === 0 ? 0 : Math.PI;
+    const broadside = team === 0 ? Math.PI / 2 : -Math.PI / 2;
+
+    // 20 Human Broadside Giants (2 staggered walls of 10)
+    for (let i = 0; i < 20; i++) {
+      const line = Math.floor(i / 10);
+      const slot = i % 10;
+      const x = dir * (1450 + line * 520);
+      const y = (slot - 4.5) * 380 + (line === 1 ? 190 : 0);
+      ships.push(createHumanBroadsideGiant(team, [x, y], broadside, `cw_human_giant_${team}_${i}`));
+    }
+    // 8 Alien Sniper Giants (2 staggered lines of 4)
+    for (let i = 0; i < 8; i++) {
+      const line = Math.floor(i / 4);
+      const slot = i % 4;
+      const x = dir * (2450 + line * 500);
+      const y = (slot - 1.5) * 780 + (line === 1 ? 260 : 0);
+      ships.push(createAlienNoseSniperGiant(team, [x, y], heading, `cw_alien_giant_${team}_${i}`));
+    }
+    // 20 Cruisers (2 lines of 10)
+    for (let i = 0; i < 20; i++) {
+      const line = Math.floor(i / 10);
+      const slot = i % 10;
+      const x = dir * (1850 + line * 380);
+      const y = (slot - 4.5) * 320 + (line === 1 ? 160 : 0);
+      ships.push(createCruiser(team, [x, y], heading, `cw_cruiser_${team}_${i}`));
+    }
+    // 24 Frigates (2 lines of 12)
+    for (let i = 0; i < 24; i++) {
+      const line = Math.floor(i / 12);
+      const slot = i % 12;
+      const x = dir * (1150 + line * 220) + (rng() - 0.5) * 20;
+      const y = (slot - 5.5) * 260 + (line === 1 ? 130 : 0) + (rng() - 0.5) * 20;
+      ships.push(createFrigate(team, [x, y], heading, `cw_frigate_${team}_${i}`));
+    }
+    // 24 Corvettes (2 lines of 12)
+    for (let i = 0; i < 24; i++) {
+      const line = Math.floor(i / 12);
+      const slot = i % 12;
+      const x = dir * (820 + line * 170) + (rng() - 0.5) * 20;
+      const y = (slot - 5.5) * 240 + (line === 1 ? 120 : 0) + (rng() - 0.5) * 20;
+      ships.push(createCorvette(team, [x, y], heading, `cw_corvette_${team}_${i}`));
+    }
+  }
+
+  return ships;
+}
+
 function percentile(sorted: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
 }
@@ -230,23 +362,33 @@ function percentile(sorted: number[], p: number): number {
 function runStress(
   format: OutputFormat,
   profile: boolean,
-  mode: "stress" | "proj-stress" = "stress",
+  mode: "stress" | "proj-stress" | "mega-stress" | "capital-wall" = "stress",
 ): void {
   configureArena(DEFAULT_ARENA_RADIUS);
   const sim = new ClientCombatSimulation("empty_void");
   const ships =
-    mode === "proj-stress" ? assembleProjStressScenario(42) : assembleReworkStressScenario(42);
+    mode === "proj-stress"
+      ? assembleProjStressScenario(42)
+      : mode === "mega-stress"
+        ? assembleMegaStressScenario(42)
+        : mode === "capital-wall"
+          ? assembleCapitalWallScenario(42)
+          : assembleReworkStressScenario(42);
   for (const ship of ships) {
     if (!sim.addShip(ship)) throw new Error(`Failed to add ship ${ship.id}`);
   }
 
-  const warmupTicks = mode === "proj-stress" ? PROJ_STRESS_WARMUP_TICKS : 0;
+  const warmupTicks =
+    mode === "proj-stress" || mode === "mega-stress" || mode === "capital-wall"
+      ? PROJ_STRESS_WARMUP_TICKS
+      : 0;
   for (let i = 0; i < warmupTicks; i++) {
     sim.update(FIXED_STEP);
   }
 
   const phaseSamples = new Map<string, number[]>();
-  const collectProfile = profile || mode === "proj-stress";
+  const collectProfile =
+    profile || mode === "proj-stress" || mode === "mega-stress" || mode === "capital-wall";
   if (collectProfile) {
     sim.onPhaseTiming = (phase, ms) => {
       let arr = phaseSamples.get(phase);
@@ -726,7 +868,12 @@ async function runTasksParallel(
 
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
-  if (opts.preset === "stress" || opts.preset === "proj-stress") {
+  if (
+    opts.preset === "stress" ||
+    opts.preset === "proj-stress" ||
+    opts.preset === "mega-stress" ||
+    opts.preset === "capital-wall"
+  ) {
     runStress(opts.format, opts.profile, opts.preset);
     return;
   }

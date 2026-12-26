@@ -2,6 +2,8 @@
 
 Run commands from `games/space_battler/frontend`. Compare timings under identical hardware and load.
 
+- **Step-Over-Step Benchmarking Rule:** Always benchmark each optimization wave/sub-step against its immediate predecessor (`Wave N-1 -> Wave N`) on identical presets, seeds, and hardware. Include a cumulative `Baseline -> Wave N` summary only at the end.
+
 ## Benchmark & Balance Scripts
 
 Run npm scripts from the repo root (or direct `tsx` paths from `games/space_battler/frontend`).
