@@ -10,15 +10,27 @@ import {
   getReworkPreset,
   reinforcementsDue,
 } from "../src/engine/reworkPresets";
+import {
+  createAlienNoseSniperGiant,
+  createCorvette,
+  createCruiser,
+  createFrigate,
+  createHumanBroadsideGiant,
+  createMosquito,
+  createTorpedoBomber,
+} from "../src/engine/reworkProfiles";
 import { ClientCombatSimulation } from "../src/engine/simulation";
+import { SimulationPresentationMetadataPacker } from "../src/engine/simulationPresentationMetadata";
 import {
   createSimulationSnapshotBuffer,
   MAX_WORKER_PROJECTILES,
   packSimulationSnapshot,
 } from "../src/engine/simulationWorkerProtocol";
+import type { ShipState } from "../src/types/combat";
 
 const FIXED_STEP = 1 / 60;
 const STRESS_TICKS = 300; // 5 seconds at 60 Hz
+const PROJ_STRESS_WARMUP_TICKS = 60; // 1 second at 60 Hz
 const DEFAULT_MAX_TIME_S = 300;
 const SAMPLE_TICKS = 30; // 0.5s
 const SWING_WINDOW = 40; // 20s in samples
@@ -27,7 +39,7 @@ const DOUBT_BAND = 0.15;
 const MIXED_STRIKE_SEEDS = [1, 7, 19, 42, 99];
 const DEFAULT_SEEDS = [42];
 
-type PresetArg = ReworkPresetId[] | "all" | "stress";
+type PresetArg = ReworkPresetId[] | "all" | "stress" | "proj-stress";
 type OutputFormat = "table" | "json";
 
 interface CliOptions {
@@ -36,6 +48,7 @@ interface CliOptions {
   maxTime: number;
   format: OutputFormat;
   jobs: number;
+  profile: boolean;
 }
 
 interface PresetRunResult {
@@ -73,17 +86,22 @@ function parseArgs(argv: string[]): CliOptions {
   let maxTime = DEFAULT_MAX_TIME_S;
   let format: OutputFormat = "table";
   let jobs = Math.min(4, Math.max(1, os.cpus().length - 1));
+  let profile = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const next = argv[i + 1];
-    if (arg === "--preset" && next) {
-      if (next === "all" || next === "stress") {
+    if (arg === "--profile") {
+      profile = true;
+    } else if (arg === "--preset" && next) {
+      if (next === "all" || next === "stress" || next === "proj-stress") {
         preset = next;
       } else {
         const list = next.split(",").map((s) => s.trim());
         if (list.length === 0 || list.some((p) => !REWORK_PRESETS.includes(p as ReworkPresetId))) {
-          throw new Error(`Unknown preset "${next}". Valid: ${REWORK_PRESETS.join(", ")}, all, stress`);
+          throw new Error(
+            `Unknown preset "${next}". Valid: ${REWORK_PRESETS.join(", ")}, all, stress, proj-stress`,
+          );
         }
         preset = list as ReworkPresetId[];
       }
@@ -120,43 +138,226 @@ function parseArgs(argv: string[]): CliOptions {
     }
   }
 
-  return { preset, seeds, maxTime, format, jobs };
+  return { preset, seeds, maxTime, format, jobs, profile };
 }
 
-function runStress(format: OutputFormat): void {
+function createBenchRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** High-projectile multi-class combat scenario starting inside weapon range (2k-5k active projectiles). */
+function assembleProjStressScenario(seed = 42): ShipState[] {
+  const rng = createBenchRng(seed);
+  const ships: ShipState[] = [];
+
+  // 16 Capitals (8/side: 6 Human Broadside Giants oriented broadside + 2 Alien Giants) + 16 Cruisers (8/side)
+  for (let i = 0; i < 6; i++) {
+    const y = (i - 2.5) * 340;
+    ships.push(createHumanBroadsideGiant(0, [-1400, y], Math.PI / 2, `ps_human_giant_0_${i}`));
+    ships.push(createHumanBroadsideGiant(1, [1400, y], -Math.PI / 2, `ps_human_giant_1_${i}`));
+  }
+  for (let i = 0; i < 2; i++) {
+    const y = (i - 0.5) * 760;
+    ships.push(createAlienNoseSniperGiant(0, [-1650, y], 0, `ps_alien_giant_0_${i}`));
+    ships.push(createAlienNoseSniperGiant(1, [1650, y], Math.PI, `ps_alien_giant_1_${i}`));
+  }
+  for (let i = 0; i < 8; i++) {
+    const y = (i - 3.5) * 240;
+    ships.push(createCruiser(0, [-1520, y], 0, `ps_cruiser_0_${i}`));
+    ships.push(createCruiser(1, [1520, y], Math.PI, `ps_cruiser_1_${i}`));
+  }
+
+  // 24 Frigates (12/side) + 32 Corvettes (16/side: rapid rotary PD + flak screens)
+  for (let team = 0; team < 2; team++) {
+    const heading = team === 0 ? 0 : Math.PI;
+    const fBaseX = team === 0 ? -1180 : 1180;
+    for (let i = 0; i < 12; i++) {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const x = fBaseX + (team === 0 ? -col * 120 : col * 120) + (rng() - 0.5) * 25;
+      const y = (row - 2.5) * 250 + (rng() - 0.5) * 25;
+      ships.push(createFrigate(team, [x, y], heading, `ps_frigate_${team}_${i}`));
+    }
+    const cBaseX = team === 0 ? -880 : 880;
+    for (let i = 0; i < 16; i++) {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const x = cBaseX + (team === 0 ? -col * 110 : col * 110) + (rng() - 0.5) * 25;
+      const y = (row - 3.5) * 190 + (rng() - 0.5) * 25;
+      ships.push(createCorvette(team, [x, y], heading, `ps_corvette_${team}_${i}`));
+    }
+  }
+
+  // 240 Torpedo Bombers (120/side) for heavy torpedo/missile saturation (~500+ torps)
+  for (let team = 0; team < 2; team++) {
+    const baseX = team === 0 ? -1550 : 1550;
+    const heading = team === 0 ? 0 : Math.PI;
+    for (let i = 0; i < 120; i++) {
+      const col = i % 5;
+      const row = Math.floor(i / 5);
+      const x = baseX + (team === 0 ? -col * 80 : col * 80) + (rng() - 0.5) * 25;
+      const y = (row - 11.5) * 85 + (rng() - 0.5) * 25;
+      ships.push(createTorpedoBomber(team, [x, y], heading, `ps_bomber_${team}_${i}`));
+    }
+  }
+
+  // 160 Mosquitoes (80/side) -> 400 total strike craft
+  for (let team = 0; team < 2; team++) {
+    const baseX = team === 0 ? -680 : 680;
+    const heading = team === 0 ? 0 : Math.PI;
+    for (let i = 0; i < 80; i++) {
+      const col = i % 4;
+      const row = Math.floor(i / 4);
+      const x = baseX + (team === 0 ? -col * 75 : col * 75) + (rng() - 0.5) * 20;
+      const y = (row - 9.5) * 85 + (rng() - 0.5) * 20;
+      ships.push(createMosquito(team, [x, y], heading, `ps_mosq_${team}_${i}`, i % 2 === 0));
+    }
+  }
+
+  return ships;
+}
+
+function percentile(sorted: number[], p: number): number {
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
+}
+
+function runStress(
+  format: OutputFormat,
+  profile: boolean,
+  mode: "stress" | "proj-stress" = "stress",
+): void {
   configureArena(DEFAULT_ARENA_RADIUS);
   const sim = new ClientCombatSimulation("empty_void");
-  const ships = assembleReworkStressScenario(42);
+  const ships =
+    mode === "proj-stress" ? assembleProjStressScenario(42) : assembleReworkStressScenario(42);
   for (const ship of ships) {
     if (!sim.addShip(ship)) throw new Error(`Failed to add ship ${ship.id}`);
   }
 
+  const warmupTicks = mode === "proj-stress" ? PROJ_STRESS_WARMUP_TICKS : 0;
+  for (let i = 0; i < warmupTicks; i++) {
+    sim.update(FIXED_STEP);
+  }
+
+  const phaseSamples = new Map<string, number[]>();
+  const collectProfile = profile || mode === "proj-stress";
+  if (collectProfile) {
+    sim.onPhaseTiming = (phase, ms) => {
+      let arr = phaseSamples.get(phase);
+      if (!arr) {
+        arr = [];
+        phaseSamples.set(phase, arr);
+      }
+      arr.push(ms);
+    };
+  }
+
+  const buffer = createSimulationSnapshotBuffer();
+  const metadataPacker = collectProfile ? new SimulationPresentationMetadataPacker() : null;
+  if (metadataPacker) metadataPacker.pack(sim);
+
   const durations: number[] = [];
+  const snapPackDurations: number[] = [];
+  const metaPackDurations: number[] = [];
+  let sumProjectiles = 0;
+  let maxProjectiles = 0;
+  let maxMissiles = 0;
+  let maxNonMissiles = 0;
+  let byteLength = 0;
+
   for (let i = 0; i < STRESS_TICKS; i++) {
     const start = performance.now();
     sim.update(FIXED_STEP);
     durations.push(performance.now() - start);
+
+    const projCount = sim.projectiles.length;
+    sumProjectiles += projCount;
+    if (projCount > maxProjectiles) maxProjectiles = projCount;
+    if (collectProfile) {
+      let missiles = 0;
+      for (let p = 0; p < projCount; p++) {
+        if (sim.projectiles[p].weaponType === "missile") missiles++;
+      }
+      if (missiles > maxMissiles) maxMissiles = missiles;
+      const nonMissiles = projCount - missiles;
+      if (nonMissiles > maxNonMissiles) maxNonMissiles = nonMissiles;
+
+      const ps0 = performance.now();
+      byteLength = packSimulationSnapshot(sim, buffer).byteLength;
+      snapPackDurations.push(performance.now() - ps0);
+
+      const pm0 = performance.now();
+      metadataPacker!.pack(sim);
+      metaPackDurations.push(performance.now() - pm0);
+    }
   }
 
-  const buffer = createSimulationSnapshotBuffer();
-  const { byteLength } = packSimulationSnapshot(sim, buffer);
+  if (!collectProfile) {
+    byteLength = packSimulationSnapshot(sim, buffer).byteLength;
+  }
+
   const sorted = [...durations].sort((a, b) => a - b);
   const avg = durations.reduce((acc, v) => acc + v, 0) / durations.length;
-  const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+  const p95 = percentile(sorted, 0.95);
+  const p99 = percentile(sorted, 0.99);
   const max = sorted[sorted.length - 1];
+  const avgProjectiles = sumProjectiles / STRESS_TICKS;
+  const hitProjectileCap = maxProjectiles >= MAX_WORKER_PROJECTILES;
+
+  const phases: Record<string, { avgMs: number; p95Ms: number; maxMs: number }> = {};
+  if (collectProfile) {
+    for (const [phase, samples] of phaseSamples) {
+      const s = [...samples].sort((a, b) => a - b);
+      const pAvg = samples.reduce((acc, v) => acc + v, 0) / samples.length;
+      phases[phase] = {
+        avgMs: Number(pAvg.toFixed(3)),
+        p95Ms: Number(percentile(s, 0.95).toFixed(3)),
+        maxMs: Number(s[s.length - 1].toFixed(3)),
+      };
+    }
+  }
+
+  const snapPackAvg =
+    snapPackDurations.length > 0
+      ? snapPackDurations.reduce((a, v) => a + v, 0) / snapPackDurations.length
+      : undefined;
+  const metaPackAvg =
+    metaPackDurations.length > 0
+      ? metaPackDurations.reduce((a, v) => a + v, 0) / metaPackDurations.length
+      : undefined;
 
   if (format === "json") {
     console.log(
       JSON.stringify(
         {
-          mode: "stress",
+          mode,
+          warmupTicks,
           ticks: STRESS_TICKS,
           ships: sim.ships.length,
           activeTurrets: sim.turretPool.activeCount,
           byteLength,
           avgMs: Number(avg.toFixed(3)),
           p95Ms: Number(p95.toFixed(3)),
+          p99Ms: Number(p99.toFixed(3)),
           maxMs: Number(max.toFixed(3)),
+          avgProjectiles: Number(avgProjectiles.toFixed(1)),
+          maxProjectiles,
+          hitProjectileCap,
+          ...(collectProfile
+            ? {
+                maxMissiles,
+                maxNonMissiles,
+                snapshotPackAvgMs: Number((snapPackAvg ?? 0).toFixed(3)),
+                metadataPackAvgMs: Number((metaPackAvg ?? 0).toFixed(3)),
+                phases,
+              }
+            : {}),
         },
         null,
         2,
@@ -165,13 +366,30 @@ function runStress(format: OutputFormat): void {
     return;
   }
 
-  console.log("reworkSliceBench (300 ticks / 5s @ 60Hz)");
-  console.log(`  ships:        ${sim.ships.length}`);
-  console.log(`  activeTurrets:${sim.turretPool.activeCount}`);
-  console.log(`  byteLength:   ${byteLength}`);
-  console.log(`  avg ms/tick:  ${avg.toFixed(3)}`);
-  console.log(`  p95 ms/tick:  ${p95.toFixed(3)}`);
-  console.log(`  max ms/tick:  ${max.toFixed(3)}`);
+  console.log(
+    `reworkSliceBench [${mode}] (${warmupTicks > 0 ? `${warmupTicks} warmup + ` : ""}${STRESS_TICKS} ticks / 5s @ 60Hz)`,
+  );
+  console.log(`  ships:          ${sim.ships.length}`);
+  console.log(`  activeTurrets:  ${sim.turretPool.activeCount}`);
+  console.log(`  byteLength:     ${byteLength}`);
+  console.log(`  avg ms/tick:    ${avg.toFixed(3)}`);
+  console.log(`  p95 ms/tick:    ${p95.toFixed(3)}`);
+  console.log(`  p99 ms/tick:    ${p99.toFixed(3)}`);
+  console.log(`  max ms/tick:    ${max.toFixed(3)}`);
+  console.log(`  avgProjectiles: ${avgProjectiles.toFixed(1)}`);
+  console.log(`  maxProjectiles: ${maxProjectiles}${hitProjectileCap ? " [HIT CAP]" : ""}`);
+  if (collectProfile) {
+    console.log(`  maxMissiles:    ${maxMissiles} | maxNonMissiles: ${maxNonMissiles}`);
+    console.log(
+      `  transport/tick: snapshotPack=${(snapPackAvg ?? 0).toFixed(3)} ms | metadataPack=${(metaPackAvg ?? 0).toFixed(3)} ms`,
+    );
+    console.log("  phases (avg / p95 / max ms):");
+    for (const [phase, stat] of Object.entries(phases)) {
+      console.log(
+        `    ${phase.padEnd(12)} ${stat.avgMs.toFixed(3).padStart(7)} / ${stat.p95Ms.toFixed(3).padStart(7)} / ${stat.maxMs.toFixed(3).padStart(7)}`,
+      );
+    }
+  }
 }
 
 function pct(current: number, max: number): number {
@@ -278,20 +496,39 @@ function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): Prese
 
   const def = sim.ships.find((s) => s.team === 0 && !s.isDebris);
   const defAlive = Boolean(def?.isAlive);
-  const isMirroredSwarm =
+  const isMirrored =
     preset === "mosquito_vs_mosquito" ||
     preset === "mosquito_warp_waves" ||
     preset === "bomber_vs_bomber" ||
-    preset === "mixed_strike_vs_mixed_strike";
-  const isFleetVsFleet = preset === "giant_vs_giant" || preset === "fleet_vs_fleet";
-  const defLabel = isMirroredSwarm
+    preset === "mixed_strike_vs_mixed_strike" ||
+    preset === "cruiser_vs_cruiser" ||
+    preset === "frigate_vs_frigate" ||
+    preset === "corvette_vs_corvette" ||
+    preset === "giant_frigate_vs_giant_frigate";
+  const isFleetVsFleet =
+    preset === "giant_vs_giant" || preset === "fleet_vs_fleet" || preset === "fleet_line_battle";
+  const defLabel = isMirrored
     ? "Blue"
-    : preset.startsWith("alien_")
-      ? "Alien"
-      : isFleetVsFleet
-        ? "Human"
-        : "Giant";
-  const atkLabel = isMirroredSwarm ? "Red" : isFleetVsFleet ? "Alien" : "Strike";
+    : preset === "cruisers_vs_frigates"
+      ? "Cruisers"
+      : preset === "frigates_vs_corvettes"
+        ? "Frigates"
+        : preset.startsWith("corvettes_vs_")
+          ? "Corvettes"
+          : preset.startsWith("alien_")
+            ? "Alien"
+            : isFleetVsFleet
+              ? "Human"
+              : "Giant";
+  const atkLabel = isMirrored
+    ? "Red"
+    : preset === "cruisers_vs_frigates"
+      ? "Frigates"
+      : preset === "frigates_vs_corvettes"
+        ? "Corvettes"
+        : isFleetVsFleet
+          ? "Alien"
+          : "Strike";
 
   let outcome: "win" | "loss" | "timeout" = "timeout";
   let winner = "Timeout";
@@ -325,10 +562,36 @@ function runPreset(preset: ReworkPresetId, seed: number, maxTime: number): Prese
 
 function buildRollup(runs: PresetRunResult[]): RollupRow[] {
   const groups: { group: string; match: (p: ReworkPresetId) => boolean }[] = [
-    { group: "Human Giant Defending", match: (p) => p.startsWith("giant_vs_") && p !== "giant_vs_giant" },
+    {
+      group: "Human Giant Defending",
+      match: (p) =>
+        (p.startsWith("giant_vs_") && p !== "giant_vs_giant") ||
+        p === "giant_escort_vs_mixed_strike",
+    },
     { group: "Alien Giant Defending", match: (p) => p.startsWith("alien_vs_") },
-    { group: "Giant vs Giant", match: (p) => p === "giant_vs_giant" },
-    { group: "Fleet vs Fleet", match: (p) => p === "fleet_vs_fleet" },
+    {
+      group: "Giant vs Giant",
+      match: (p) => p === "giant_vs_giant" || p === "giant_frigate_vs_giant_frigate",
+    },
+    {
+      group: "Cruiser & Frigate",
+      match: (p) =>
+        p === "cruiser_vs_cruiser" ||
+        p === "cruisers_vs_frigates" ||
+        p === "frigate_vs_frigate" ||
+        p === "frigates_vs_corvettes",
+    },
+    {
+      group: "Corvette",
+      match: (p) =>
+        p === "corvette_vs_corvette" ||
+        p === "corvettes_vs_80_mosquitoes" ||
+        p === "corvettes_vs_16_bombers",
+    },
+    {
+      group: "Fleet vs Fleet",
+      match: (p) => p === "fleet_vs_fleet" || p === "fleet_line_battle",
+    },
     {
       group: "Mirrored Strike",
       match: (p) =>
@@ -463,8 +726,8 @@ async function runTasksParallel(
 
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
-  if (opts.preset === "stress") {
-    runStress(opts.format);
+  if (opts.preset === "stress" || opts.preset === "proj-stress") {
+    runStress(opts.format, opts.profile, opts.preset);
     return;
   }
 

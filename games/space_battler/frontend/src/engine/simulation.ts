@@ -472,15 +472,50 @@ export class ClientCombatSimulation {
     }
   }
 
+  onPhaseTiming?: (phase: string, ms: number) => void;
+
   private tick(dt: number): void {
     const safeRadius = activeArenaRadius(this.timeElapsed + dt);
+    const onPhase = this.onPhaseTiming;
+    if (!onPhase) {
+      this.stepLifecycle(dt, safeRadius);
+      const navContext = this.buildBroadphase();
+      this.solveNavigation(dt, navContext);
+      this.resolveCollisions(dt);
+      this.resolveFireControl(dt);
+      this.stepProjectilesAndHazards(dt, safeRadius);
+      this.emitTelemetryAndOutcome(dt);
+      this.tickCount++;
+      return;
+    }
+    let t0 = performance.now();
     this.stepLifecycle(dt, safeRadius);
+    let t1 = performance.now();
+    onPhase("lifecycle", t1 - t0);
+    t0 = t1;
     const navContext = this.buildBroadphase();
+    t1 = performance.now();
+    onPhase("broadphase", t1 - t0);
+    t0 = t1;
     this.solveNavigation(dt, navContext);
+    t1 = performance.now();
+    onPhase("nav", t1 - t0);
+    t0 = t1;
     this.resolveCollisions(dt);
+    t1 = performance.now();
+    onPhase("col", t1 - t0);
+    t0 = t1;
     this.resolveFireControl(dt);
+    t1 = performance.now();
+    onPhase("fc", t1 - t0);
+    t0 = t1;
     this.stepProjectilesAndHazards(dt, safeRadius);
+    t1 = performance.now();
+    onPhase("proj.step", t1 - t0);
+    t0 = t1;
     this.emitTelemetryAndOutcome(dt);
+    t1 = performance.now();
+    onPhase("telemetry", t1 - t0);
     this.tickCount++;
   }
 

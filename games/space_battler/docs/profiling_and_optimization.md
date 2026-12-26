@@ -8,7 +8,7 @@ Run npm scripts from the repo root (or direct `tsx` paths from `games/space_batt
 
 | Command | Purpose |
 |---|---|
-| `npm run bench:rework` | Unified Phase 1 rework balance table (all 9 presets) and stress bench (`--preset <id\|all\|stress>`, `--seeds <csv>`, `--max-time <sec>`, `--format table\|json`) |
+| `npm run bench:rework` | Unified Phase 1 rework balance table (all 24 presets, including `mosquito_warp_waves`) and stress benches (`--preset <id\|all\|stress\|proj-stress>`, `--seeds <csv>`, `--max-time <sec>`, `--format table\|json`, `--profile`) |
 | `npm run bench:scenarios` | Scenario benchmarks in parallel (`worker_threads`), or sequential regression gate with `--check` (`--breakdown`, `--save-baseline`, `--check`) |
 | `npm run bench:swarm` | Parameterized `strike_craft` swarm profiling (`--size`, `--ticks`, `--passes`) with phase/subphase timings |
 | `npm run bench:diag` | Focused engine diagnostic micro-benchmark (`bench/diag.ts`) |
@@ -16,14 +16,15 @@ Run npm scripts from the repo root (or direct `tsx` paths from `games/space_batt
 | `npx tsx games/space_battler/frontend/bench/drift.ts` | Determinism / drift check (`bench/drift.ts`) |
 
 ```powershell
-# All 9 rework presets (mixed_strike runs seeds 1,7,19,42,99; others seed 42)
+# All 24 rework presets (mixed_strike runs seeds 1,7,19,42,99; others seed 42)
 npm run bench:rework
 
 # Single preset, custom seeds, JSON output
 npm run bench:rework -- --preset alien_vs_mixed_strike --seeds 1,42 --max-time 180 --format json
 
-# 300-tick stress & snapshot byte-size benchmark
-npm run bench:rework -- --preset stress
+# 300-tick stress & high-projectile multi-class stress benchmarks (with optional phase/transport profiling)
+npm run bench:rework -- --preset stress --profile
+npm run bench:rework -- --preset proj-stress --profile
 
 # Scenario & swarm benchmarks
 npm run bench:scenarios
@@ -99,14 +100,25 @@ and visible) and 160 fixed simulation-step durations:
   - `FighterSys.updateWings`: `6.15 → 1.88 ms`
   - `nav.prepCtx`: `3.63 → 0.63 ms`
 - **Rendering:** Canvas2D LOD, hull-cache, and shield-clip fixes (`2402c33`) keep frame rendering lean alongside high-count swarms.
-- **Worker caps:** `SimulationWorkerProtocol` caps snapshots at `2048` ships / `4096` projectiles (`100,000 CR` max fleet budget = at most `833` `strike_craft` per team / `1,666` total).
+- **Worker caps & soft cap:** `SimulationWorkerProtocol` v3 (`SHIP_STRIDE = 24`) caps snapshots at `MAX_WORKER_SHIPS = 2048`, `MAX_WORKER_MOUNTS = 32768`, and `MAX_WORKER_PROJECTILES = 6144` (`983,104` bytes/buffer). `ShipWeaponSystem.fireWeapon()` enforces `PROJECTILE_SOFT_CAP = MAX_WORKER_PROJECTILES - 64` (`6080`), recycling the oldest non-missile projectile so `packSimulationSnapshot()` never throws `RangeError`.
+- **`6144` projectile cap gate & rollback criteria:**
+  - **Targets:** `proj.step <= 1.5 ms avg / <= 2.5 ms p95`, total tick `<= 10 ms avg / <= 14 ms p95`, transport pack (`metadataPack + snapshotPack`) `<= 1.0 ms/tick`, browser render `<= 8 ms/frame`.
+  - **Rollback to `4096` if:** `proj-stress` p95 `> 14.0 ms`, transport pack `> 2.0 ms/tick`, or browser frame time `> 16.67 ms` above `3,000` active projectiles.
+- **Wave 1 & Wave 2 optimization results (Ryzen 7 7700, Node 24, `1/60` s):**
+  - `bench:swarm --size 300 --ticks 300` (600 ships, `aliveEnd=539`, `avgProj=157.7`, `maxProj=468`):
+    - Baseline → Wave 1 (`fc.acquire` spatial grid + `nav.findTarget` O(1) wing/capital fast paths): `avg 14.320 → 6.741 ms`, `p95 23.589 → 10.738 ms`, `p99 28.032 → 16.658 ms` (`fc.acquire 3.832 → 0.703 ms`, `nav.findTarget 3.181 → 0.283 ms`).
+    - Wave 1 → Wave 2 (single-pass `ProjectileEngine` spatial-grid bitset + scalar ellipse hit): `avg 6.741 → 6.087 ms`, `p95 10.738 → 8.860 ms`, `p99 16.658 → 11.467 ms`, `max 28.616 → 27.325 ms` (`proj.step 0.344 → 0.156 ms`, **2.2×** faster).
+  - `bench:rework --preset stress` (254 ships, 498 turrets, `maxProjectiles=415`):
+    - Baseline → Wave 1 → Wave 2: `avg 8.345 → 5.279 → 5.007 ms`, `p95 13.030 → 8.463 → 7.440 ms`, `max 65.795 → 43.639 → 39.932 ms`.
+  - `bench:rework --preset proj-stress --profile` (488 ships, 1,792 turrets, 60 warmup + 300 ticks, `avgProj=701.6`, `maxProj=894`, `maxMissiles=296`, `maxNonMissiles=762`):
+    - Wave 2: `avg 30.121 ms`, `p95 40.510 ms`, `p99 46.615 ms`, `proj.step 1.775 ms avg / 2.877 ms p95`, `snapshotPack 0.329 ms`, `metadataPack 4.786 ms` (next target: Wave 3 worker transport).
 
 ## TeamIntel Fog-of-War & Presentation Throttles
 
 - **Flat typed-array `TeamIntel` (`shipSlot`):** Zero-alloc per-team sensor stores (`INTEL_UNSEEN=0`, `INTEL_GHOST=1`, `INTEL_SPOTTED=2`) indexed by `shipSlot` (`0..2047`).
 - **6 Hz staggered sweep + `aliveCapitals` pass:** Every `10` ticks (`(tick + slot) % 10 === 0` at `60 Hz`, `SWEEP_INTERVAL_TICKS = 10`), each observer queries `SeparationSpatialGrid` at `1.0×` `sensorMaxRadius` (omnidirectional radar + forward `±45°` optics cone, occluded by `MapObstacle` LOS) and runs a dedicated `aliveCapitals` pass for high-signature capitals beyond `1.0×` base radius. Rework-scale `SENSOR_PROFILES` range from `1600/2400 u` (`strike_craft`), `2200/3100 u` (`corvette`), `2800/4200 u` (`battleship`), and `2800/4000 u` (`dreadnought`) up to `3200/4500 u` (`carrier`) so ships spot enemies outside weapon range while preserving radar-vs-optics and `MapObstacle` occlusion.
 - **Ghost dead-reckoning & gunfire pings:** `spotted` contacts hold for `24` ticks (`0.4 s`, `SPOT_HOLD_TICKS = 24`) before decaying to `ghost` (`240` ticks small hulls / `720` ticks capitals) with velocity dead-reckoning; weapon fire and incoming hits trigger `ghost` pings (`90`/`150`/`240` ticks by hull/weapon class).
-- **`God / Blue / Red` worker snapshot v2 & WebAudio throttle:** `SimulationWorkerProtocol` v2 (`SHIP_STRIDE = 20`) packs per-team intel flags and `ghostX`/`ghostY`/`ghostHeading` for `God`, `Blue`, and `Red` HUD views; `SpaceAudioEngine` queues per-frame cues and plays only the top `8` voices (`MAX_VOICES_PER_FRAME = 8`) ranked by `basePriority / (1 + dist / 1600)`.
+- **`God / Blue / Red` worker snapshot v3 & WebAudio throttle:** `SimulationWorkerProtocol` v3 (`SHIP_STRIDE = 24`) packs per-team intel flags, `ghostX`/`ghostY`/`ghostHeading`, and damage-model sector/subsystem ratios for `God`, `Blue`, and `Red` HUD views; `SpaceAudioEngine` queues per-frame cues and plays only the top `8` voices (`MAX_VOICES_PER_FRAME = 8`) ranked by `basePriority / (1 + dist / 1600)`.
 - **Measured `bench:swarm` (`500v500` `strike_craft`, 300 ticks, Ryzen 7 7700):**
   - `intel=off`: `avg 20.86 ms` (`p50 18.37 ms`, `p95 30.28 ms`), `557` alive at end, instrumented `18.93 ms/tick` (`buildBroadphase 0.002 ms/tick`).
   - `intel=on`: `avg 22.98 ms` (`p50 20.11 ms`, `p95 34.86 ms`), `545` alive at end, instrumented `19.72 ms/tick` (`buildBroadphase 0.389 ms/tick`; `+2.12 ms/tick` uninstrumented / `+0.79 ms/tick` instrumented overhead).

@@ -32,6 +32,9 @@ import {
 import { type ProjectileEngine, setBallisticMeta } from "./projectileEngine";
 import { pointDefenseMode, projectileLifetime, projectileMaxHp } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
+import { MAX_WORKER_PROJECTILES } from "./simulationWorkerProtocol";
+
+export const PROJECTILE_SOFT_CAP = MAX_WORKER_PROJECTILES - 64;
 
 type WeaponContext = Pick<
   ClientCombatSimulation,
@@ -247,6 +250,22 @@ export class ShipWeaponSystem {
         fuseDelay: turret.weapon.fuseDelay,
         armingThreshold: turret.weapon.armingThreshold,
       });
+    }
+    if (context.projectiles.length >= PROJECTILE_SOFT_CAP) {
+      let recycleIndex = -1;
+      for (let i = 0; i < context.projectiles.length; i++) {
+        if (context.projectiles[i].weaponType !== "missile") {
+          recycleIndex = i;
+          break;
+        }
+      }
+      if (recycleIndex !== -1) {
+        context.projectiles.splice(recycleIndex, 1);
+      } else if (proj.weaponType === "missile") {
+        context.projectiles.shift();
+      } else {
+        return;
+      }
     }
     context.projectiles.push(proj);
     context.onProjectileFire?.(turret.weapon.weaponType, [...spawnPos]);

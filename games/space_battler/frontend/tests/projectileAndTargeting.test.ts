@@ -12,7 +12,12 @@ import { ProjectileEngine } from "../src/engine/projectileEngine";
 import { SCENARIOS } from "../src/engine/scenarios";
 import { findNavigationTarget } from "../src/engine/shipNavigationSystem";
 import { HULL_PROFILES, projectileMaxHp } from "../src/engine/shipProfiles";
+import { PROJECTILE_SOFT_CAP } from "../src/engine/shipWeaponSystem";
 import { ClientCombatSimulation } from "../src/engine/simulation";
+import {
+  createSimulationSnapshotBuffer,
+  packSimulationSnapshot,
+} from "../src/engine/simulationWorkerProtocol";
 import type { GroupOrder, HullClass, ProjectileState, ShipState, Vector2 } from "../src/types/combat";
 
 
@@ -1113,5 +1118,72 @@ describe("missile spatial grid", () => {
     engine.updateProjectiles(1 / 60, [], new Map());
     expect(intercepted).toEqual(["m_first", "m_across"]);
     expect(second.hp).toBe(15);
+  });
+});
+
+describe("projectile soft cap", () => {
+  it("recycles oldest non-missile projectile at PROJECTILE_SOFT_CAP and never overflows snapshot pack", () => {
+    const sim = new ClientCombatSimulation("empty_void");
+    const attacker = buildFleetFromSlots([{ id: "atk", hullClass: "corvette", groupId: 1 }], 0, 0, 0)[0];
+    attacker.id = "atk";
+    attacker.pos = [0, 0];
+    attacker.heading = 0;
+    const target = buildFleetFromSlots([{ id: "tgt", hullClass: "cruiser", groupId: 1 }], 1, 0, 0)[0];
+    target.id = "tgt";
+    target.pos = [400, 0];
+    target.turrets = [];
+    sim.addShip(attacker);
+    sim.addShip(target);
+
+    const turret = attacker.turrets.find((t) => t.weapon.projectileSpeed > 0);
+    if (!turret) throw new Error("Expected a projectile turret on corvette");
+    turret.offset = [0, 0];
+    turret.baseArc = [-Math.PI, Math.PI];
+    turret.currentLocalAngle = 0;
+    turret.cooldownTimer = 0;
+
+    // Seed PROJECTILE_SOFT_CAP projectiles: oldest is a missile, second-oldest is a plasma bolt.
+    const missileSeed: ProjectileState = {
+      id: "seed_missile_0",
+      weaponType: "missile",
+      weapon: { ...turret.weapon, weaponType: "missile" },
+      damage: 10,
+      ownerId: attacker.id,
+      ownerTeam: 0,
+      pos: [100, 100],
+      velocity: [10, 0],
+      lifetime: 5,
+      targetId: target.id,
+      hp: 25,
+      maxHp: 25,
+    };
+    sim.projectiles.push(missileSeed);
+    for (let i = 1; i < PROJECTILE_SOFT_CAP; i++) {
+      sim.projectiles.push({
+        id: `seed_bolt_${i}`,
+        weaponType: "plasma",
+        weapon: turret.weapon,
+        damage: 5,
+        ownerId: attacker.id,
+        ownerTeam: 0,
+        pos: [100, 200],
+        velocity: [10, 0],
+        lifetime: 5,
+        targetId: target.id,
+        hp: 1,
+        maxHp: 1,
+      });
+    }
+    expect(sim.projectiles).toHaveLength(PROJECTILE_SOFT_CAP);
+
+    // Firing one more should recycle seed_bolt_1 (oldest non-missile), preserving seed_missile_0.
+    sim.update(1 / 60);
+    expect(sim.projectiles.length).toBeLessThanOrEqual(PROJECTILE_SOFT_CAP);
+    expect(sim.projectiles.some((p) => p.id === "seed_missile_0")).toBe(true);
+    expect(sim.projectiles.some((p) => p.id === "seed_bolt_1")).toBe(false);
+
+    // Snapshot packing must never throw RangeError.
+    const buffer = createSimulationSnapshotBuffer();
+    expect(() => packSimulationSnapshot(sim, buffer)).not.toThrow();
   });
 });
