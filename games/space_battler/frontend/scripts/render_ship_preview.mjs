@@ -16,7 +16,13 @@ import * as esbuild from "esbuild";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FRONTEND_SRC = resolve(__dirname, "../src");
 
-const VALID_SHIPS = ["mosquito", "torpedo_bomber", "human_obereg_giant", "alien_monolith_giant"];
+const VALID_SHIPS = [
+  "mosquito",
+  "torpedo_bomber",
+  "corvette",
+  "human_obereg_giant",
+  "alien_monolith_giant",
+];
 
 const BROWSER_CANDIDATES = [
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
@@ -94,6 +100,7 @@ function findBrowser() {
 function buildRendererSource() {
   const profilesPath = join(FRONTEND_SRC, "engine/reworkProfiles.ts").replaceAll("\\", "/");
   const rendererPath = join(FRONTEND_SRC, "canvas/reworkHullRenderer.ts").replaceAll("\\", "/");
+  const corvettePath = join(FRONTEND_SRC, "canvas/corvetteHull.ts").replaceAll("\\", "/");
 
   return `
 import {
@@ -103,34 +110,114 @@ import {
 	createTorpedoBomber,
 } from "${profilesPath}";
 import { drawReworkHull } from "${rendererPath}";
+import {
+	getAlienCorvetteDeckPolygons,
+	getHumanCorvetteDeckPolygons,
+} from "${corvettePath}";
 
 const TACTICAL_ICON_PX = 5.5;
 
-const FACTORIES = {
-	mosquito: {
-		label: "Mosquito Interceptor",
+function makePreviewTurret(id, offset, weaponType, baseRadius, barrelLength) {
+	return {
+		id,
+		offset,
+		firingArc: [-Math.PI, Math.PI],
+		currentLocalAngle: 0,
+		baseRadius,
+		barrelLength,
+		weapon: { weaponType },
+	};
+}
+
+function makeHumanCorvetteStub() {
+	const s = 32;
+	return {
+		id: "prev_human_corvette",
+		name: "Human Escort Gunship",
 		team: 0,
-		create: () => createMosquito(0, [0, 0], 0, "prev_mosquito", true),
-		icon: "dart",
-	},
-	torpedo_bomber: {
-		label: "Torpedo Bomber",
-		team: 0,
-		create: () => createTorpedoBomber(0, [0, 0], 0, "prev_bomber"),
-		icon: "delta",
-	},
-	human_obereg_giant: {
-		label: "Human Obereg Giant",
-		team: 0,
-		create: () => createHumanBroadsideGiant(0, [0, 0], 0, "prev_human"),
-		icon: "arrow",
-	},
-	alien_monolith_giant: {
-		label: "Alien Monolith Giant",
+		hullClass: "corvette",
+		hullModel: "corvette",
+		size: s,
+		turrets: [
+			makePreviewTurret("fwd", [0.18 * s, 0], "railgun", 3.6, 8),
+			makePreviewTurret("port", [-0.22 * s, -0.42 * s], "point_defense", 3.1, 6),
+			makePreviewTurret("stbd", [-0.22 * s, 0.42 * s], "point_defense", 3.1, 6),
+		],
+	};
+}
+
+function makeAlienCorvetteStub() {
+	const s = 30;
+	return {
+		id: "prev_alien_corvette",
+		name: "Alien Strike Corvette",
 		team: 1,
-		create: () => createAlienNoseSniperGiant(1, [0, 0], 0, "prev_alien"),
-		icon: "arrow",
-	},
+		hullClass: "corvette",
+		hullModel: "corvette",
+		size: s,
+		turrets: [
+			makePreviewTurret("dorsal", [-0.10 * s, 0], "plasma", 3.4, 7),
+			makePreviewTurret("port", [-0.18 * s, -0.46 * s], "point_defense", 2.9, 5.5),
+			makePreviewTurret("stbd", [-0.18 * s, 0.46 * s], "point_defense", 2.9, 5.5),
+		],
+	};
+}
+
+const FACTORIES = {
+	mosquito: [
+		{
+			hullModel: "mosquito",
+			label: "Mosquito Interceptor",
+			team: 0,
+			create: () => createMosquito(0, [0, 0], 0, "prev_mosquito", true),
+			icon: "dart",
+		},
+	],
+	torpedo_bomber: [
+		{
+			hullModel: "torpedo_bomber",
+			label: "Torpedo Bomber",
+			team: 0,
+			create: () => createTorpedoBomber(0, [0, 0], 0, "prev_bomber"),
+			icon: "delta",
+		},
+	],
+	corvette: [
+		{
+			hullModel: "corvette",
+			label: "Human Escort Gunship",
+			team: 0,
+			create: () => makeHumanCorvetteStub(),
+			deckPolygons: (s) => getHumanCorvetteDeckPolygons(s),
+			icon: "arrow",
+		},
+		{
+			hullModel: "corvette",
+			label: "Alien Strike Corvette",
+			team: 1,
+			create: () => makeAlienCorvetteStub(),
+			deckPolygons: (s) => getAlienCorvetteDeckPolygons(s),
+			icon: "arrow",
+		},
+	],
+	human_obereg_giant: [
+		{
+			hullModel: "human_obereg_giant",
+			label: "Human Obereg Giant",
+			team: 0,
+			create: () => createHumanBroadsideGiant(0, [0, 0], 0, "prev_human"),
+			icon: "arrow",
+		},
+	],
+	alien_monolith_giant: [
+		{
+			hullModel: "alien_monolith_giant",
+			label: "Alien Monolith Giant",
+			team: 1,
+			create: () => createAlienNoseSniperGiant(1, [0, 0], 0, "prev_alien"),
+			icon: "arrow",
+		},
+	],
 };
 
 function teamPalette(team) {
@@ -239,6 +326,25 @@ function drawTacticalIcon(ctx, icon, primaryColor, r) {
 	ctx.restore();
 }
 
+function drawDeckOutlines(ctx, polygons, scale) {
+	if (!polygons || polygons.length === 0) return;
+	ctx.save();
+	ctx.strokeStyle = "rgba(52, 211, 153, 0.9)";
+	ctx.lineWidth = Math.max(1.2 / scale, 0.4);
+	ctx.setLineDash([5 / scale, 4 / scale]);
+	for (const poly of polygons) {
+		if (poly.length < 3) continue;
+		ctx.beginPath();
+		ctx.moveTo(poly[0][0], poly[0][1]);
+		for (let i = 1; i < poly.length; i++) {
+			ctx.lineTo(poly[i][0], poly[i][1]);
+		}
+		ctx.closePath();
+		ctx.stroke();
+	}
+	ctx.restore();
+}
+
 function renderPanelFrame(ctx, x, y, w, h, title, subtitle) {
 	ctx.save();
 	ctx.fillStyle = "#0b1220";
@@ -313,8 +419,9 @@ window.__renderPreview = function ({ ships, showMounts }) {
 	const closeW = 540;
 	const tactW = W - pad * 2 - heroW - closeW - gap * 2;
 
-	ships.forEach((hullModel, idx) => {
-		const spec = FACTORIES[hullModel];
+	const entries = ships.flatMap((hullModel) => FACTORIES[hullModel]);
+	entries.forEach((spec, idx) => {
+		const hullModel = spec.hullModel;
 		const ship = spec.create();
 		const pal = teamPalette(spec.team);
 		const y = headerH + idx * (rowH + gap);
@@ -336,7 +443,7 @@ window.__renderPreview = function ({ ships, showMounts }) {
 		ctx.beginPath();
 		ctx.rect(x1 + 1, contentTop, heroW - 2, contentH - 1);
 		ctx.clip();
-		const heroScale = Math.min((heroW * 0.72) / (ship.size * 2.7), (contentH * 0.74) / (ship.size * 1.7));
+		const heroScale = Math.min((heroW * 0.72) / (ship.size * 2.7), (contentH * 0.74) / (ship.size * 2.0));
 		const cx1 = x1 + heroW / 2 + ship.size * heroScale * 0.14;
 		const cy1 = contentTop + contentH / 2;
 		drawCrosshair(ctx, cx1, cy1, heroW * 0.44, contentH * 0.4);
@@ -355,7 +462,7 @@ window.__renderPreview = function ({ ships, showMounts }) {
 			closeW,
 			rowH,
 			showMounts ? "Close-Up + Turret Mounts (1.45x)" : "Close-Up Detail (1.45x)",
-			"turret dots show local offset + facing",
+			spec.deckPolygons ? "turret dots + dashed deck outline" : "turret dots show local offset + facing",
 		);
 		ctx.save();
 		ctx.beginPath();
@@ -368,6 +475,7 @@ window.__renderPreview = function ({ ships, showMounts }) {
 		ctx.translate(cx2, cy2);
 		ctx.scale(closeScale, closeScale);
 		drawReworkHull(ctx, ship, hullModel, pal.primary, pal.dark, pal.accent);
+		if (spec.deckPolygons) drawDeckOutlines(ctx, spec.deckPolygons(ship.size), closeScale);
 		drawTurretMounts(ctx, ship, closeScale);
 		ctx.restore();
 
@@ -430,8 +538,9 @@ async function main() {
   });
 
   const jsCode = bundle.outputFiles[0].text;
+  const rowCount = ships.reduce((sum, s) => sum + (s === "corvette" ? 2 : 1), 0);
   const width = 1400;
-  const height = 68 + ships.length * 314 + 20;
+  const height = 68 + rowCount * 314 + 20;
 
   const tempDir = mkdtempSync(join(tmpdir(), "sb-ship-preview-"));
   try {

@@ -132,6 +132,81 @@ const ALIEN_PULSE_PD: WeaponDefinition = {
   cost: 240,
 };
 
+const HUMAN_CORVETTE_CANNON: WeaponDefinition = {
+  weaponType: "railgun",
+  name: "Escort Autocannon",
+  ballisticKind: "ap",
+  damage: 38,
+  cooldown: 0.42,
+  range: 1450,
+  projectileSpeed: 2100,
+  trackingSpeed: 3.4,
+  shieldMultiplier: 0.9,
+  armorMultiplier: 1.15,
+  hullMultiplier: 1.1,
+  baseCritChance: 0.04,
+  penetration: 52,
+  cost: 180,
+};
+
+const HUMAN_CORVETTE_PD: WeaponDefinition = {
+  weaponType: "point_defense",
+  name: "Escort Flak PD",
+  damage: 4,
+  cooldown: 0.26,
+  range: 1150,
+  projectileSpeed: 1750,
+  trackingSpeed: 6.2,
+  shieldMultiplier: 0.45,
+  armorMultiplier: 0.45,
+  hullMultiplier: 0.5,
+  flak: {
+    lifetime: 0.85,
+    triggerRadius: 18,
+    blastRadius: 40,
+    missileDamage: 32,
+    spread: 0.06,
+  },
+  cost: 150,
+};
+
+const ALIEN_CORVETTE_PULSE: WeaponDefinition = {
+  weaponType: "plasma",
+  name: "Strike Pulse Cannon",
+  damage: 46,
+  cooldown: 0.5,
+  range: 1550,
+  projectileSpeed: 1950,
+  trackingSpeed: 3.1,
+  shieldMultiplier: 1.1,
+  armorMultiplier: 1.0,
+  hullMultiplier: 1.05,
+  baseCritChance: 0.04,
+  penetration: 52,
+  cost: 180,
+};
+
+const ALIEN_CORVETTE_PD: WeaponDefinition = {
+  weaponType: "point_defense",
+  name: "Wing Pulse PD",
+  damage: 4,
+  cooldown: 0.28,
+  range: 1200,
+  projectileSpeed: 1950,
+  trackingSpeed: 6.6,
+  shieldMultiplier: 0.45,
+  armorMultiplier: 0.45,
+  hullMultiplier: 0.5,
+  flak: {
+    lifetime: 0.85,
+    triggerRadius: 18,
+    blastRadius: 34,
+    missileDamage: 28,
+    spread: 0.045,
+  },
+  cost: 150,
+};
+
 const MOSQUITO_PLASMA: WeaponDefinition = {
   weaponType: "plasma",
   name: "Light Pulse Blaster",
@@ -572,6 +647,138 @@ export function createTorpedoBomber(
     cost: 180,
     isAlive: true,
   };
+  initShipDamageModel(ship, 1);
+  return ship;
+}
+
+export function createCorvette(team: number, pos: Vector2, heading: number, id: string): ShipState {
+  const isHuman = team === 0;
+  const size = isHuman ? 32 : 30;
+  const turrets = isHuman
+    ? [
+        makeTurret(
+          `${id}_dorsal`,
+          [0.18 * size, 0],
+          [-Math.PI * 0.72, Math.PI * 0.72],
+          0,
+          HUMAN_CORVETTE_CANNON,
+          10,
+          3.6,
+        ),
+        makeTurret(
+          `${id}_port_pd`,
+          [-0.22 * size, -0.42 * size],
+          [-Math.PI, Math.PI],
+          -Math.PI / 2,
+          HUMAN_CORVETTE_PD,
+          6.5,
+          2.6,
+          0.07,
+        ),
+        makeTurret(
+          `${id}_stbd_pd`,
+          [-0.22 * size, 0.42 * size],
+          [-Math.PI, Math.PI],
+          Math.PI / 2,
+          HUMAN_CORVETTE_PD,
+          6.5,
+          2.6,
+          0.14,
+        ),
+      ]
+    : [
+        makeTurret(
+          `${id}_dorsal`,
+          [-0.1 * size, 0],
+          [-Math.PI * 0.72, Math.PI * 0.72],
+          0,
+          ALIEN_CORVETTE_PULSE,
+          10,
+          3.6,
+        ),
+        makeTurret(
+          `${id}_port_pd`,
+          [-0.18 * size, -0.46 * size],
+          [-Math.PI, Math.PI],
+          -Math.PI / 2,
+          ALIEN_CORVETTE_PD,
+          6.5,
+          2.6,
+          0.07,
+        ),
+        makeTurret(
+          `${id}_stbd_pd`,
+          [-0.18 * size, 0.46 * size],
+          [-Math.PI, Math.PI],
+          Math.PI / 2,
+          ALIEN_CORVETTE_PD,
+          6.5,
+          2.6,
+          0.14,
+        ),
+      ];
+
+  const ship: ShipState = isHuman
+    ? {
+        id,
+        name: "Human Escort Gunship",
+        team,
+        groupId: 4,
+        hullClass: "corvette",
+        hullModel: "corvette",
+        pos: [pos[0], pos[1]],
+        velocity: [0, 0],
+        heading,
+        maxSpeed: 215,
+        turnRate: 1.45,
+        maxLateralG: 520,
+        size,
+        shieldMax: 900,
+        shieldCurrent: 900,
+        shieldRegen: 40,
+        shieldDelayTimer: 0,
+        shieldRechargeDelay: 4.5,
+        armorMax: 1200,
+        armorCurrent: 1200,
+        armorRating: 32,
+        hullMax: 1800,
+        hullCurrent: 1800,
+        turrets,
+        turretStartIndex: 0,
+        turretCount: turrets.length,
+        cost: 750,
+        isAlive: true,
+      }
+    : {
+        id,
+        name: "Alien Strike Corvette",
+        team,
+        groupId: 4,
+        hullClass: "corvette",
+        hullModel: "corvette",
+        pos: [pos[0], pos[1]],
+        velocity: [0, 0],
+        heading,
+        maxSpeed: 245,
+        turnRate: 1.75,
+        maxLateralG: 600,
+        size,
+        shieldMax: 1100,
+        shieldCurrent: 1100,
+        shieldRegen: 55,
+        shieldDelayTimer: 0,
+        shieldRechargeDelay: 4.0,
+        armorMax: 1050,
+        armorCurrent: 1050,
+        armorRating: 31,
+        hullMax: 1650,
+        hullCurrent: 1650,
+        turrets,
+        turretStartIndex: 0,
+        turretCount: turrets.length,
+        cost: 750,
+        isAlive: true,
+      };
   initShipDamageModel(ship, 1);
   return ship;
 }

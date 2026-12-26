@@ -19,8 +19,8 @@ import {
   previewKeelHeight,
   previewTerraceHeight,
 } from "./previewDepth";
-import { ShipSpriteCache } from "./shipSpriteCache";
 import { drawReworkHull } from "./reworkHullRenderer";
+import { ShipSpriteCache } from "./shipSpriteCache";
 import { renderTurret } from "./turretRenderer";
 
 // Size and hardpoint layout are fixed configuration of each bounded cache instance.
@@ -390,12 +390,13 @@ const ARMOR_ARC_PX = 90;
 const ARMOR_SECTOR_STEP = Math.PI / 4;
 const ARMOR_SECTOR_HALF_SPAN = Math.PI / 8 - 0.04;
 
-export type TacticalIconShape = "dart" | "delta" | "arrow";
+export type TacticalIconShape = "dart" | "delta" | "corvette" | "arrow";
 
-/** Mosquito = narrow dart, torpedo bomber = larger wide delta with a rear bar, others = arrow. */
+/** Mosquito = narrow dart, torpedo bomber = wide delta with rear bar, corvette = twin-wing chevron, others = arrow. */
 export function tacticalIconShape(hullModel: ShipState["hullModel"]): TacticalIconShape {
   if (hullModel === "mosquito") return "dart";
   if (hullModel === "torpedo_bomber") return "delta";
+  if (hullModel === "corvette") return "corvette";
   return "arrow";
 }
 
@@ -407,7 +408,8 @@ function renderTacticalIcon(
 ): void {
   const safeZoom = Math.max(cameraZoom, 1e-4);
   const shape = tacticalIconShape(ship.hullModel);
-  const r = Math.max(ship.size, (shape === "delta" ? 7 : 5) / safeZoom);
+  const minPx = shape === "corvette" ? 9 : shape === "delta" ? 7 : 5;
+  const r = Math.max(ship.size, minPx / safeZoom);
   const speed = Math.hypot(ship.velocity[0], ship.velocity[1]);
 
   ctx.save();
@@ -438,6 +440,15 @@ function renderTacticalIcon(
     ctx.lineTo(-r * 0.6, -r * 1.0);
     ctx.lineTo(-r * 0.3, 0);
     ctx.lineTo(-r * 0.6, r * 1.0);
+  } else if (shape === "corvette") {
+    ctx.moveTo(r * 1.15, 0);
+    ctx.lineTo(r * 0.25, -r * 0.72);
+    ctx.lineTo(-r * 0.65, -r * 0.82);
+    ctx.lineTo(-r * 0.9, -r * 0.35);
+    ctx.lineTo(-r * 0.55, 0);
+    ctx.lineTo(-r * 0.9, r * 0.35);
+    ctx.lineTo(-r * 0.65, r * 0.82);
+    ctx.lineTo(r * 0.25, r * 0.72);
   } else {
     ctx.moveTo(r * 1.2, 0);
     ctx.lineTo(-r * 0.75, -r * 0.65);
@@ -1480,7 +1491,8 @@ function drawGroupedTurretRangeZones(
   for (const [type, group] of groups) {
     const meta = WEAPON_CATEGORY_META[type];
     const useSector = !group.isFullCircle && group.sameArc;
-    const [tx, ty] = useSector && group.count === 1 ? rotatePoint(group.anchorOffset, ship.heading) : [0, 0];
+    const [tx, ty] =
+      useSector && group.count === 1 ? rotatePoint(group.anchorOffset, ship.heading) : [0, 0];
     const startAngle = ship.heading + group.minArc;
     const endAngle = ship.heading + group.maxArc;
 
@@ -1504,9 +1516,7 @@ function drawGroupedTurretRangeZones(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const midAngle = useSector
-      ? (startAngle + endAngle) * 0.5
-      : ship.heading + meta.labelAngle;
+    const midAngle = useSector ? (startAngle + endAngle) * 0.5 : ship.heading + meta.labelAngle;
     const labelDist = Math.max(40, group.range - 22);
     ctx.translate(Math.cos(midAngle) * labelDist, Math.sin(midAngle) * labelDist);
     ctx.scale(1, 1 / verticalScale);

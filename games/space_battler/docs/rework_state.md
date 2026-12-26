@@ -6,6 +6,11 @@ Branch: `feat/space-battler-rework-p1` · HEAD: `0a2eee4`
 
 - **`9ca814a` — Asteroids, orbital station, and combat VFX:** 9 irregular non-circular asteroid variants + concave polygon collision (`asteroidModels.ts`, `battleMaps.ts`), concept-faithful `drawOrbitalStation`, fixed Human Giant detached cyan engine circles + dynamic giant plumes, pre-baked radiation tile (`tacticalOverlays.ts`), zero-`shadowBlur` `havenRenderer.ts`, Fresnel/dual-ripple shield impacts + `Map` lookup (`effectsRenderer.ts`).
 - **`0a2eee4` — Turrets, projectile scale, 24× zoom, and strike balance:** `MAX_CAMERA_ZOOM` `8.0 → 24.0`, sleek brutalist/obsidian-crimson turrets on all non-small ships (skipped oversized blobs on `mosquito`/`torpedo_bomber`), ~10× smaller mosquito plasma with screen-space min floor & full projectile scale hierarchy (`projectileRenderer.ts`, `glowSprites.ts`), non-Giant balance tuning (`BOMBER_TORPEDO`, `mixed_strike` `90+12`; Human Giant `6/10`, Alien Giant `6/10`, `0` timeouts).
+- **Corvette / Gunship class + sleek small-craft engine trails (pending commit):**
+  - Added `corvette` hull class (`corvetteHull.ts`, `docs/assets/concepts/corvettes_sheet.jpg`, `reworkProfiles.ts`): Human Escort Gunship (`32u`, `900/1200/1800`, `Escort Autocannon` + 2× `Escort Flak PD`) and Alien Strike Corvette (`30u`, `1100/1050/1650`, `Strike Pulse Cannon` + 2× `Wing Pulse PD`), both `cost: 750`.
+  - Added 4 presets (`reworkPresets.ts`): `corvette_vs_corvette`, `corvettes_vs_80_mosquitoes`, `corvettes_vs_16_bombers`, `giant_escort_vs_mixed_strike`.
+  - Replaced discrete circular `engineParticles` dots behind Mosquitoes/Bombers with sleek tapered engine trails (`effects.ts`, `effectsRenderer.ts`).
+  - Open balance follow-ups: `corvettes_vs_80_mosquitoes` slow mop-up (~227s); `giant_escort_vs_mixed_strike` strong 5/0 escort wall vs `130M+28B`.
 
 ## Completed (Phase 1 Vertical Slice + Polish)
 
@@ -75,7 +80,7 @@ Reproduce via the single unified CLI: `npm run bench:rework` (stress bench: `npm
 ## Known Gaps / Tech Debt
 
 - Hardcoded `110 DPS` laser PD branch in `shipWeaponSystem.ts` still exists (worked around via `projectileSpeed: 2200` on `ALIEN_LASER_PD`).
-- Discrete circular `engineParticles` dots behind Mosquitoes (`frontend/src/canvas/effects.ts:1049–1070`).
+- ~~Discrete circular `engineParticles` dots behind Mosquitoes (`frontend/src/canvas/effects.ts:1049–1070`).~~ **Resolved** (replaced with sleek tapered trails in `effects.ts` / `effectsRenderer.ts`).
 - 16 pre-existing React warnings in `oxlint` (`0` errors).
 
 ## Next Decision

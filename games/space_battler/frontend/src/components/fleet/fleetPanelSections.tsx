@@ -6,11 +6,7 @@ import { REWORK_PRESETS, type ReworkPresetId } from "../../engine/reworkPresets"
 import { HULL_PROFILES } from "../../engine/shipProfiles";
 import type { HullClass } from "../../types/combat";
 import { ShipPreview } from "../FleetPreviews";
-import {
-  calculateMaxAffordable,
-  GROUP_THEMES,
-  HULL_SPECS,
-} from "./fleetBuilderHelpers";
+import { calculateMaxAffordable, GROUP_THEMES, HULL_SPECS } from "./fleetBuilderHelpers";
 import { RosterCountInput } from "./RosterCountInput";
 import { ShipSilhouette } from "./ShipSilhouette";
 
@@ -75,13 +71,20 @@ export function renderHullCatalogCard({
           title={`${spec.desc} Size: ${HULL_PROFILES[hull].size}u`}
           className={`w-24 sm:w-28 self-stretch rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0 cursor-pointer ${redTeam ? "text-red-400" : "text-cyan-400"}`}
         >
-          <ShipSilhouette hullClass={hull} team={previewTeam} className="w-16 h-16 sm:w-20 sm:h-20" />
+          <ShipSilhouette
+            hullClass={hull}
+            team={previewTeam}
+            className="w-16 h-16 sm:w-20 sm:h-20"
+          />
         </button>
 
         <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="font-semibold text-sm text-zinc-100 select-all truncate" title={spec.name}>
+              <div
+                className="font-semibold text-sm text-zinc-100 select-all truncate"
+                title={spec.name}
+              >
                 {spec.name}
               </div>
               <span
@@ -526,7 +529,8 @@ export function renderReworkShipsSummary() {
               <Shield className="w-5 h-5 text-cyan-400" /> Phase 1 Rework Ships
             </h2>
             <p className="text-xs text-zinc-400">
-              Legacy hull classes are hidden during Phase 1 testing. Pick a preset matchup below to launch.
+              Legacy hull classes are hidden during Phase 1 testing. Pick a preset matchup below to
+              launch.
             </p>
           </div>
           <span className="text-[11px] font-mono uppercase tracking-wider px-2 py-1 rounded-md border border-cyan-500/30 bg-cyan-950/30 text-cyan-300 shrink-0">
@@ -613,6 +617,10 @@ export function renderFleetBuilderFooter({
     alien_vs_200_mosquitoes: "Alien Giant vs 200 Mosquitoes (7000u)",
     alien_vs_20_bombers: "Alien Giant vs 20 Torpedo Bombers (7000u)",
     alien_vs_mixed_strike: "Alien Giant vs Mixed Strike (28 Bombers + 150 Mosquitoes)",
+    corvette_vs_corvette: "6 Human Corvettes vs 6 Alien Corvettes",
+    corvettes_vs_80_mosquitoes: "4 Human Corvettes vs 80 Alien Mosquitoes",
+    corvettes_vs_16_bombers: "4 Human Corvettes vs 16 Alien Torpedo Bombers",
+    giant_escort_vs_mixed_strike: "Giant + 3 Corvettes vs Mixed Strike (18B + 110M)",
     mosquito_vs_mosquito: "50 Mosquitoes vs 50 Mosquitoes (7000u)",
     mosquito_warp_waves: "300v300 Mosquito Warp Waves (+4x100/side, 1400 total)",
     bomber_vs_bomber: "20 Torpedo Bombers vs 20 Torpedo Bombers (7000u)",
@@ -620,7 +628,8 @@ export function renderFleetBuilderFooter({
     fleet_vs_fleet: "Fleet vs Fleet (Human Giant + 50M + 14B vs Alien Giant + 50M + 14B)",
   };
   const selectedRework = REWORK_PRESETS.find((id) => `rework:${id}` === enemyPresetId);
-  const canStart = Boolean(selectedRework) || (blueSlotsCount > 0 && redSlotsCount > 0 && !isOverBudget);
+  const canStart =
+    Boolean(selectedRework) || (blueSlotsCount > 0 && redSlotsCount > 0 && !isOverBudget);
 
   return (
     <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 shrink-0 select-text">

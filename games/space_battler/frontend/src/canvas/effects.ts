@@ -133,9 +133,35 @@ const ALIEN_GIANT_NOZZLES: readonly Vector2[] = [
   [-0.798, 0.145],
 ];
 
+const HUMAN_MOSQUITO_NOZZLES: readonly Vector2[] = [
+  [-0.9, -0.145],
+  [-0.9, 0.145],
+];
+
+const ALIEN_MOSQUITO_NOZZLES: readonly Vector2[] = [
+  [-0.89, -0.145],
+  [-0.89, 0.145],
+];
+
+const HUMAN_BOMBER_NOZZLES: readonly Vector2[] = [
+  [-0.88, -0.27],
+  [-0.88, 0.27],
+];
+
+const ALIEN_BOMBER_NOZZLES: readonly Vector2[] = [
+  [-0.84, -0.27],
+  [-0.84, 0.27],
+];
+
 export function engineNozzles(ship: ShipState): readonly Vector2[] {
   if (ship.hullModel === "human_obereg_giant") return HUMAN_GIANT_NOZZLES;
   if (ship.hullModel === "alien_monolith_giant") return ALIEN_GIANT_NOZZLES;
+  if (ship.hullModel === "mosquito") {
+    return ship.team === 0 ? HUMAN_MOSQUITO_NOZZLES : ALIEN_MOSQUITO_NOZZLES;
+  }
+  if (ship.hullModel === "torpedo_bomber") {
+    return ship.team === 0 ? HUMAN_BOMBER_NOZZLES : ALIEN_BOMBER_NOZZLES;
+  }
   const entry = NOZZLE_TABLE[ship.hullClass];
   return ship.team === 0 ? entry.blue : entry.red;
 }
@@ -194,6 +220,8 @@ export interface ParticleEffect {
   radius: number;
   remainingDuration: number;
   maxDuration: number;
+  /** Optional world-space streak length for velocity-aligned exhaust trails (0 = circle). */
+  streakLength?: number;
 }
 
 export interface WarpGateEffect {
@@ -306,6 +334,7 @@ export class VisualEffectsManager {
     radius: number,
     remainingDuration: number,
     maxDuration: number,
+    streakLength = 0,
   ): ParticleEffect {
     const recycled = this.particlePool.pop();
     if (recycled) {
@@ -317,6 +346,7 @@ export class VisualEffectsManager {
       recycled.radius = radius;
       recycled.remainingDuration = remainingDuration;
       recycled.maxDuration = maxDuration;
+      recycled.streakLength = streakLength;
       return recycled;
     }
     return {
@@ -326,6 +356,7 @@ export class VisualEffectsManager {
       radius,
       remainingDuration,
       maxDuration,
+      streakLength,
     };
   }
 
@@ -1046,14 +1077,39 @@ export class VisualEffectsManager {
         }
         continue;
       }
-      const exhaustRadius = Math.max(1, ship.size * 0.045) * (0.7 + speed * 0.3);
-      const spawnChance = Math.min(1, dt * (8 + 20 * speed));
+      const isMosquito = ship.hullModel === "mosquito";
+      const isBomber = ship.hullModel === "torpedo_bomber";
+      const isSmallFast = isMosquito || isBomber || ship.hullClass === "strike_craft";
+      const exhaustRadius = isMosquito
+        ? ship.size * (0.042 + speed * 0.016)
+        : isBomber
+          ? ship.size * (0.046 + speed * 0.018)
+          : Math.max(0.28, ship.size * 0.045) * (0.7 + speed * 0.3);
+      const trailOuterColor = isBomber && ship.team === 1 ? "#22d3ee" : exhaustColor;
+      const trailCoreColor = isBomber && ship.team === 1 ? "#dcfbff" : coreColor;
+      const spawnChance = isSmallFast
+        ? Math.min(1, dt * (28 + 42 * speed))
+        : Math.min(1, dt * (14 + 28 * speed));
+      if (Math.random() >= spawnChance) continue;
+      const worldSpeed = Math.hypot(ship.velocity[0], ship.velocity[1]);
+      const exhaustSpeed = isMosquito
+        ? 45 + speed * 58
+        : isBomber
+          ? 38 + speed * 44
+          : 18 + speed * 38;
+      // Continuous tapered streak length scaled to ship size and speed so fast craft never dot.
+      const baseStreakLength = Math.max(
+        exhaustRadius * 3.8,
+        ship.size * (0.45 + speed * 0.55) + worldSpeed * (isSmallFast ? 0.014 : 0.01),
+      );
+      const lifetime = isMosquito
+        ? 0.13 + Math.random() * 0.05
+        : isBomber
+          ? 0.18 + Math.random() * 0.07
+          : 0.22 + Math.random() * 0.12;
       for (let j = 0; j < nozzles.length; j++) {
         if (this.engineParticles.length >= 600) break;
-        if (Math.random() >= spawnChance) continue;
         const [x, y] = nozzles[j];
-        const lifetime = 0.25 + Math.random() * 0.15;
-        const exhaustSpeed = 15 + speed * 35;
         const spawnX = ship.pos[0] + (x * cos - y * sin) * ship.size;
         const spawnY = ship.pos[1] + (x * sin + y * cos) * ship.size;
         this.engineParticles.push(
@@ -1062,24 +1118,26 @@ export class VisualEffectsManager {
             spawnY,
             ship.velocity[0] - cos * exhaustSpeed,
             ship.velocity[1] - sin * exhaustSpeed,
-            exhaustColor,
+            trailOuterColor,
             exhaustRadius,
             lifetime,
             lifetime,
+            baseStreakLength,
           ),
         );
-        if (speed > 0.65 && this.engineParticles.length < 560 && Math.random() < 0.35) {
-          const coreLife = lifetime * 0.45;
+        if (speed > 0.55 && this.engineParticles.length < 560) {
+          const coreLife = lifetime * 0.5;
           this.engineParticles.push(
             this.allocParticle(
               spawnX,
               spawnY,
               ship.velocity[0] - cos * exhaustSpeed * 0.5,
               ship.velocity[1] - sin * exhaustSpeed * 0.5,
-              coreColor,
+              trailCoreColor,
               exhaustRadius * 0.48,
               coreLife,
               coreLife,
+              baseStreakLength * 0.72,
             ),
           );
         }

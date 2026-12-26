@@ -2,6 +2,7 @@ import type { ShipState } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
 import {
   createAlienNoseSniperGiant,
+  createCorvette,
   createHumanBroadsideGiant,
   createMosquito,
   createTorpedoBomber,
@@ -17,6 +18,10 @@ export const REWORK_PRESETS = [
   "alien_vs_200_mosquitoes",
   "alien_vs_20_bombers",
   "alien_vs_mixed_strike",
+  "corvette_vs_corvette",
+  "corvettes_vs_80_mosquitoes",
+  "corvettes_vs_16_bombers",
+  "giant_escort_vs_mixed_strike",
   "mosquito_vs_mosquito",
   "mosquito_warp_waves",
   "bomber_vs_bomber",
@@ -397,6 +402,47 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
     case "alien_vs_mixed_strike": {
       const ships: ShipState[] = [createAlienNoseSniperGiant(0, [0, 0], 0, "alien_giant_0")];
       spawnMixedStrike(ships, 1, 90, 12, rng);
+      return ships;
+    }
+
+    case "corvette_vs_corvette": {
+      const ships: ShipState[] = [];
+      spawnMirroredGrid(ships, 6, 2, 1100, 180, 220, 20, rng, (team, pos, heading, i) =>
+        createCorvette(team, pos, heading, `corvette_${team}_${i}`),
+      );
+      return ships;
+    }
+
+    case "corvettes_vs_80_mosquitoes": {
+      const ships: ShipState[] = [
+        createCorvette(0, [0, -240], 0, "corvette_0_0"),
+        createCorvette(0, [220, 0], 0, "corvette_0_1"),
+        createCorvette(0, [0, 240], 0, "corvette_0_2"),
+        createCorvette(0, [-220, 0], Math.PI, "corvette_0_3"),
+      ];
+      spawnMosquitoRings(ships, 1, 80, [18, 28, 34], 0.08, rng);
+      return ships;
+    }
+
+    case "corvettes_vs_16_bombers": {
+      const ships: ShipState[] = [
+        createCorvette(0, [-1400, -330], 0, "corvette_0_0"),
+        createCorvette(0, [-1400, -110], 0, "corvette_0_1"),
+        createCorvette(0, [-1400, 110], 0, "corvette_0_2"),
+        createCorvette(0, [-1400, 330], 0, "corvette_0_3"),
+      ];
+      spawnBomberArc(ships, 1, 16, -1400, rng);
+      return ships;
+    }
+
+    case "giant_escort_vs_mixed_strike": {
+      const ships: ShipState[] = [
+        createHumanBroadsideGiant(0, [0, 0], 0, "human_giant_0"),
+        createCorvette(0, [560, 0], 0, "corvette_0_0"),
+        createCorvette(0, [-320, -480], -Math.PI / 2, "corvette_0_1"),
+        createCorvette(0, [-320, 480], Math.PI / 2, "corvette_0_2"),
+      ];
+      spawnMixedStrike(ships, 1, 130, 28, rng);
       return ships;
     }
 

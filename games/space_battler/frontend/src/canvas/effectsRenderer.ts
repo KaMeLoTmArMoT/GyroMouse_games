@@ -160,6 +160,77 @@ function renderParticleBatch(
   batchBuckets.clear();
 }
 
+function renderEngineParticleBatch(
+  ctx: CanvasRenderingContext2D,
+  particles: readonly ParticleEffect[],
+  viewport: Viewport,
+): void {
+  if (particles.length === 0) return;
+
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    const cullR = p.streakLength ? Math.max(p.radius, p.streakLength) + 2 : p.radius;
+    if (!discVisible(viewport, p.pos, cullR)) continue;
+    const bucket = Math.max(
+      1,
+      Math.min(ALPHA_BUCKETS, Math.round((p.remainingDuration / p.maxDuration) * ALPHA_BUCKETS)),
+    );
+    const key = `${p.color}|${bucket}`;
+    let list = batchBuckets.get(key);
+    if (!list) {
+      list = batchBucketPool.pop() ?? [];
+      batchBuckets.set(key, list);
+    }
+    list.push(p);
+  }
+
+  if (batchBuckets.size === 0) return;
+  ctx.save();
+  for (const [key, list] of batchBuckets) {
+    const sep = key.lastIndexOf("|");
+    const color = key.slice(0, sep);
+    const bucket = Number(key.slice(sep + 1));
+    ctx.globalAlpha = bucket / ALPHA_BUCKETS;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      const streak = p.streakLength ?? 0;
+      if (streak > 0) {
+        const vx = p.velocity[0];
+        const vy = p.velocity[1];
+        const speed = Math.hypot(vx, vy);
+        if (speed > 1) {
+          const inv = 1 / speed;
+          const ux = vx * inv;
+          const uy = vy * inv;
+          const nx = -uy;
+          const ny = ux;
+          const life = Math.max(0.08, p.remainingDuration / p.maxDuration);
+          const w = p.radius * (0.35 + 0.65 * life);
+          const head = w * 0.9;
+          const tail = streak * (0.35 + 0.65 * life);
+          const px = p.pos[0];
+          const py = p.pos[1];
+          ctx.moveTo(px + ux * head, py + uy * head);
+          ctx.lineTo(px + nx * w, py + ny * w);
+          ctx.lineTo(px - ux * tail, py - uy * tail);
+          ctx.lineTo(px - nx * w, py - ny * w);
+          ctx.closePath();
+          continue;
+        }
+      }
+      ctx.moveTo(p.pos[0] + p.radius, p.pos[1]);
+      ctx.arc(p.pos[0], p.pos[1], p.radius, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    list.length = 0;
+    batchBucketPool.push(list);
+  }
+  ctx.restore();
+  batchBuckets.clear();
+}
+
 function renderSparkBatch(
   ctx: CanvasRenderingContext2D,
   sparks: readonly ParticleEffect[],
@@ -314,7 +385,7 @@ export function renderPreHullEffects(
     ctx.restore();
   }
 
-  renderParticleBatch(ctx, effects.engineParticles, viewport, 1);
+  renderEngineParticleBatch(ctx, effects.engineParticles, viewport);
 
   const viewerTeam = intelView === "blue" ? 0 : 1;
   const filterIntel = fogOfWarEnabled && intelView !== "god";
