@@ -60,9 +60,14 @@ Remove-Item scratch/cinematic_audio/the_chant_rekkt.wav
    - `games/space_battler/frontend/cinematic.html` (separate Vite entry `space_battler_cinematic`, not in main menu).
    - `src/cinematic/beatSyncPlugin.ts` (decoupled camera/shake/glow evaluator; zero sim dependencies).
    - `src/cinematic/cinematicMain.tsx` / `.ts` (renders real Giant hulls with audio dropdown & timeline cues).
-2. **Level 2 (Director Mode on top of real sim — "not a puppeteer, a good director")**:
-   - Feed `cinematic.html` from the real `giant_vs_giant` (`seed: 42`, `FIXED_STEP = 1/60`) simulation instead of placeholder motion/tracers.
-   - Apply light, temporary **cinematic nudges** on cue ticks rather than faking trajectories:
-     - **Buildup:** slightly slow time (`timeScale`) or hold/delay a big salvo just before the drop.
-     - **Drop:** briefly reset/align turret or railgun cooldowns for a synchronized broadside/spinal hit, plus subtle `shake` and glow pulse.
-     - **Breakdown:** ease camera wide or dip `timeScale` to let impacts breathe.
+2. **Level 2 (Director Mode on top of real sim — Implemented)**:
+   - `src/cinematic/directorMode.ts` — pure decoupled Director contract (`hold_heavy_salvo`, `release_salvo`, `reset_cooldowns`, `time_scale`, `camera_cue`), `evaluateDirector()`, and `GIANT_VS_GIANT_PUSH_UP_DIRECTOR` plan (buildup `1200–1379` holds salvo at `0.65×`, drop `1380–1382` resets cooldowns and releases salvo, finale `2160–2640` at `0.90×`).
+   - `src/cinematic/cinematicMain.ts` — wired to real `ClientCombatSimulation("empty_void", { intelEnabled: false })` + `assembleReworkPreset("giant_vs_giant", 42)` + `evaluateDirector()` + `evaluateBeatSync()` + parallax starfield + Director Mode toggle.
+   - **Verified `giant_vs_giant` (`seed: 42`) contact timeline:**
+     - Spawn distance: `4680 u` (`[-2340, 0]` vs `[2340, 0]`).
+     - `8.87 s`: Alien beam laser first hits Human shield (not in `sim.projectiles`).
+     - `~45 s`: Human shield hits `0`.
+     - `62.87 s`: first real projectiles (`firstProj`, Human broadside).
+     - `63.47 s`: first projectile hit on Alien shield; active exchange continues through `~95 s`.
+     - `SIM_PREROLL_SECONDS = 61` aligns demo `10 s` start just before first broadside, `23 s` drop with `~74 s` battle peak, and `44 s` finale with Alien shield collapse.
+   - **Next (optional):** render Alien beam laser in `cinematicMain.ts` (currently only `sim.projectiles` are drawn).

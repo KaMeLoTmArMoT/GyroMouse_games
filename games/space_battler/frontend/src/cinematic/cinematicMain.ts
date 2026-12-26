@@ -1,10 +1,27 @@
 import { drawAlienMonolithGiant } from "../canvas/alienGiantHull";
 import { drawHumanOberegGiant } from "../canvas/humanGiantHull";
+import { assembleReworkPreset } from "../engine/reworkPresets";
+import { ClientCombatSimulation } from "../engine/simulation";
 import {
   type CinematicTimeline,
   evaluateBeatSync,
   GIANT_VS_GIANT_PUSH_UP_DEMO,
 } from "./beatSyncPlugin";
+import { evaluateDirector, GIANT_VS_GIANT_PUSH_UP_DIRECTOR } from "./directorMode";
+
+const FIXED_STEP = 1 / 60;
+const SIM_PREROLL_SECONDS = 61; // Verified via probe: firstProj=62.87s, active broadside 63s-90s
+
+const STARS = Array.from({ length: 140 }, (_, i) => {
+  const s1 = Math.sin(i * 12.9898) * 43758.5453;
+  const s2 = Math.sin(i * 78.233) * 43758.5453;
+  const s3 = Math.sin(i * 39.425) * 43758.5453;
+  return {
+    x: (s1 - Math.floor(s1)) * 2 - 1,
+    y: (s2 - Math.floor(s2)) * 2 - 1,
+    depth: 0.25 + (s3 - Math.floor(s3)) * 0.75,
+  };
+});
 
 const AUDIO_PRESETS = [
   {
@@ -23,6 +40,18 @@ const AUDIO_PRESETS = [
 ];
 
 const CUE_COLORS = ["#38bdf8", "#f59e0b", "#fb7185", "#f43f5e", "#a78bfa"];
+
+function createDemoSim(seed: number): ClientCombatSimulation {
+  const sim = new ClientCombatSimulation("empty_void", { intelEnabled: false });
+  for (const ship of assembleReworkPreset("giant_vs_giant", seed)) {
+    sim.addShip(ship);
+  }
+  const prerollTicks = Math.round(SIM_PREROLL_SECONDS * 60);
+  for (let t = 0; t < prerollTicks; t++) {
+    sim.update(FIXED_STEP);
+  }
+  return sim;
+}
 
 function mountUI() {
   document.body.innerHTML = `
@@ -45,11 +74,12 @@ function mountUI() {
       button:hover, label.btn:hover { background: #1e2c46; }
       button.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; font-weight: 600; }
       input[type="file"] { display: none; }
+      .toggle { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #cbd5e1; cursor: pointer; }
       .meta { margin-left: auto; font-size: 12px; color: #94a3b8; display: flex; gap: 12px; font-variant-numeric: tabular-nums; }
       .stage { position: relative; flex: 1; min-height: 0; }
       canvas { display: block; width: 100%; height: 100%; }
       .hud {
-        position: absolute; top: 12px; left: 12px; background: rgba(12,18,32,0.78);
+        position: absolute; top: 12px; left: 12px; background: rgba(12,18,32,0.82);
         border: 1px solid rgba(56,189,248,0.25); border-radius: 8px; padding: 8px 12px;
         font-size: 12px; line-height: 1.45; pointer-events: none; backdrop-filter: blur(4px);
       }
@@ -66,15 +96,15 @@ function mountUI() {
       }
     </style>
     <header>
-      <h1>Space Battler — Cinematic Preview</h1>
+      <h1>Space Battler — Cinematic (Live Sim)</h1>
       <button id="playBtn" class="primary">Play</button>
       <button id="resetBtn">Reset</button>
       <select id="audioSelect"></select>
       <label class="btn">Custom WAV <input id="audioInput" type="file" accept="audio/*" /></label>
-      <span id="audioName" style="font-size:12px;color:#94a3b8;">Ready</span>
+      <label class="toggle"><input id="directorToggle" type="checkbox" checked /> Director Mode</label>
       <div class="meta">
         <span id="clockTxt">10.00s / 44.00s</span>
-        <span id="bpmTxt">161.5 BPM</span>
+        <span id="simTxt">tick 0 · 0 proj</span>
       </div>
     </header>
     <div class="stage">
@@ -82,13 +112,14 @@ function mountUI() {
       <div class="hud">
         <div>Cue: <span class="cue" id="cueName">approach_wide</span></div>
         <div class="sub" id="cueStats"></div>
+        <div class="sub" id="dirStats"></div>
       </div>
     </div>
     <footer>
       <div class="scrubber-wrap">
-        <span id="startLbl" style="font-size:11px;color:#94a3b8;width:36px;">10s</span>
+        <span style="font-size:11px;color:#94a3b8;width:36px;">10s</span>
         <input id="scrubber" type="range" min="0" max="34" step="0.02" value="0" />
-        <span id="endLbl" style="font-size:11px;color:#94a3b8;width:36px;text-align:right;">44s</span>
+        <span style="font-size:11px;color:#94a3b8;width:36px;text-align:right;">44s</span>
       </div>
       <div class="cues-bar" id="cuesBar"></div>
     </footer>
@@ -96,24 +127,42 @@ function mountUI() {
   `;
 }
 
-function drawShield(ctx: CanvasRenderingContext2D, radius: number, isAlien: boolean, glow: number) {
+function drawShield(ctx: CanvasRenderingContext2D, radius: number, ratio: number, isAlien: boolean, glow: number) {
+  if (ratio <= 0.01) return;
+  const alpha = (0.12 + glow * 0.22) * Math.min(1, ratio + 0.25);
   const grad = ctx.createRadialGradient(0, 0, radius * 0.55, 0, 0, radius);
   grad.addColorStop(0, "rgba(0,0,0,0)");
-  grad.addColorStop(
-    1,
-    isAlien
-      ? `rgba(251,113,133,${0.14 + glow * 0.28})`
-      : `rgba(56,189,248,${0.14 + glow * 0.28})`,
-  );
+  grad.addColorStop(1, isAlien ? `rgba(251,113,133,${alpha})` : `rgba(56,189,248,${alpha})`);
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(0, 0, radius, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = isAlien
-    ? `rgba(251,113,133,${0.32 + glow * 0.4})`
-    : `rgba(56,189,248,${0.32 + glow * 0.4})`;
+    ? `rgba(251,113,133,${(0.28 + glow * 0.35) * ratio})`
+    : `rgba(56,189,248,${(0.28 + glow * 0.35) * ratio})`;
   ctx.lineWidth = 3;
   ctx.stroke();
+}
+
+function applyDirectorToSim(
+  sim: ClientCombatSimulation,
+  reset0: boolean,
+  reset1: boolean,
+  hold0: boolean,
+  hold1: boolean,
+) {
+  if (!reset0 && !reset1 && !hold0 && !hold1) return;
+  for (const ship of sim.ships) {
+    if (!ship.isAlive) continue;
+    const isTeam0 = ship.team === 0;
+    const shouldReset = isTeam0 ? reset0 : reset1;
+    const shouldHold = isTeam0 ? hold0 : hold1;
+    if (!shouldReset && !shouldHold) continue;
+    for (const turret of ship.turrets) {
+      if (shouldReset) turret.cooldownTimer = 0;
+      else if (shouldHold && turret.cooldownTimer < 0.15) turret.cooldownTimer = 0.15;
+    }
+  }
 }
 
 function startPlayer(timeline: CinematicTimeline) {
@@ -127,18 +176,18 @@ function startPlayer(timeline: CinematicTimeline) {
   const resetBtn = document.getElementById("resetBtn") as HTMLButtonElement;
   const audioSelect = document.getElementById("audioSelect") as HTMLSelectElement;
   const audioInput = document.getElementById("audioInput") as HTMLInputElement;
-  const audioName = document.getElementById("audioName") as HTMLSpanElement;
+  const directorToggle = document.getElementById("directorToggle") as HTMLInputElement;
   const audioEl = document.getElementById("audioEl") as HTMLAudioElement;
   const scrubber = document.getElementById("scrubber") as HTMLInputElement;
   const clockTxt = document.getElementById("clockTxt") as HTMLSpanElement;
-  const bpmTxt = document.getElementById("bpmTxt") as HTMLSpanElement;
+  const simTxt = document.getElementById("simTxt") as HTMLSpanElement;
   const cueName = document.getElementById("cueName") as HTMLSpanElement;
   const cueStats = document.getElementById("cueStats") as HTMLDivElement;
+  const dirStats = document.getElementById("dirStats") as HTMLDivElement;
   const cuesBar = document.getElementById("cuesBar") as HTMLDivElement;
 
   const duration = timeline.windowEndSec - timeline.windowStartSec;
   scrubber.max = String(duration);
-  bpmTxt.textContent = `${timeline.bpm} BPM`;
 
   for (const preset of AUDIO_PRESETS) {
     const opt = document.createElement("option");
@@ -147,36 +196,58 @@ function startPlayer(timeline: CinematicTimeline) {
     audioSelect.appendChild(opt);
   }
 
+  let sim = createDemoSim(timeline.seed);
   let hasAudio = false;
   let playing = false;
   let localTime = 0;
   let lastTs = 0;
-  const cam = { x: 0, y: 0, zoom: 0.28 };
+  let accumulator = 0;
+  const cam = { x: 0, y: 0, zoom: 0.22 };
 
-  const applyAudio = (src: string, label: string) => {
+  const applyAudio = (src: string) => {
     if (!src) {
       audioEl.pause();
       audioEl.removeAttribute("src");
       hasAudio = false;
-      audioName.textContent = "Visual clock only";
       return;
     }
     audioEl.src = src;
     audioEl.currentTime = localTime;
     hasAudio = true;
-    audioName.textContent = label;
   };
 
   audioSelect.onchange = () => {
-    applyAudio(audioSelect.value, audioSelect.options[audioSelect.selectedIndex].text);
+    applyAudio(audioSelect.value);
     if (playing && hasAudio) audioEl.play().catch(() => {});
   };
-  applyAudio(AUDIO_PRESETS[0].src, AUDIO_PRESETS[0].label);
+  applyAudio(AUDIO_PRESETS[0].src);
+
+  const resetSimTo = (sec: number) => {
+    sim = createDemoSim(timeline.seed);
+    accumulator = 0;
+    const targetTicks = Math.max(0, Math.round(sec * 60));
+    for (let t = 0; t < targetTicks; t++) {
+      const dir = evaluateDirector(
+        GIANT_VS_GIANT_PUSH_UP_DIRECTOR,
+        Math.round(timeline.windowStartSec * 60) + sim.tickCount,
+        directorToggle.checked,
+      );
+      applyDirectorToSim(
+        sim,
+        dir.resetCooldownTeam0,
+        dir.resetCooldownTeam1,
+        dir.holdHeavySalvoTeam0,
+        dir.holdHeavySalvoTeam1,
+      );
+      sim.update(FIXED_STEP);
+    }
+  };
 
   const seek = (sec: number) => {
     localTime = Math.max(0, Math.min(duration, sec));
     scrubber.value = localTime.toFixed(2);
     if (hasAudio) audioEl.currentTime = localTime;
+    resetSimTo(localTime);
   };
 
   timeline.cues.forEach((cue, i) => {
@@ -208,7 +279,7 @@ function startPlayer(timeline: CinematicTimeline) {
   audioInput.onchange = () => {
     const file = audioInput.files?.[0];
     if (!file) return;
-    applyAudio(URL.createObjectURL(file), file.name);
+    applyAudio(URL.createObjectURL(file));
   };
   audioEl.onended = () => {
     playing = false;
@@ -230,6 +301,15 @@ function startPlayer(timeline: CinematicTimeline) {
     const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0;
     lastTs = ts;
 
+    const trackSec = timeline.windowStartSec + localTime;
+    const trackTick = Math.round(trackSec * 60);
+    const dir = evaluateDirector(
+      GIANT_VS_GIANT_PUSH_UP_DIRECTOR,
+      trackTick,
+      directorToggle.checked,
+    );
+    const fx = evaluateBeatSync(timeline, trackSec, true);
+
     if (playing) {
       if (hasAudio && !audioEl.paused) {
         localTime = Math.min(duration, audioEl.currentTime);
@@ -242,27 +322,67 @@ function startPlayer(timeline: CinematicTimeline) {
         }
       }
       scrubber.value = localTime.toFixed(2);
+
+      accumulator += dt * dir.timeScale;
+      let steps = 0;
+      while (accumulator >= FIXED_STEP && steps < 4) {
+        const stepDir = evaluateDirector(
+          GIANT_VS_GIANT_PUSH_UP_DIRECTOR,
+          Math.round(timeline.windowStartSec * 60) + sim.tickCount,
+          directorToggle.checked,
+        );
+        applyDirectorToSim(
+          sim,
+          stepDir.resetCooldownTeam0,
+          stepDir.resetCooldownTeam1,
+          stepDir.holdHeavySalvoTeam0,
+          stepDir.holdHeavySalvoTeam1,
+        );
+        sim.update(FIXED_STEP);
+        accumulator -= FIXED_STEP;
+        steps++;
+      }
     }
 
-    const trackSec = timeline.windowStartSec + localTime;
-    const fx = evaluateBeatSync(timeline, trackSec, true);
-
-    const progress = localTime / duration;
-    const sep = 1900 - progress * 650;
-    const t0x = -sep * 0.5;
-    const t1x = sep * 0.5;
+    const t0 = sim.ships.find((s) => s.team === 0);
+    const t1 = sim.ships.find((s) => s.team === 1);
 
     let tx = 0;
+    let ty = 0;
     if (fx.camera.mode === "focus_ship") {
-      tx = (fx.camera.target === "team1_flagship" ? t1x : t0x) + fx.camera.offsetX;
+      const target = fx.camera.target === "team1_flagship" ? t1 : t0;
+      if (target) {
+        tx = target.pos[0] + fx.camera.offsetX;
+        ty = target.pos[1] + fx.camera.offsetY;
+      }
+    } else if (t0 && t1) {
+      tx = (t0.pos[0] + t1.pos[0]) * 0.5;
+      ty = (t0.pos[1] + t1.pos[1]) * 0.5;
     }
+
     const damp = 1 - Math.exp(-dt * 2.2);
     cam.x += (tx - cam.x) * damp;
+    cam.y += (ty - cam.y) * damp;
     cam.zoom += (fx.camera.zoom - cam.zoom) * damp;
 
     const r = canvas.getBoundingClientRect();
     ctx.fillStyle = "#05080f";
     ctx.fillRect(0, 0, r.width, r.height);
+
+    // Parallax starfield / speed illusion tied to camera motion and track time
+    const starDriftX = cam.x * 0.12 + localTime * 18;
+    const starDriftY = cam.y * 0.12;
+    for (const star of STARS) {
+      const sx =
+        ((((star.x * 0.5 + 0.5) * r.width - starDriftX * star.depth) % r.width) + r.width) %
+        r.width;
+      const sy =
+        ((((star.y * 0.5 + 0.5) * r.height - starDriftY * star.depth) % r.height) + r.height) %
+        r.height;
+      const alpha = 0.18 + star.depth * 0.45 + fx.beatFlash * 0.18;
+      ctx.fillStyle = `rgba(186,230,253,${alpha})`;
+      ctx.fillRect(sx, sy, 1 + star.depth * 1.4, 1 + star.depth * 1.4);
+    }
 
     if (fx.dropFlash > 0) {
       ctx.fillStyle = `rgba(251,113,133,${fx.dropFlash})`;
@@ -277,65 +397,63 @@ function startPlayer(timeline: CinematicTimeline) {
     // Tactical grid
     ctx.strokeStyle = "rgba(30,41,59,0.45)";
     ctx.lineWidth = 4;
-    for (let gx = -3000; gx <= 3000; gx += 500) {
+    for (let gx = -5000; gx <= 5000; gx += 500) {
       ctx.beginPath();
-      ctx.moveTo(gx, -2000);
-      ctx.lineTo(gx, 2000);
+      ctx.moveTo(gx, -3500);
+      ctx.lineTo(gx, 3500);
       ctx.stroke();
     }
-    for (let gy = -2000; gy <= 2000; gy += 500) {
+    for (let gy = -3500; gy <= 3500; gy += 500) {
       ctx.beginPath();
-      ctx.moveTo(-3000, gy);
-      ctx.lineTo(3000, gy);
+      ctx.moveTo(-5000, gy);
+      ctx.lineTo(5000, gy);
       ctx.stroke();
     }
 
-    // Stylized salvo exchange starting in buildup
-    if (trackSec >= 20) {
-      const shots = trackSec >= timeline.dropSec ? 7 : 2;
-      for (let i = 0; i < shots; i++) {
-        const p = (localTime * fx.timeScale * (1.2 + i * 0.13)) % 1;
-        const x0 = t0x + 260 + (t1x - t0x - 520) * p;
-        const y0 = (i - (shots - 1) / 2) * 34;
-        ctx.strokeStyle = `rgba(56,189,248,${0.4 + fx.beatFlash * 0.45})`;
-        ctx.lineWidth = 7;
-        ctx.beginPath();
-        ctx.moveTo(x0 - 110, y0);
-        ctx.lineTo(x0, y0);
-        ctx.stroke();
+    // Real simulation projectiles
+    for (const p of sim.projectiles) {
+      const isAlien = p.ownerTeam === 1;
+      const vx = p.velocity[0];
+      const vy = p.velocity[1];
+      const len = Math.max(18, Math.hypot(vx, vy) * 0.035);
+      const ang = Math.atan2(vy, vx);
+      ctx.save();
+      ctx.translate(p.pos[0], p.pos[1]);
+      ctx.rotate(ang);
+      ctx.strokeStyle = isAlien ? "#fb7185" : "#38bdf8";
+      ctx.lineWidth = p.weaponType === "missile" ? 8 : 5;
+      ctx.beginPath();
+      ctx.moveTo(-len, 0);
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
 
-        if (trackSec >= timeline.dropSec) {
-          const x1 = t1x - 260 - (t1x - t0x - 520) * ((p + 0.4) % 1);
-          ctx.strokeStyle = `rgba(251,113,133,${0.4 + fx.beatFlash * 0.45})`;
-          ctx.lineWidth = 9;
-          ctx.beginPath();
-          ctx.moveTo(x1 + 120, y0 * 0.7);
-          ctx.lineTo(x1, y0 * 0.7);
-          ctx.stroke();
-        }
+    // Real simulation ships
+    for (const ship of sim.ships) {
+      if (!ship.isAlive) continue;
+      const isAlien = ship.team === 1;
+      const shieldRatio = ship.shieldMax > 0 ? ship.shieldCurrent / ship.shieldMax : 0;
+      ctx.save();
+      ctx.translate(ship.pos[0], ship.pos[1]);
+      ctx.rotate(ship.heading);
+      drawShield(ctx, ship.size * 0.78, shieldRatio, isAlien, fx.glowPulse);
+      if (isAlien) {
+        drawAlienMonolithGiant(ctx, ship.size * 1.1, "#27272a", "#0f172a", "#fb7185");
+      } else {
+        drawHumanOberegGiant(ctx, ship.size * 1.1, "#4b5563", "#1e293b", "#38bdf8");
       }
+      ctx.restore();
     }
-
-    // Real Human Obereg Giant (T0)
-    ctx.save();
-    ctx.translate(t0x, 0);
-    drawShield(ctx, 320, false, fx.glowPulse);
-    drawHumanOberegGiant(ctx, 440, "#4b5563", "#1e293b", "#38bdf8");
-    ctx.restore();
-
-    // Real Alien Monolith Giant (T1)
-    ctx.save();
-    ctx.translate(t1x, 0);
-    ctx.rotate(Math.PI);
-    drawShield(ctx, 320, true, fx.glowPulse);
-    drawAlienMonolithGiant(ctx, 440, "#27272a", "#0f172a", "#fb7185");
-    ctx.restore();
 
     ctx.restore();
 
     clockTxt.textContent = `${trackSec.toFixed(2)}s / ${timeline.windowEndSec.toFixed(2)}s`;
+    simTxt.textContent = `tick ${sim.tickCount} · ${sim.projectiles.length} proj`;
     cueName.textContent = fx.cueId;
-    cueStats.textContent = `zoom ${cam.zoom.toFixed(2)} · timeScale ${fx.timeScale.toFixed(2)}x · glow ${fx.glowPulse.toFixed(2)}`;
+    cueStats.textContent = `zoom ${cam.zoom.toFixed(2)} · timeScale ${dir.timeScale.toFixed(2)}x · glow ${fx.glowPulse.toFixed(2)}`;
+    dirStats.textContent =
+      dir.activeIds.length > 0 ? `Director: ${dir.activeIds.join(", ")}` : "Director: idle";
 
     requestAnimationFrame(render);
   };
