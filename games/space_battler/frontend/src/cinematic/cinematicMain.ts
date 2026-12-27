@@ -1,5 +1,8 @@
 import { drawAlienMonolithGiant } from "../canvas/alienGiantHull";
+import { VisualEffectsManager } from "../canvas/effects";
+import { renderPostHullEffects, renderPreHullEffects } from "../canvas/effectsRenderer";
 import { drawHumanOberegGiant } from "../canvas/humanGiantHull";
+import { renderTurret } from "../canvas/turretRenderer";
 import { assembleReworkPreset } from "../engine/reworkPresets";
 import { ClientCombatSimulation } from "../engine/simulation";
 import {
@@ -222,14 +225,17 @@ function startPlayer(timeline: CinematicTimeline) {
   };
   applyAudio(AUDIO_PRESETS[0].src);
 
+  let effects = new VisualEffectsManager();
   const resetSimTo = (sec: number) => {
     sim = createDemoSim(timeline.seed);
+    effects = new VisualEffectsManager();
     accumulator = 0;
     const targetTicks = Math.max(0, Math.round(sec * 60));
+    const windowStartTick = Math.round(timeline.windowStartSec * 60);
     for (let t = 0; t < targetTicks; t++) {
       const dir = evaluateDirector(
         GIANT_VS_GIANT_PUSH_UP_DIRECTOR,
-        Math.round(timeline.windowStartSec * 60) + sim.tickCount,
+        windowStartTick + t,
         directorToggle.checked,
       );
       applyDirectorToSim(
@@ -241,6 +247,7 @@ function startPlayer(timeline: CinematicTimeline) {
       );
       sim.update(FIXED_STEP);
     }
+    effects.syncBeams(sim.activeBeams);
   };
 
   const seek = (sec: number) => {
@@ -410,90 +417,45 @@ function startPlayer(timeline: CinematicTimeline) {
       ctx.stroke();
     }
 
-    // Real simulation beams (Alien Giant main laser, harmonic beams, etc.)
-    for (const beam of sim.activeBeams) {
-      const baseColor = beam.color ?? (beam.ownerTeam === 1 ? "#fb7185" : "#38bdf8");
-      const [x0, y0] = beam.from;
-      const [x1, y1] = beam.to;
-      ctx.save();
-      ctx.lineCap = "round";
-      ctx.globalCompositeOperation = "lighter";
-      ctx.strokeStyle = baseColor;
-      ctx.globalAlpha = 0.24 + fx.glowPulse * 0.14;
-      ctx.lineWidth = beam.harmonic ? 26 : 38;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-
-      ctx.globalAlpha = 0.72;
-      ctx.lineWidth = beam.harmonic ? 10 : 14;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-
-      ctx.strokeStyle = "#f8fafc";
-      ctx.globalAlpha = 0.92;
-      ctx.lineWidth = beam.harmonic ? 3 : 5;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-
-      // Muzzle & impact flares
-      for (const [fxX, fxY, rad] of [
-        [x0, y0, 26],
-        [x1, y1, 42 + fx.glowPulse * 18],
-      ] as const) {
-        const g = ctx.createRadialGradient(fxX, fxY, 0, fxX, fxY, rad);
-        g.addColorStop(0, "rgba(255,255,255,0.95)");
-        g.addColorStop(0.4, baseColor);
-        g.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = g;
-        ctx.globalAlpha = 0.85;
-        ctx.beginPath();
-        ctx.arc(fxX, fxY, rad, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
+    // Real pre-hull effects: projectiles, beams, flak bursts, explosions, trails
+    const halfW = r.width / (2 * Math.max(0.05, cam.zoom));
+    const halfH = r.height / (2 * Math.max(0.05, cam.zoom));
+    const viewport = {
+      minX: cam.x - halfW - 200,
+      maxX: cam.x + halfW + 200,
+      minY: cam.y - halfH - 200,
+      maxY: cam.y + halfH + 200,
+    };
+    effects.syncBeams(sim.activeBeams);
+    if (playing) {
+      effects.update(dt * dir.timeScale);
     }
+    renderPreHullEffects(ctx, effects, viewport, sim.projectiles, sim.timeElapsed, sim.ships);
 
-    // Real simulation projectiles
-    for (const p of sim.projectiles) {
-      const isAlien = p.ownerTeam === 1;
-      const vx = p.velocity[0];
-      const vy = p.velocity[1];
-      const len = Math.max(18, Math.hypot(vx, vy) * 0.035);
-      const ang = Math.atan2(vy, vx);
-      ctx.save();
-      ctx.translate(p.pos[0], p.pos[1]);
-      ctx.rotate(ang);
-      ctx.strokeStyle = isAlien ? "#fb7185" : "#38bdf8";
-      ctx.lineWidth = p.weaponType === "missile" ? 8 : 5;
-      ctx.beginPath();
-      ctx.moveTo(-len, 0);
-      ctx.lineTo(0, 0);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Real simulation ships
+    // Real simulation ships + real turrets with recoil & muzzle flashes
     for (const ship of sim.ships) {
       if (!ship.isAlive) continue;
       const isAlien = ship.team === 1;
+      const primaryColor = isAlien ? "#27272a" : "#4b5563";
       const shieldRatio = ship.shieldMax > 0 ? ship.shieldCurrent / ship.shieldMax : 0;
       ctx.save();
       ctx.translate(ship.pos[0], ship.pos[1]);
       ctx.rotate(ship.heading);
       drawShield(ctx, ship.size * 0.78, shieldRatio, isAlien, fx.glowPulse);
       if (isAlien) {
-        drawAlienMonolithGiant(ctx, ship.size * 1.1, "#27272a", "#0f172a", "#fb7185");
+        drawAlienMonolithGiant(ctx, ship.size * 1.1, primaryColor, "#0f172a", "#fb7185");
       } else {
-        drawHumanOberegGiant(ctx, ship.size * 1.1, "#4b5563", "#1e293b", "#38bdf8");
+        drawHumanOberegGiant(ctx, ship.size * 1.1, primaryColor, "#1e293b", "#38bdf8");
+      }
+      ctx.rotate(-ship.heading);
+      for (const turret of ship.turrets) {
+        renderTurret(ctx, ship, turret, primaryColor, undefined, sim.timeElapsed);
       }
       ctx.restore();
     }
+
+    // Real post-hull effects: shield impact ripples
+    renderPostHullEffects(ctx, effects, viewport, sim.ships, cam.zoom);
 
     ctx.restore();
 
