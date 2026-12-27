@@ -326,8 +326,8 @@ export function renderShipPreview(
     battlefield ? Math.max(4, Math.min(24, Math.ceil(projectedKeel * 2))) : 24,
   );
   if (battlefield && drawCachedHull(ctx, ship, cameraScale)) {
-    if (ship.hullClass === "tender") drawTenderLight(ctx, ship, time);
-    if (ship.hullClass === "carrier") drawCarrierRecessLights(ctx, ship, time);
+    if (!ship.hullModel && ship.hullClass === "tender") drawTenderLight(ctx, ship, time);
+    if (!ship.hullModel && ship.hullClass === "carrier") drawCarrierRecessLights(ctx, ship, time);
   } else {
     drawFactionHull(ctx, ship, isBlue, time);
     drawHullArmor(ctx, ship);

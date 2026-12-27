@@ -7,11 +7,13 @@ import {
 import { assembleReworkPreset, REWORK_PRESETS } from "../src/engine/reworkPresets";
 import {
   createAlienNoseSniperGiant,
+  createCarrier,
   createCorvette,
   createCruiser,
   createFrigate,
   createHumanBroadsideGiant,
   createMosquito,
+  createTender,
   createTorpedoBomber,
 } from "../src/engine/reworkProfiles";
 import { hullEllipseAxes, shieldEnvelopeRadius } from "../src/engine/shieldGeometry";
@@ -28,8 +30,12 @@ function buildAllReworkProfiles(): ShipState[] {
   return [
     createHumanBroadsideGiant(0, [0, 0], 0, "inv_human_giant"),
     createAlienNoseSniperGiant(1, [0, 0], 0, "inv_alien_giant"),
+    createCarrier(0, [0, 0], 0, "inv_human_carrier"),
+    createCarrier(1, [0, 0], 0, "inv_alien_carrier"),
     createCruiser(0, [0, 0], 0, "inv_human_cruiser"),
     createCruiser(1, [0, 0], 0, "inv_alien_cruiser"),
+    createTender(0, [0, 0], 0, "inv_human_tender"),
+    createTender(1, [0, 0], 0, "inv_alien_tender"),
     createCorvette(0, [0, 0], 0, "inv_human_corvette"),
     createCorvette(1, [0, 0], 0, "inv_alien_corvette"),
     createFrigate(0, [0, 0], 0, "inv_human_frigate"),
@@ -63,12 +69,25 @@ function maxWeaponRange(ship: ShipState, predicate: (w: WeaponDefinition) => boo
 }
 
 function countByRole(ships: readonly ShipState[]) {
-  const counts = { giant: 0, cruiser: 0, frigate: 0, corvette: 0, mosquito: 0, bomber: 0 };
+  const counts = {
+    giant: 0,
+    carrier: 0,
+    cruiser: 0,
+    tender: 0,
+    frigate: 0,
+    corvette: 0,
+    mosquito: 0,
+    bomber: 0,
+  };
   for (const s of ships) {
     if (s.hullModel === "human_obereg_giant" || s.hullModel === "alien_monolith_giant") {
       counts.giant++;
+    } else if (s.hullModel === "carrier") {
+      counts.carrier++;
     } else if (s.hullModel === "cruiser") {
       counts.cruiser++;
+    } else if (s.hullModel === "tender") {
+      counts.tender++;
     } else if (s.hullModel === "frigate") {
       counts.frigate++;
     } else if (s.hullModel === "corvette") {
@@ -83,20 +102,35 @@ function countByRole(ships: readonly ShipState[]) {
 }
 
 function parseLabelCounts(label: string) {
-  const counts = { giant: 0, cruiser: 0, frigate: 0, corvette: 0, mosquito: 0, bomber: 0 };
+  const counts = {
+    giant: 0,
+    carrier: 0,
+    cruiser: 0,
+    tender: 0,
+    frigate: 0,
+    corvette: 0,
+    mosquito: 0,
+    bomber: 0,
+  };
   const base = label.replace(/\s*\(.*?\)\s*/g, "");
   for (const part of base.split("+")) {
     const match = part
       .trim()
-      .match(/^(?:(\d+)\s*)?(Alien Giant|Alien|Giant|G|Cruis|Cr|Frig|F|Corvettes?|C|Mosq|Bomb)$/i);
+      .match(
+        /^(?:(\d+)\s*)?(Alien Giant|Alien|Giant|G|Carriers?|Cruis|Cr|Tenders?|Frig|F|Corvettes?|C|Mosq|Bomb)$/i,
+      );
     expect(match, `Unrecognized preset label token "${part.trim()}" in "${label}"`).not.toBeNull();
     if (!match) continue;
     const qty = match[1] ? Number(match[1]) : 1;
     const unit = match[2].toLowerCase();
     if (unit === "giant" || unit === "alien giant" || unit === "alien" || unit === "g") {
       counts.giant += qty;
+    } else if (unit === "carrier" || unit === "carriers") {
+      counts.carrier += qty;
     } else if (unit === "cruis" || unit === "cr") {
       counts.cruiser += qty;
+    } else if (unit === "tender" || unit === "tenders") {
+      counts.tender += qty;
     } else if (unit === "frig" || unit === "f") {
       counts.frigate += qty;
     } else if (unit === "corvette" || unit === "corvettes" || unit === "c") {
@@ -247,7 +281,9 @@ describe("rework invariants", () => {
     expect(REWORK_UNIT_COSTS.bomber).toBe(createTorpedoBomber(0, [0, 0], 0, "cost_b").cost);
     expect(REWORK_UNIT_COSTS.corvette).toBe(createCorvette(0, [0, 0], 0, "cost_c").cost);
     expect(REWORK_UNIT_COSTS.frigate).toBe(createFrigate(0, [0, 0], 0, "cost_f").cost);
+    expect(REWORK_UNIT_COSTS.tender).toBe(createTender(0, [0, 0], 0, "cost_t").cost);
     expect(REWORK_UNIT_COSTS.cruiser).toBe(createCruiser(0, [0, 0], 0, "cost_cr").cost);
+    expect(REWORK_UNIT_COSTS.carrier).toBe(createCarrier(0, [0, 0], 0, "cost_ca").cost);
     expect(REWORK_UNIT_COSTS.giant).toBe(createHumanBroadsideGiant(0, [0, 0], 0, "cost_g").cost);
 
     for (const id of REWORK_PRESETS) {
@@ -265,7 +301,9 @@ describe("rework invariants", () => {
 
       const calcCost = (c: typeof expectedBlue) =>
         c.giant * REWORK_UNIT_COSTS.giant +
+        c.carrier * REWORK_UNIT_COSTS.carrier +
         c.cruiser * REWORK_UNIT_COSTS.cruiser +
+        c.tender * REWORK_UNIT_COSTS.tender +
         c.frigate * REWORK_UNIT_COSTS.frigate +
         c.corvette * REWORK_UNIT_COSTS.corvette +
         c.mosquito * REWORK_UNIT_COSTS.mosquito +

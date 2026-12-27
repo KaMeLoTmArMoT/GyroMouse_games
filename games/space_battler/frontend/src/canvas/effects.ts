@@ -153,9 +153,39 @@ const ALIEN_BOMBER_NOZZLES: readonly Vector2[] = [
   [-0.84, 0.27],
 ];
 
+const HUMAN_CARRIER_NOZZLES: readonly Vector2[] = [
+  [-0.95, -0.34],
+  [-0.95, -0.22],
+  [-0.95, 0.22],
+  [-0.95, 0.34],
+];
+
+const ALIEN_CARRIER_NOZZLES: readonly Vector2[] = [
+  [-0.89, -0.25],
+  [-0.91, -0.14],
+  [-0.91, 0.14],
+  [-0.89, 0.25],
+];
+
+const HUMAN_TENDER_NOZZLES: readonly Vector2[] = [
+  [-0.85, -0.25],
+  [-0.85, 0.25],
+];
+
+const ALIEN_TENDER_NOZZLES: readonly Vector2[] = [
+  [-0.82, -0.22],
+  [-0.82, 0.22],
+];
+
 export function engineNozzles(ship: ShipState): readonly Vector2[] {
   if (ship.hullModel === "human_obereg_giant") return HUMAN_GIANT_NOZZLES;
   if (ship.hullModel === "alien_monolith_giant") return ALIEN_GIANT_NOZZLES;
+  if (ship.hullModel === "carrier") {
+    return ship.team === 0 ? HUMAN_CARRIER_NOZZLES : ALIEN_CARRIER_NOZZLES;
+  }
+  if (ship.hullModel === "tender") {
+    return ship.team === 0 ? HUMAN_TENDER_NOZZLES : ALIEN_TENDER_NOZZLES;
+  }
   if (ship.hullModel === "mosquito") {
     return ship.team === 0 ? HUMAN_MOSQUITO_NOZZLES : ALIEN_MOSQUITO_NOZZLES;
   }

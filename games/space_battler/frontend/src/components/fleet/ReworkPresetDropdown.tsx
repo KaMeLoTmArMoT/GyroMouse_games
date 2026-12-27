@@ -7,13 +7,17 @@ export const REWORK_UNIT_COSTS = {
   bomber: 180,
   corvette: 750,
   frigate: 2400,
+  tender: 4200,
   cruiser: 6000,
+  carrier: 9500,
   giant: 18000,
 } as const;
 
 interface SideComposition {
   giant?: number;
+  carrier?: number;
   cruiser?: number;
+  tender?: number;
   frigate?: number;
   corvette?: number;
   mosquito?: number;
@@ -23,7 +27,9 @@ interface SideComposition {
 function calcSideCost(comp: SideComposition): number {
   return (
     (comp.giant ?? 0) * REWORK_UNIT_COSTS.giant +
+    (comp.carrier ?? 0) * REWORK_UNIT_COSTS.carrier +
     (comp.cruiser ?? 0) * REWORK_UNIT_COSTS.cruiser +
+    (comp.tender ?? 0) * REWORK_UNIT_COSTS.tender +
     (comp.frigate ?? 0) * REWORK_UNIT_COSTS.frigate +
     (comp.corvette ?? 0) * REWORK_UNIT_COSTS.corvette +
     (comp.mosquito ?? 0) * REWORK_UNIT_COSTS.mosquito +
@@ -222,6 +228,27 @@ export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "
     red: "Alien + 50 Mosq + 14 Bomb",
     blueCost: calcSideCost({ giant: 1, mosquito: 50, bomber: 14 }),
     redCost: calcSideCost({ giant: 1, mosquito: 50, bomber: 14 }),
+  },
+  carrier_vs_carrier: {
+    group: "Swarm & Fleet",
+    blue: "1 Carrier + 12 Mosq + 4 Bomb",
+    red: "1 Carrier + 12 Mosq + 4 Bomb",
+    blueCost: calcSideCost({ carrier: 1, mosquito: 12, bomber: 4 }),
+    redCost: calcSideCost({ carrier: 1, mosquito: 12, bomber: 4 }),
+  },
+  giant_tender_vs_mixed_strike: {
+    group: "Giant Duels",
+    blue: "1 Giant + 1 Tender",
+    red: "90 Mosq + 20 Bomb",
+    blueCost: calcSideCost({ giant: 1, tender: 1 }),
+    redCost: calcSideCost({ mosquito: 90, bomber: 20 }),
+  },
+  capital_warp_waves: {
+    group: "Swarm & Fleet",
+    blue: "1 Giant + 1 Cruis + 1 Carrier (+3×2)",
+    red: "1 Alien Giant + 1 Cruis + 1 Carrier (+3×2)",
+    blueCost: calcSideCost({ giant: 1, cruiser: 1, carrier: 1 }),
+    redCost: calcSideCost({ giant: 1, cruiser: 1, carrier: 1 }),
   },
 };
 

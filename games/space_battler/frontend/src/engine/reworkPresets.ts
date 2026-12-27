@@ -1,13 +1,16 @@
 import type { ShipState } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
+import { storeCarrierAuxiliaries } from "./carrierHangar";
 import { shieldEnvelopeRadius } from "./shieldGeometry";
 import {
   createAlienNoseSniperGiant,
+  createCarrier,
   createCorvette,
   createCruiser,
   createFrigate,
   createHumanBroadsideGiant,
   createMosquito,
+  createTender,
   createTorpedoBomber,
 } from "./reworkProfiles";
 
@@ -36,6 +39,9 @@ export const REWORK_PRESETS = [
   "bomber_vs_bomber",
   "mixed_strike_vs_mixed_strike",
   "fleet_vs_fleet",
+  "carrier_vs_carrier",
+  "giant_tender_vs_mixed_strike",
+  "capital_warp_waves",
 ] as const;
 
 export type ReworkPresetId = (typeof REWORK_PRESETS)[number];
@@ -241,6 +247,28 @@ function spawnMosquitoEdgeWave(wave: number, team: 0 | 1, seed: number): ShipSta
   return ships;
 }
 
+const CAPITAL_WARP_WAVES_PER_SIDE = 2;
+const CAPITAL_WARP_WAVES_COUNT = 3;
+const CAPITAL_WARP_WAVES_INTERVAL_S = 45;
+
+function spawnCapitalEdgeWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
+  const rng = createRng(hashSeed(seed, wave, team));
+  const baseAngle = team === 0 ? Math.PI : 0;
+  const radius = Math.max(400, ARENA_RADIUS - 520);
+  const spread = 0.22;
+  const ships: ShipState[] = [];
+  for (let i = 0; i < CAPITAL_WARP_WAVES_PER_SIDE; i++) {
+    const angle = baseAngle + (i === 0 ? -spread : spread) + (rng() - 0.5) * 0.06;
+    const r = radius - rng() * 140;
+    const x = Math.cos(angle) * r;
+    const y = Math.sin(angle) * r;
+    const heading = Math.atan2(-y, -x);
+    const id = `cw${wave}_t${team}_${i}`;
+    ships.push(i === 0 ? createCruiser(team, [x, y], heading, id) : createFrigate(team, [x, y], heading, id));
+  }
+  return ships;
+}
+
 const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
   mosquito_warp_waves: {
     id: "mosquito_warp_waves",
@@ -249,6 +277,15 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
       waves: MOSQUITO_WARP_WAVES_COUNT,
       perSide: MOSQUITO_WARP_WAVES_PER_SIDE,
       spawn: spawnMosquitoEdgeWave,
+    },
+  },
+  capital_warp_waves: {
+    id: "capital_warp_waves",
+    reinforcements: {
+      intervalS: CAPITAL_WARP_WAVES_INTERVAL_S,
+      waves: CAPITAL_WARP_WAVES_COUNT,
+      perSide: CAPITAL_WARP_WAVES_PER_SIDE,
+      spawn: spawnCapitalEdgeWave,
     },
   },
 };
@@ -649,6 +686,75 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
         3,
       );
       return ships;
+    }
+
+    case "carrier_vs_carrier": {
+      const ships: ShipState[] = [];
+      const humanCarrier = createCarrier(0, [-2200, 0], 0, "carrier_0_0");
+      const alienCarrier = createCarrier(1, [2200, 0], Math.PI, "carrier_1_0");
+      ships.push(humanCarrier, alienCarrier);
+
+      const spawnWing = (carrier: ShipState, team: 0 | 1) => {
+        for (let i = 0; i < 12; i++) {
+          const m = createMosquito(
+            team,
+            [carrier.pos[0], carrier.pos[1]],
+            carrier.heading,
+            `${carrier.id}_mosq_${i}`,
+            i % 2 === 0,
+          );
+          m.flagshipId = carrier.id;
+          ships.push(m);
+        }
+        for (let i = 0; i < 4; i++) {
+          const b = createTorpedoBomber(
+            team,
+            [carrier.pos[0], carrier.pos[1]],
+            carrier.heading,
+            `${carrier.id}_bomber_${12 + i}`,
+          );
+          b.flagshipId = carrier.id;
+          ships.push(b);
+        }
+      };
+
+      spawnWing(humanCarrier, 0);
+      spawnWing(alienCarrier, 1);
+      storeCarrierAuxiliaries(ships);
+      return ships;
+    }
+
+    case "giant_tender_vs_mixed_strike": {
+      const giant = createHumanBroadsideGiant(0, [0, 0], 0, "human_giant_0");
+      const tender = createTender(0, [0, 0], 0, "tender_0_0");
+      tender.pos = [-minClearDist(giant, tender), 0];
+      const ships: ShipState[] = [giant, tender];
+      spawnMixedStrike(ships, 1, 90, 20, rng);
+      return ships;
+    }
+
+    case "capital_warp_waves": {
+      const anchorX = 2400;
+      const t0Giant = createHumanBroadsideGiant(0, [-anchorX, 0], 0, "human_giant_0");
+      const t0Cruiser = createCruiser(0, [-anchorX, 0], 0, "cruiser_0_0");
+      const t0Carrier = createCarrier(0, [-anchorX, 0], 0, "carrier_0_0");
+
+      const t1Giant = createAlienNoseSniperGiant(1, [anchorX, 0], Math.PI, "alien_giant_0");
+      const t1Cruiser = createCruiser(1, [anchorX, 0], Math.PI, "cruiser_1_0");
+      const t1Carrier = createCarrier(1, [anchorX, 0], Math.PI, "carrier_1_0");
+
+      const clear = (a0: ShipState, b0: ShipState, a1: ShipState, b1: ShipState): number =>
+        Math.max(minClearDist(a0, b0), minClearDist(a1, b1));
+
+      const cruiserY = -clear(t0Giant, t0Cruiser, t1Giant, t1Cruiser);
+      const carrierY = clear(t0Giant, t0Carrier, t1Giant, t1Carrier);
+
+      t0Cruiser.pos = [-anchorX - 150, cruiserY];
+      t0Carrier.pos = [-anchorX - 200, carrierY];
+      t1Cruiser.pos = [anchorX + 150, cruiserY];
+      t1Carrier.pos = [anchorX + 200, carrierY];
+
+      return [t0Giant, t0Cruiser, t0Carrier, t1Giant, t1Cruiser, t1Carrier];
     }
   }
 }

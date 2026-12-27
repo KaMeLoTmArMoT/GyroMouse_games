@@ -17,6 +17,8 @@ export type HullClass =
 export type HullModelId =
   | "human_obereg_giant"
   | "alien_monolith_giant"
+  | "carrier"
+  | "tender"
   | "cruiser"
   | "frigate"
   | "corvette"

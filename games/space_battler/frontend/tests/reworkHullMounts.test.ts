@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { getAlienGiantDeckPolygons } from "../src/canvas/alienGiantHull";
 import {
+  getAlienCarrierDeckPolygons,
+  getHumanCarrierDeckPolygons,
+} from "../src/canvas/carrierHull";
+import {
   getAlienCorvetteDeckPolygons,
   getHumanCorvetteDeckPolygons,
 } from "../src/canvas/corvetteHull";
@@ -15,11 +19,17 @@ import {
 import { type HullPolygon, isPointInsideHullDeck } from "../src/canvas/hullMountValidator";
 import { getHumanGiantDeckPolygons } from "../src/canvas/humanGiantHull";
 import {
+  getAlienTenderDeckPolygons,
+  getHumanTenderDeckPolygons,
+} from "../src/canvas/tenderHull";
+import {
   createAlienNoseSniperGiant,
+  createCarrier,
   createCorvette,
   createCruiser,
   createFrigate,
   createHumanBroadsideGiant,
+  createTender,
 } from "../src/engine/reworkProfiles";
 import type { ShipState } from "../src/engine/types";
 
@@ -136,6 +146,42 @@ describe("cruiser hull turret mounts", () => {
     const ship = createCruiser(1, [0, 0], 0, "alien_cruiser_test");
     expect(ship.turrets).toHaveLength(7);
     assertAllMountsInsideDeck(ship, getAlienCruiserDeckPolygons(152), MIN_DECK_INSET);
+    assertPortStarboardSymmetry(ship);
+    assertNoDuplicateOffsets(ship);
+  });
+});
+
+describe("carrier hull turret mounts", () => {
+  it("seats all 8 human carrier turrets inside armored deck polygons with margin", () => {
+    const ship = createCarrier(0, [0, 0], 0, "human_carrier_test");
+    expect(ship.turrets).toHaveLength(8);
+    assertAllMountsInsideDeck(ship, getHumanCarrierDeckPolygons(ship.size), MIN_DECK_INSET);
+    assertPortStarboardSymmetry(ship);
+    assertNoDuplicateOffsets(ship);
+  });
+
+  it("seats all 8 alien carrier turrets inside armored deck polygons with margin", () => {
+    const ship = createCarrier(1, [0, 0], 0, "alien_carrier_test");
+    expect(ship.turrets).toHaveLength(8);
+    assertAllMountsInsideDeck(ship, getAlienCarrierDeckPolygons(ship.size), MIN_DECK_INSET);
+    assertPortStarboardSymmetry(ship);
+    assertNoDuplicateOffsets(ship);
+  });
+});
+
+describe("tender hull turret mounts", () => {
+  it("seats all 4 human tender turrets inside armored deck polygons with margin", () => {
+    const ship = createTender(0, [0, 0], 0, "human_tender_test");
+    expect(ship.turrets).toHaveLength(4);
+    assertAllMountsInsideDeck(ship, getHumanTenderDeckPolygons(ship.size), MIN_DECK_INSET);
+    assertPortStarboardSymmetry(ship);
+    assertNoDuplicateOffsets(ship);
+  });
+
+  it("seats all 4 alien tender turrets inside armored deck polygons with margin", () => {
+    const ship = createTender(1, [0, 0], 0, "alien_tender_test");
+    expect(ship.turrets).toHaveLength(4);
+    assertAllMountsInsideDeck(ship, getAlienTenderDeckPolygons(ship.size), MIN_DECK_INSET);
     assertPortStarboardSymmetry(ship);
     assertNoDuplicateOffsets(ship);
   });

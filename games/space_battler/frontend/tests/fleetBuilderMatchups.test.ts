@@ -159,6 +159,7 @@ describe("fleet builder matchups", () => {
       "rework:alien_vs_200_mosquitoes",
       "rework:alien_vs_20_bombers",
       "rework:alien_vs_mixed_strike",
+      "rework:giant_tender_vs_mixed_strike",
       "rework:cruiser_vs_cruiser",
       "rework:cruisers_vs_frigates",
       "rework:fleet_line_battle",
@@ -174,6 +175,8 @@ describe("fleet builder matchups", () => {
       "rework:bomber_vs_bomber",
       "rework:mixed_strike_vs_mixed_strike",
       "rework:fleet_vs_fleet",
+      "rework:carrier_vs_carrier",
+      "rework:capital_warp_waves",
     ]);
     const selectedOption = options.find(
       (element) => (element.props as { "aria-selected"?: boolean })["aria-selected"] === true,
