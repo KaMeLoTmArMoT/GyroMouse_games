@@ -1329,9 +1329,9 @@ export function OrdnanceAvoidanceBlock(
       const relX = shipX - entry.muzzleX;
       const relY = shipY - entry.muzzleY;
       const x = relX * forwardX + relY * forwardY;
-      const arrival =
-        Math.max(0, turret.cooldownTimer) + Math.max(0, x) / turret.weapon.projectileSpeed;
-      if (arrival > 1.5) continue;
+      if (x <= 0 || turret.weapon.projectileSpeed <= 0) continue;
+      const arrival = Math.max(0, turret.cooldownTimer) + x / turret.weapon.projectileSpeed;
+      if (!Number.isFinite(arrival) || arrival > 1.5) continue;
       const predictionTime = clamp(arrival, 0.2, 1.5);
       const predictedX = relX + (shipVx - enemy.velocity[0]) * predictionTime;
       const predictedY = relY + (shipVy - enemy.velocity[1]) * predictionTime;
@@ -1410,9 +1410,9 @@ export function OrdnanceAvoidanceBlock(
         const lateralX = -forwardY;
         const lateralY = forwardX;
         const x = relX * forwardX + relY * forwardY;
-        const arrival =
-          Math.max(0, turret.cooldownTimer) + Math.max(0, x) / turret.weapon.projectileSpeed;
-        if (arrival > 1.5) continue;
+        if (x <= 0 || turret.weapon.projectileSpeed <= 0) continue;
+        const arrival = Math.max(0, turret.cooldownTimer) + x / turret.weapon.projectileSpeed;
+        if (!Number.isFinite(arrival) || arrival > 1.5) continue;
         const predictionTime = clamp(arrival, 0.2, 1.5);
         const predictedX = relX + (shipVx - enemy.velocity[0]) * predictionTime;
         const predictedY = relY + (shipVy - enemy.velocity[1]) * predictionTime;

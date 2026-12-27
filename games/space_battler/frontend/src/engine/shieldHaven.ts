@@ -119,14 +119,6 @@ function isCarrierBoundCraft(ship: ShipState, ships?: readonly ShipState[]): boo
   return false;
 }
 
-function isHeavyCapitalParent(parent: ShipState): boolean {
-  return (
-    parent.hullClass === "dreadnought" ||
-    parent.hullClass === "battleship" ||
-    parent.hullClass === "carrier"
-  );
-}
-
 function eligibleParent(guest: ShipState, parent: ShipState): boolean {
   return (
     parent.isAlive &&
@@ -149,44 +141,6 @@ export class ShieldHavenSystem {
   private readonly sortedGuestsScratch: ShipState[] = [];
   private readonly parentsScratch: ShipState[] = [];
   private readonly occupiedSlotsScratch = new Set<ShieldHavenSlotId>();
-  private readonly teamStrikeCraft = new Map<number, number>();
-  private readonly teamCapitals = new Map<number, number>();
-  private readonly teamEscortCap = new Map<number, number>();
-
-  private refreshTeamThreatCounts(ships: readonly ShipState[]): void {
-    this.teamStrikeCraft.clear();
-    this.teamCapitals.clear();
-    this.teamEscortCap.clear();
-    for (let i = 0; i < ships.length; i++) {
-      const ship = ships[i];
-      if (!ship.isAlive || ship.hullCurrent <= 0) continue;
-      if (ship.hullClass === "strike_craft") {
-        this.teamStrikeCraft.set(ship.team, (this.teamStrikeCraft.get(ship.team) ?? 0) + 1);
-      } else if (isCapitalShip(ship)) {
-        this.teamCapitals.set(ship.team, (this.teamCapitals.get(ship.team) ?? 0) + 1);
-        this.teamEscortCap.set(ship.team, (this.teamEscortCap.get(ship.team) ?? 0) + 1);
-      } else if (ship.hullClass === "corvette") {
-        this.teamEscortCap.set(ship.team, (this.teamEscortCap.get(ship.team) ?? 0) + 1);
-      }
-    }
-  }
-
-  private corvetteNeedsTacticalCover(guest: ShipState): boolean {
-    if (guest.hullClass !== "corvette") return false;
-    let enemyStrike = 0;
-    for (const [team, count] of this.teamStrikeCraft) {
-      if (team !== guest.team) enemyStrike += count;
-    }
-    if (enemyStrike === 0) return false;
-    let enemyCapitals = 0;
-    for (const [team, count] of this.teamCapitals) {
-      if (team !== guest.team) enemyCapitals += count;
-    }
-    const alliedEscortCap = this.teamEscortCap.get(guest.team) ?? 0;
-    if (enemyStrike >= 12) return true;
-    if (alliedEscortCap > 0 && enemyStrike >= 4 * alliedEscortCap) return true;
-    return enemyCapitals === 0 && enemyStrike >= 6;
-  }
 
   private tenderTeams(
     ships: Iterable<ShipState>,
@@ -300,16 +254,12 @@ export class ShieldHavenSystem {
     this.sortedGuestsScratch.length = 0;
     this.parentsScratch.length = 0;
     this.occupiedSlotsScratch.clear();
-    this.teamStrikeCraft.clear();
-    this.teamCapitals.clear();
-    this.teamEscortCap.clear();
   }
 
   /** Remove unsafe leases immediately after combat, without starting new episodes. */
   cleanup(ships: readonly ShipState[]): void {
     this.tenderTeams(ships, this.tenders);
     this.applyAmplification(ships, this.tenders);
-    this.refreshTeamThreatCounts(ships);
     // Keep previous objects in this.ships until removed fleet members have been reset.
     const byId = this.currentShips;
     byId.clear();
@@ -363,10 +313,8 @@ export class ShieldHavenSystem {
       guest.hullCurrent < guest.hullMax * 0.3 &&
       guest.hullCurrent < (guest.recoveredHull ?? Infinity);
     const needsRecovery = newHullDamage || guest.shieldCurrent <= 0;
-    const tacticalCover =
-      guest.hullClass === "corvette" && this.corvetteNeedsTacticalCover(guest);
     if (guest.recoveryStarted === undefined) {
-      if (!needsRecovery && !tacticalCover) return null;
+      if (!needsRecovery) return null;
       guest.recoveryStarted = time;
     }
     guest.havenState = "seeking";
@@ -374,11 +322,7 @@ export class ShieldHavenSystem {
     parents.length = 0;
     for (let i = 0; i < ships.length; i++) {
       const parent = ships[i];
-      if (
-        eligibleParent(guest, parent) &&
-        parent.shieldCurrent > parent.shieldMax * 0.15 &&
-        (needsRecovery || !tacticalCover || isHeavyCapitalParent(parent))
-      ) {
+      if (eligibleParent(guest, parent) && parent.shieldCurrent > parent.shieldMax * 0.15) {
         parents.push(parent);
       }
     }
@@ -482,22 +426,10 @@ export class ShieldHavenSystem {
         guest.recoveryStarted < time &&
         guest.shieldCurrent >= guest.shieldMax * 0.75
       ) {
-        const lease = this.getLease(guest.id);
-        const leasedParent = lease && this.ships.get(lease.parentId);
-        const holdTacticalCover =
-          guest.hullClass === "corvette" &&
-          leasedParent &&
-          isHeavyCapitalParent(leasedParent) &&
-          leasedParent.isAlive &&
-          leasedParent.hullCurrent > 0 &&
-          leasedParent.shieldCurrent > leasedParent.shieldMax * 0.1 &&
-          this.corvetteNeedsTacticalCover(guest);
-        if (!holdTacticalCover) {
-          this.releasePrepared(guest.id);
-          guest.recoveredHull = guest.hullCurrent;
-          guest.recoveryStarted = undefined;
-          continue;
-        }
+        this.releasePrepared(guest.id);
+        guest.recoveredHull = guest.hullCurrent;
+        guest.recoveryStarted = undefined;
+        continue;
       }
       this.requestPrepared(guest, ships, time);
     }
