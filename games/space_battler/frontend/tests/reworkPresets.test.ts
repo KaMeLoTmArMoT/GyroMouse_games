@@ -26,7 +26,7 @@ const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; te
   giant_vs_giant: { total: 2, team0: 1, team1: 1 },
   giant_vs_100_mosquitoes: { total: 101, team0: 1, team1: 100 },
   giant_vs_200_mosquitoes: { total: 201, team0: 1, team1: 200 },
-  giant_vs_20_bombers: { total: 27, team0: 1, team1: 26 },
+  giant_vs_20_bombers: { total: 19, team0: 1, team1: 18 },
   giant_vs_mixed_strike: { total: 107, team0: 1, team1: 106 },
   alien_vs_100_mosquitoes: { total: 101, team0: 1, team1: 100 },
   alien_vs_200_mosquitoes: { total: 201, team0: 1, team1: 200 },
@@ -39,7 +39,7 @@ const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; te
   frigates_vs_corvettes: { total: 8, team0: 2, team1: 6 },
   giant_frigate_vs_giant_frigate: { total: 6, team0: 3, team1: 3 },
   corvette_vs_corvette: { total: 12, team0: 6, team1: 6 },
-  corvettes_vs_80_mosquitoes: { total: 84, team0: 4, team1: 80 },
+  corvettes_vs_80_mosquitoes: { total: 86, team0: 6, team1: 80 },
   corvettes_vs_16_bombers: { total: 20, team0: 4, team1: 16 },
   giant_escort_vs_mixed_strike: { total: 170, team0: 4, team1: 166 },
   mosquito_vs_mosquito: { total: 100, team0: 50, team1: 50 },
@@ -165,7 +165,7 @@ describe("rework presets", () => {
     expect(duel.filter((s) => s.team === 0 && s.hullModel === "cruiser")).toHaveLength(2);
     expect(duel.filter((s) => s.team === 1 && s.hullModel === "cruiser")).toHaveLength(2);
     expect(duel.filter((s) => s.team === 0).every((s) => s.turrets.length === 8)).toBe(true);
-    expect(duel.filter((s) => s.team === 1).every((s) => s.turrets.length === 7)).toBe(true);
+    expect(duel.filter((s) => s.team === 1).every((s) => s.turrets.length === 8)).toBe(true);
 
     const vsFrig = assembleReworkPreset("cruisers_vs_frigates", 42);
     const blueCost = vsFrig.filter((s) => s.team === 0).reduce((sum, s) => sum + s.cost, 0);
@@ -191,7 +191,7 @@ describe("rework presets", () => {
     expect(duel.every((s) => s.turrets.length === 3)).toBe(true);
 
     const vsMosq = assembleReworkPreset("corvettes_vs_80_mosquitoes", 42);
-    expect(vsMosq.filter((s) => s.team === 0 && s.hullModel === "corvette")).toHaveLength(4);
+    expect(vsMosq.filter((s) => s.team === 0 && s.hullModel === "corvette")).toHaveLength(6);
     expect(vsMosq.filter((s) => s.team === 1 && s.hullModel === "mosquito")).toHaveLength(80);
 
     const vsBomb = assembleReworkPreset("corvettes_vs_16_bombers", 42);

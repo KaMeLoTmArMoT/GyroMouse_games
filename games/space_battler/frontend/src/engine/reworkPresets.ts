@@ -502,7 +502,7 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
 
     case "giant_vs_20_bombers": {
       const ships: ShipState[] = [createHumanBroadsideGiant(0, [-1400, 0], 0, "human_giant_0")];
-      const count = 26;
+      const count = 18;
       const arcSpan = Math.PI * 0.72;
       const baseRadius = 2400;
 
@@ -708,12 +708,19 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
     }
 
     case "corvettes_vs_80_mosquitoes": {
-      const ships: ShipState[] = [
-        createCorvette(0, [0, -240], 0, "corvette_0_0"),
-        createCorvette(0, [220, 0], 0, "corvette_0_1"),
-        createCorvette(0, [0, 240], 0, "corvette_0_2"),
-        createCorvette(0, [-220, 0], Math.PI, "corvette_0_3"),
-      ];
+      const ships: ShipState[] = [];
+      const ringRadius = 240;
+      for (let i = 0; i < 6; i++) {
+        const angle = (i * Math.PI) / 3;
+        ships.push(
+          createCorvette(
+            0,
+            [Math.cos(angle) * ringRadius, Math.sin(angle) * ringRadius],
+            angle,
+            `corvette_0_${i}`,
+          ),
+        );
+      }
       spawnMosquitoRings(ships, 1, 80, [18, 28, 34], 0.08, rng);
       return ships;
     }

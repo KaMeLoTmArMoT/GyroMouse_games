@@ -142,9 +142,9 @@ describe("cruiser hull turret mounts", () => {
     assertNoDuplicateOffsets(ship);
   });
 
-  it("seats all 7 alien cruiser turrets inside armored deck polygons with margin", () => {
+  it("seats all 8 alien cruiser turrets inside armored deck polygons with margin", () => {
     const ship = createCruiser(1, [0, 0], 0, "alien_cruiser_test");
-    expect(ship.turrets).toHaveLength(7);
+    expect(ship.turrets).toHaveLength(8);
     assertAllMountsInsideDeck(ship, getAlienCruiserDeckPolygons(152), MIN_DECK_INSET);
     assertPortStarboardSymmetry(ship);
     assertNoDuplicateOffsets(ship);

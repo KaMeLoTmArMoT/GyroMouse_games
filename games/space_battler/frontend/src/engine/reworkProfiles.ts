@@ -1333,6 +1333,16 @@ export function createCruiser(team: number, pos: Vector2, heading: number, id: s
           3.8,
           0.18,
         ),
+        makeTurret(
+          `${id}_aft_pd`,
+          [-0.5 * size, 0],
+          [-Math.PI, Math.PI],
+          Math.PI,
+          ALIEN_CRUISER_PD,
+          8.5,
+          3.8,
+          0.045,
+        ),
       ];
 
   const ship: ShipState = isHuman

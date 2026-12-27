@@ -1068,6 +1068,7 @@ export class FighterMissionSystem {
     }
     const isDamaged = this.needsCover(ship);
     const bomber = isTorpedoBomber(ship) && isCapitalShip(target);
+    const bomberMinClearance = bomber ? Math.max(target.size + 30, 1800) : 0;
     const mosquito = isMosquito(ship);
     const shipX = ship.pos[0];
     const shipY = ship.pos[1];
@@ -1128,6 +1129,16 @@ export class FighterMissionSystem {
       }
       case "staging":
       case "rejoin":
+        if (bomber && targetCenterDist < bomberMinClearance) {
+          const peelSign = wing.index % 2 === 0 ? 1 : -1;
+          const nx = targetCenterDist > 1e-6 ? targetDx / targetCenterDist : -wingCos;
+          const ny = targetCenterDist > 1e-6 ? targetDy / targetCenterDist : -wingSin;
+          const tx = -ny * peelSign;
+          const ty = nx * peelSign;
+          const outDist = BOMBER_STANDOFF + 180;
+          intentTargetX = target.pos[0] + nx * outDist + tx * 280;
+          intentTargetY = target.pos[1] + ny * outDist + ty * 280;
+        }
         break;
       case "attack": {
         const surfaceRadius = directionalSurfaceRadius(target, targetDx, targetDy);
@@ -1139,7 +1150,16 @@ export class FighterMissionSystem {
         const acquiringCorridor =
           toRallyX * wingCos + toRallyY * wingSin > WING_RALLY_TOLERANCE &&
           Math.abs(toRallyX * -wingSin + toRallyY * wingCos) > WING_RALLY_TOLERANCE;
-        if (acquiringCorridor) {
+        if (bomber && targetCenterDist < BOMBER_STANDOFF) {
+          const peelSign = wing.index % 2 === 0 ? 1 : -1;
+          const nx = targetCenterDist > 1e-6 ? targetDx / targetCenterDist : -wingCos;
+          const ny = targetCenterDist > 1e-6 ? targetDy / targetCenterDist : -wingSin;
+          const tx = -ny * peelSign;
+          const ty = nx * peelSign;
+          const outDist = BOMBER_STANDOFF + 180;
+          intentTargetX = target.pos[0] + nx * outDist + tx * 280;
+          intentTargetY = target.pos[1] + ny * outDist + ty * 280;
+        } else if (acquiringCorridor) {
           intentTargetX = rallySlotX;
           intentTargetY = rallySlotY;
         } else if (bomber) {
@@ -1191,7 +1211,15 @@ export class FighterMissionSystem {
           phase === "egress"
             ? nearestEwAnchor(ship.pos, ship.team, aliveShips, navigation)
             : undefined;
-        if (
+        if (bomber && targetCenterDist < bomberMinClearance) {
+          const nx = targetCenterDist > 1e-6 ? targetDx / targetCenterDist : -wingCos;
+          const ny = targetCenterDist > 1e-6 ? targetDy / targetCenterDist : -wingSin;
+          const tx = -ny * peelSign;
+          const ty = nx * peelSign;
+          const outDist = BOMBER_STANDOFF + 180;
+          intentTargetX = target.pos[0] + nx * outDist + tx * 280;
+          intentTargetY = target.pos[1] + ny * outDist + ty * 280;
+        } else if (
           phase === "egress" &&
           ewAnchor &&
           (!safeHaven || !isCapitalShip(safeHaven)) &&
@@ -1410,8 +1438,14 @@ export class FighterMissionSystem {
           maxPeerSlot = bestSlot;
         }
       }
-      // Pass 2: non-strike obstacles within maxObstacleRadius.
-      grid.queryNonStrike(shipX, shipY, maxObstacleRadius);
+      // Pass 2: non-strike obstacles within queryRadius.
+      const bomberCraft = isTorpedoBomber(ship);
+      const bomberCapClearance = bomberCraft ? 1400 : 0;
+      const queryRadius =
+        bomberCraft && maxObstacleRadius < bomberCapClearance
+          ? bomberCapClearance
+          : maxObstacleRadius;
+      grid.queryNonStrike(shipX, shipY, queryRadius);
       for (let index = grid.nextIndex(0); index < shipCount; index = grid.nextIndex(index + 1)) {
         if (index === shipIndex || !(hullFlags[index] & GRID_FLAG_ALIVE)) continue;
         const obstacle = aliveShips[index];
@@ -1420,11 +1454,16 @@ export class FighterMissionSystem {
         const relX = posX[index] - shipX;
         const relY = posY[index] - shipY;
         const flakRadius = flakRadii[index];
-        const limit = flakRadius > 800 ? flakRadius : 800;
+        const capital = (hullFlags[index] & GRID_FLAG_CAPITAL) !== 0;
+        const enemyCapitalBomber = bomberCraft && capital && teamCode[index] !== shipTeam;
+        const limit = enemyCapitalBomber
+          ? Math.max(flakRadius, bomberCapClearance)
+          : flakRadius > 800
+            ? flakRadius
+            : 800;
         const distSq = relX * relX + relY * relY;
         if (distSq > limit * limit) continue;
         if (obstacleCount === MAX_OBSTACLES && distSq >= maxObstacleDistSq) continue;
-        const capital = (hullFlags[index] & GRID_FLAG_CAPITAL) !== 0;
         const missionTarget =
           !bomber &&
           liningUp &&
@@ -1441,7 +1480,7 @@ export class FighterMissionSystem {
         obsVelY[slot] = velY[index];
         obsDistSq[slot] = distSq;
         obsDist[slot] = Math.sqrt(distSq);
-        obsClearance[slot] =
+        const baseClearance =
           craftRadius +
           envRadii[index] +
           (missionTarget
@@ -1451,6 +1490,9 @@ export class FighterMissionSystem {
             : capital
               ? 95
               : 40);
+        obsClearance[slot] = enemyCapitalBomber
+          ? Math.max(baseClearance, bomberCapClearance)
+          : baseClearance;
         obsHorizon[slot] = missionTarget ? (mosquito && capital ? 0.8 : 0.25) : 1;
         obsFlakDenialRadius[slot] = Math.max(0, flakRadius - obstacle.size * 3);
         obsFlakFear[slot] = 1;
@@ -1517,11 +1559,16 @@ export class FighterMissionSystem {
         const relX = obstacle.pos[0] - shipX;
         const relY = obstacle.pos[1] - shipY;
         const flakRadius = flakThreatRadius(obstacle);
-        const limit = flakRadius > 800 ? flakRadius : 800;
+        const capital = isCapitalShip(obstacle);
+        const enemyCapitalBomber = isTorpedoBomber(ship) && capital && obstacle.team !== ship.team;
+        const limit = enemyCapitalBomber
+          ? Math.max(flakRadius, 1400)
+          : flakRadius > 800
+            ? flakRadius
+            : 800;
         const distSq = relX * relX + relY * relY;
         if (distSq > limit * limit) continue;
         if (obstacleCount === MAX_OBSTACLES && distSq >= maxObstacleDistSq) continue;
-        const capital = isCapitalShip(obstacle);
         const missionTarget =
           !bomber &&
           liningUp &&
@@ -1538,7 +1585,7 @@ export class FighterMissionSystem {
         obsVelY[slot] = obstacle.velocity[1];
         obsDistSq[slot] = distSq;
         obsDist[slot] = Math.sqrt(distSq);
-        obsClearance[slot] =
+        const baseClearance =
           craftRadius +
           shieldEnvelopeRadius(obstacle) +
           (missionTarget
@@ -1548,6 +1595,7 @@ export class FighterMissionSystem {
             : capital
               ? 95
               : 40);
+        obsClearance[slot] = enemyCapitalBomber ? Math.max(baseClearance, 1400) : baseClearance;
         obsHorizon[slot] = missionTarget ? (mosquito && capital ? 0.8 : 0.25) : 1;
         obsFlakDenialRadius[slot] = Math.max(0, flakRadius - obstacle.size * 3);
         obsFlakFear[slot] = 1;

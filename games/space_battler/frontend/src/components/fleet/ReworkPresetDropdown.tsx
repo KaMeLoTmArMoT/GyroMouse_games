@@ -36,7 +36,7 @@ export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "
   giant_vs_20_bombers: {
     group: "Giant Duels",
     blue: "1 Giant",
-    red: "26 Bomb",
+    red: "18 Bomb",
   },
   giant_vs_mixed_strike: {
     group: "Giant Duels",
@@ -100,7 +100,7 @@ export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "
   },
   corvettes_vs_80_mosquitoes: {
     group: "Corvette Tests",
-    blue: "4 Corvettes",
+    blue: "6 Corvettes",
     red: "80 Mosq",
   },
   corvettes_vs_16_bombers: {
