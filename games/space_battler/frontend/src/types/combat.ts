@@ -188,6 +188,7 @@ export interface ShipState {
   escapeSide?: number;
   escapeUntil?: number;
   evasionUntil?: number;
+  warpBoostUntil?: number;
   intelBlueStatus?: number;
   intelRedStatus?: number;
   ghostPos?: Vector2;

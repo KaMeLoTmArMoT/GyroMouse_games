@@ -1417,7 +1417,30 @@ export function updateShipNavigation(
   };
   const thrusterRatio = extra.subsystems?.thrusters?.ratio ?? 1;
   const mainEngineRatio = extra.subsystems?.mainEngines?.ratio ?? 1;
-  thrustMultiplier *= mainEngineRatio;
+  let warpBoostMult = 1;
+  if (ship.warpBoostUntil !== undefined) {
+    let cancelWarpBoost = context.timeElapsed >= ship.warpBoostUntil;
+    if (!cancelWarpBoost && target !== null) {
+      let maxRange = 0;
+      const turrets = ship.turrets;
+      for (let i = 0; i < turrets.length; i++) {
+        const range = turrets[i].weapon.range;
+        if (range > maxRange) maxRange = range;
+      }
+      const dx = ship.pos[0] - target.pos[0];
+      const dy = ship.pos[1] - target.pos[1];
+      const threshold = maxRange + Math.max(target.size, 0) + 100;
+      if (dx * dx + dy * dy <= threshold * threshold) {
+        cancelWarpBoost = true;
+      }
+    }
+    if (cancelWarpBoost) {
+      ship.warpBoostUntil = undefined;
+    } else {
+      warpBoostMult = 3;
+    }
+  }
+  thrustMultiplier *= mainEngineRatio * warpBoostMult;
   const currentSpeed = Math.hypot(ship.velocity[0], ship.velocity[1]);
   const maxTurnRate = computeEffectiveTurnRate(
     ship.turnRate,
@@ -1454,6 +1477,7 @@ export function updateShipNavigation(
   const currentLateralSpeed = ship.velocity[0] * rightX + ship.velocity[1] * rightY;
   if (thrusterVelocity)
     desiredSpeed = thrusterVelocity[0] * forwardX + thrusterVelocity[1] * forwardY;
+  if (warpBoostMult !== 1) desiredSpeed *= warpBoostMult;
   const maxReverseRatio = ship.hullModel === "alien_monolith_giant" ? 0.58 : 0.35;
   desiredSpeed = Math.max(desiredSpeed, -ship.maxSpeed * maxReverseRatio);
   const lateralDamping =

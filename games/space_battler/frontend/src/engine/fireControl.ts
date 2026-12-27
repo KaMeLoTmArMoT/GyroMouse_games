@@ -1092,12 +1092,22 @@ function hasClearLineOfSight(
   return true;
 }
 
+function isAntiCapitalTorpedo(ship: ShipState, weapon: WeaponDefinition): boolean {
+  return weapon.ballisticKind === "torpedo" || ship.hullModel === "torpedo_bomber";
+}
+
 function canAllocateGuidedMissile(
   enemy: ShipState,
   weapon: WeaponDefinition,
   index: MissileContext,
   reservedPayloadByTarget: Map<string, MissilePayload> | undefined,
 ): boolean {
+  if (
+    weapon.ballisticKind === "torpedo" &&
+    (enemy.hullClass === "strike_craft" || enemy.hullClass === "scout")
+  ) {
+    return false;
+  }
   // Standalone callers may mutate payloads between scans. Simulation opts into
   // stable totals only while simultaneous launch decisions precede all impacts.
   if (!index.stablePayloads) {
@@ -1150,6 +1160,7 @@ function scoreShipCandidate(
   if ((turret.isSpinalGimbal || weapon.weaponType === "missile") && capital) role += 3;
   if (weapon.weaponType !== "point_defense" && enemy.hullClass === "tender") role += 1.5;
   if (
+    !isAntiCapitalTorpedo(ship, weapon) &&
     (weapon.weaponType === "point_defense" || ship.hullClass === "strike_craft") &&
     enemy.hullClass === "strike_craft"
   )
@@ -1813,8 +1824,15 @@ function validateRetainedTarget(
     existingTarget.team === ship.team
   )
     return null;
+  const antiCapitalTorpedo = isAntiCapitalTorpedo(ship, weapon);
+  if (
+    antiCapitalTorpedo &&
+    (existingTarget.hullClass === "strike_craft" || existingTarget.hullClass === "scout")
+  )
+    return null;
   if (
     ship.hullClass === "strike_craft" &&
+    !antiCapitalTorpedo &&
     existingTarget.hullClass !== "strike_craft" &&
     existingTarget.hullClass !== "scout" &&
     (ship.fighterPhase !== "attack" || existingTarget.id !== primaryId)
@@ -2053,6 +2071,7 @@ export function acquireMountTarget(
   const applySoftLoadPenalty =
     softTargetLoads !== undefined && softTargetLoads.size > 0 && ship.turrets.length >= 6;
   let defendedShips: ShipState[] | undefined;
+  const antiCapitalTorpedo = isAntiCapitalTorpedo(ship, weapon);
   const state = resetAcquireEvalState();
   if (fireControlSoA.ships === ships && fireControlSoA.count === ships.length) {
     const { posX, posY, velX, velY, surfaceBound, damagedPriority, teamCode, flags, count } =
@@ -2101,7 +2120,12 @@ export function acquireMountTarget(
       if (!intelStore) {
         turretQuadMask = computeTurretLocalQuadMask(minArc, span, circular);
       }
-    } else if (shipIsStrikeCraft && !intelStore && (shipTeam === 0 || shipTeam === 1)) {
+    } else if (
+      shipIsStrikeCraft &&
+      !antiCapitalTorpedo &&
+      !intelStore &&
+      (shipTeam === 0 || shipTeam === 1)
+    ) {
       const enemyTeam = shipTeam ^ 1;
       let primaryIdx = -1;
       let primaryLookupKnown = false;
@@ -2253,10 +2277,13 @@ export function acquireMountTarget(
         if (!useShipCache && !useGrid && ((f & FC_FLAG_ELIGIBLE) === 0 || teamCode[i] === shipTeam))
           continue;
         const isEnemyStrikeCraft = (f & FC_FLAG_STRIKE_CRAFT) !== 0;
+        const isEnemyScout = (f & FC_FLAG_SCOUT) !== 0;
+        if (antiCapitalTorpedo && (isEnemyStrikeCraft || isEnemyScout)) continue;
         if (
           shipIsStrikeCraft &&
+          !antiCapitalTorpedo &&
           !isEnemyStrikeCraft &&
-          (f & FC_FLAG_SCOUT) === 0 &&
+          !isEnemyScout &&
           (!isStrikeCraftAttack || ships[i].id !== primaryId)
         )
           continue;
@@ -2314,7 +2341,7 @@ export function acquireMountTarget(
         }
         let role = enemy.id === primaryId ? 2 : 0;
         if (isSpinalOrMissile && (f & FC_FLAG_CAPITAL) !== 0) role += 3;
-        if (isPdOrFighter && isEnemyStrikeCraft) role += 3;
+        if (!antiCapitalTorpedo && isPdOrFighter && isEnemyStrikeCraft) role += 3;
         role += damagedPriority[i];
         if (applySoftLoadPenalty && isEnemyStrikeCraft) {
           const load = softTargetLoads.get(enemy.id) ?? 0;
@@ -2386,7 +2413,13 @@ export function acquireMountTarget(
       const enemy = enemies[i];
       if (!enemy.isAlive || enemy.isDocked || enemy.isDebris || enemy.team === ship.team) continue;
       if (
+        antiCapitalTorpedo &&
+        (enemy.hullClass === "strike_craft" || enemy.hullClass === "scout")
+      )
+        continue;
+      if (
         ship.hullClass === "strike_craft" &&
+        !antiCapitalTorpedo &&
         enemy.hullClass !== "strike_craft" &&
         enemy.hullClass !== "scout" &&
         (ship.fighterPhase !== "attack" || enemy.id !== primaryId)

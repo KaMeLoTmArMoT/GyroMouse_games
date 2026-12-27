@@ -155,6 +155,7 @@ export class ShipWeaponSystem {
         !inMountArc(ship, turret, beamTarget.pos))
     )
       return;
+    ship.warpBoostUntil = undefined;
     if ((!isBeam || turret.weapon.weaponType !== "beam_laser") && !laserPD) {
       const cdMult = ship.subsystems
         ? getCrewCooldownMultiplier(ship) * getReactorCooldownMultiplier(ship)
@@ -288,6 +289,7 @@ export class ShipWeaponSystem {
   ): void {
     const context = this.context;
     if (!ship.isAlive || ship.isDocked) return;
+    ship.warpBoostUntil = undefined;
     if (!ship.isDebris && context.intelEnabled && attackerId && rawDamage > 0) {
       const attacker = context.getShipById(attackerId);
       context.teamIntel.onDamageImpact(context.tickCount, attacker, ship);

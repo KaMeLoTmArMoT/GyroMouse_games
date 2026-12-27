@@ -626,7 +626,8 @@ export class FighterMissionSystem {
       if (tick !== this.decisions.get(ship)) {
         this.decisions.set(ship, tick);
         reassess.add(ship);
-        if (!threats.length) dogfightTarget(ship, aliveShips, timeElapsed);
+        if (!threats.length && !isTorpedoBomber(ship))
+          dogfightTarget(ship, aliveShips, timeElapsed);
       }
       if (threats.length) {
         navigation.adjust(navigation.dogfightAssignments, ship, ship.dogfightTargetId, -1);

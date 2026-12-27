@@ -402,8 +402,14 @@ export function reinforcementsDue(
   for (let wave = 1; wave <= reinforcements.waves; wave++) {
     const t = wave * reinforcements.intervalS;
     if (prevTimeS < t && nextTimeS >= t) {
-      spawned.push(...reinforcements.spawn(wave, 0, seed));
-      spawned.push(...reinforcements.spawn(wave, 1, seed));
+      const waveShips = [
+        ...reinforcements.spawn(wave, 0, seed),
+        ...reinforcements.spawn(wave, 1, seed),
+      ];
+      for (const ship of waveShips) {
+        ship.warpBoostUntil = t + 10;
+      }
+      spawned.push(...waveShips);
     }
   }
   return spawned;
