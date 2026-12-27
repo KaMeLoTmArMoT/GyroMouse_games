@@ -46,11 +46,22 @@ export const REWORK_PRESETS = [
 
 export type ReworkPresetId = (typeof REWORK_PRESETS)[number];
 
+export interface PendingWarpWave {
+  x: number;
+  y: number;
+  radius: number;
+  timeRemainingS: number;
+  team: 0 | 1;
+  count: number;
+  label: string;
+}
+
 export interface ReworkReinforcements {
   intervalS: number;
   waves: number;
   perSide: number;
   spawn: (wave: number, team: 0 | 1, seed: number) => ShipState[];
+  previewZone?: (wave: number, team: 0 | 1, seed: number) => { x: number; y: number; radius: number };
 }
 
 export interface ReworkPreset {
@@ -231,18 +242,55 @@ const MOSQUITO_WARP_WAVES_PER_SIDE = 100;
 const MOSQUITO_WARP_WAVES_COUNT = 4;
 const MOSQUITO_WARP_WAVES_INTERVAL_S = 60;
 
-function spawnMosquitoEdgeWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
+function waveZoneFromPositions(
+  positions: ReadonlyArray<{ x: number; y: number }>,
+  minRadius: number,
+  pad: number,
+): { x: number; y: number; radius: number } {
+  let sx = 0;
+  let sy = 0;
+  for (let i = 0; i < positions.length; i++) {
+    sx += positions[i].x;
+    sy += positions[i].y;
+  }
+  const cx = sx / positions.length;
+  const cy = sy / positions.length;
+  let maxDistSq = 0;
+  for (let i = 0; i < positions.length; i++) {
+    const dx = positions[i].x - cx;
+    const dy = positions[i].y - cy;
+    const dSq = dx * dx + dy * dy;
+    if (dSq > maxDistSq) maxDistSq = dSq;
+  }
+  return { x: cx, y: cy, radius: Math.max(minRadius, Math.sqrt(maxDistSq) + pad) };
+}
+
+function computeMosquitoEdgeWavePositions(
+  wave: number,
+  team: 0 | 1,
+  seed: number,
+): Array<{ x: number; y: number; heading: number }> {
   const rng = createRng(hashSeed(seed, wave, team));
   const baseAngle = team === 0 ? Math.PI : 0;
   const maxRadius = Math.max(400, ARENA_RADIUS - 220);
-  const ships: ShipState[] = [];
+  const positions: Array<{ x: number; y: number; heading: number }> = [];
   for (let i = 0; i < MOSQUITO_WARP_WAVES_PER_SIDE; i++) {
     const angle = baseAngle + (rng() - 0.5) * 0.55;
     const radius = Math.max(200, maxRadius - rng() * 180);
     const x = Math.cos(angle) * radius;
     const y = Math.sin(angle) * radius;
     const heading = Math.atan2(-y, -x);
-    ships.push(createMosquito(team, [x, y], heading, `w${wave}_t${team}_${i}`, i % 2 === 0));
+    positions.push({ x, y, heading });
+  }
+  return positions;
+}
+
+function spawnMosquitoEdgeWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
+  const positions = computeMosquitoEdgeWavePositions(wave, team, seed);
+  const ships: ShipState[] = [];
+  for (let i = 0; i < positions.length; i++) {
+    const p = positions[i];
+    ships.push(createMosquito(team, [p.x, p.y], p.heading, `w${wave}_t${team}_${i}`, i % 2 === 0));
   }
   return ships;
 }
@@ -251,20 +299,34 @@ const CAPITAL_WARP_WAVES_PER_SIDE = 2;
 const CAPITAL_WARP_WAVES_COUNT = 3;
 const CAPITAL_WARP_WAVES_INTERVAL_S = 45;
 
-function spawnCapitalEdgeWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
+function computeCapitalEdgeWavePositions(
+  wave: number,
+  team: 0 | 1,
+  seed: number,
+): Array<{ x: number; y: number; heading: number }> {
   const rng = createRng(hashSeed(seed, wave, team));
   const baseAngle = team === 0 ? Math.PI : 0;
   const radius = Math.max(400, ARENA_RADIUS - 520);
   const spread = 0.22;
-  const ships: ShipState[] = [];
+  const positions: Array<{ x: number; y: number; heading: number }> = [];
   for (let i = 0; i < CAPITAL_WARP_WAVES_PER_SIDE; i++) {
     const angle = baseAngle + (i === 0 ? -spread : spread) + (rng() - 0.5) * 0.06;
     const r = radius - rng() * 140;
     const x = Math.cos(angle) * r;
     const y = Math.sin(angle) * r;
     const heading = Math.atan2(-y, -x);
+    positions.push({ x, y, heading });
+  }
+  return positions;
+}
+
+function spawnCapitalEdgeWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
+  const positions = computeCapitalEdgeWavePositions(wave, team, seed);
+  const ships: ShipState[] = [];
+  for (let i = 0; i < positions.length; i++) {
+    const p = positions[i];
     const id = `cw${wave}_t${team}_${i}`;
-    ships.push(i === 0 ? createCruiser(team, [x, y], heading, id) : createFrigate(team, [x, y], heading, id));
+    ships.push(i === 0 ? createCruiser(team, [p.x, p.y], p.heading, id) : createFrigate(team, [p.x, p.y], p.heading, id));
   }
   return ships;
 }
@@ -277,6 +339,8 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
       waves: MOSQUITO_WARP_WAVES_COUNT,
       perSide: MOSQUITO_WARP_WAVES_PER_SIDE,
       spawn: spawnMosquitoEdgeWave,
+      previewZone: (wave, team, seed) =>
+        waveZoneFromPositions(computeMosquitoEdgeWavePositions(wave, team, seed), 260, 80),
     },
   },
   capital_warp_waves: {
@@ -286,12 +350,44 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
       waves: CAPITAL_WARP_WAVES_COUNT,
       perSide: CAPITAL_WARP_WAVES_PER_SIDE,
       spawn: spawnCapitalEdgeWave,
+      previewZone: (wave, team, seed) =>
+        waveZoneFromPositions(computeCapitalEdgeWavePositions(wave, team, seed), 280, 180),
     },
   },
 };
 
 export function getReworkPreset(id: ReworkPresetId): ReworkPreset {
   return REWORK_PRESET_CONFIGS[id] ?? { id };
+}
+
+export function getPendingReinforcementWaves(
+  preset: ReworkPreset | undefined,
+  seed: number,
+  currentTimeS: number,
+): PendingWarpWave[] {
+  const reinforcements = preset?.reinforcements;
+  if (!reinforcements?.previewZone) return [];
+  for (let wave = 1; wave <= reinforcements.waves; wave++) {
+    const waveTimeS = wave * reinforcements.intervalS;
+    if (waveTimeS > currentTimeS) {
+      const timeRemainingS = waveTimeS - currentTimeS;
+      const result: PendingWarpWave[] = [];
+      for (const team of [0, 1] as const) {
+        const zone = reinforcements.previewZone(wave, team, seed);
+        result.push({
+          x: zone.x,
+          y: zone.y,
+          radius: zone.radius,
+          timeRemainingS,
+          team,
+          count: reinforcements.perSide,
+          label: `W${wave}`,
+        });
+      }
+      return result;
+    }
+  }
+  return [];
 }
 
 export function reinforcementsDue(
@@ -311,6 +407,30 @@ export function reinforcementsDue(
     }
   }
   return spawned;
+}
+
+function spawnCarrierWing(ships: ShipState[], carrier: ShipState, team: 0 | 1): void {
+  for (let i = 0; i < 12; i++) {
+    const m = createMosquito(
+      team,
+      [carrier.pos[0], carrier.pos[1]],
+      carrier.heading,
+      `${carrier.id}_mosq_${i}`,
+      i % 2 === 0,
+    );
+    m.flagshipId = carrier.id;
+    ships.push(m);
+  }
+  for (let i = 0; i < 4; i++) {
+    const b = createTorpedoBomber(
+      team,
+      [carrier.pos[0], carrier.pos[1]],
+      carrier.heading,
+      `${carrier.id}_bomber_${12 + i}`,
+    );
+    b.flagshipId = carrier.id;
+    ships.push(b);
+  }
 }
 
 export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipState[] {
@@ -615,6 +735,9 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
       corv0.pos = [r0, 0];
       corv1.pos = [r1 * Math.cos(-flankAngle), r1 * Math.sin(-flankAngle)];
       corv2.pos = [r2 * Math.cos(flankAngle), r2 * Math.sin(flankAngle)];
+      corv0.flagshipId = giant.id;
+      corv1.flagshipId = giant.id;
+      corv2.flagshipId = giant.id;
       const ships: ShipState[] = [giant, corv0, corv1, corv2];
       spawnMixedStrike(ships, 1, 130, 36, rng);
       return ships;
@@ -694,32 +817,8 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
       const alienCarrier = createCarrier(1, [2200, 0], Math.PI, "carrier_1_0");
       ships.push(humanCarrier, alienCarrier);
 
-      const spawnWing = (carrier: ShipState, team: 0 | 1) => {
-        for (let i = 0; i < 12; i++) {
-          const m = createMosquito(
-            team,
-            [carrier.pos[0], carrier.pos[1]],
-            carrier.heading,
-            `${carrier.id}_mosq_${i}`,
-            i % 2 === 0,
-          );
-          m.flagshipId = carrier.id;
-          ships.push(m);
-        }
-        for (let i = 0; i < 4; i++) {
-          const b = createTorpedoBomber(
-            team,
-            [carrier.pos[0], carrier.pos[1]],
-            carrier.heading,
-            `${carrier.id}_bomber_${12 + i}`,
-          );
-          b.flagshipId = carrier.id;
-          ships.push(b);
-        }
-      };
-
-      spawnWing(humanCarrier, 0);
-      spawnWing(alienCarrier, 1);
+      spawnCarrierWing(ships, humanCarrier, 0);
+      spawnCarrierWing(ships, alienCarrier, 1);
       storeCarrierAuxiliaries(ships);
       return ships;
     }
@@ -754,7 +853,11 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
       t1Cruiser.pos = [anchorX + 150, cruiserY];
       t1Carrier.pos = [anchorX + 200, carrierY];
 
-      return [t0Giant, t0Cruiser, t0Carrier, t1Giant, t1Cruiser, t1Carrier];
+      const ships: ShipState[] = [t0Giant, t0Cruiser, t0Carrier, t1Giant, t1Cruiser, t1Carrier];
+      spawnCarrierWing(ships, t0Carrier, 0);
+      spawnCarrierWing(ships, t1Carrier, 1);
+      storeCarrierAuxiliaries(ships);
+      return ships;
     }
   }
 }

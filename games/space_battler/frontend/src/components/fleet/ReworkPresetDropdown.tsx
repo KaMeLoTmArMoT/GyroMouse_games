@@ -150,8 +150,8 @@ export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "
   },
   capital_warp_waves: {
     group: "Swarm & Fleet",
-    blue: "1 Giant + 1 Cruis + 1 Carrier (+3×2)",
-    red: "1 Alien Giant + 1 Cruis + 1 Carrier (+3×2)",
+    blue: "1 Giant + 1 Cruis + 1 Carrier + 12 Mosq + 4 Bomb (+3×2)",
+    red: "1 Alien Giant + 1 Cruis + 1 Carrier + 12 Mosq + 4 Bomb (+3×2)",
   },
 };
 

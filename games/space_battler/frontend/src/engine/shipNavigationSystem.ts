@@ -613,7 +613,7 @@ function selectNavigationTarget(
       if (fighter && enemy.id === wingTargetId && !wingTarget) wingTarget = enemy;
       if (preferCraft && enemy.hullClass !== "strike_craft" && enemy.hullClass !== "corvette")
         continue;
-      if (preferCapital && !isCapitalShip(enemy)) {
+      if (preferCapital && !isCapitalShip(enemy) && enemy.hullClass !== "tender") {
         if (!coordinated) continue;
         if (navigationDistanceSquared(hunter, enemy) > localEngagementRadiusSquared) continue;
         if (enemy.id !== previousId) {

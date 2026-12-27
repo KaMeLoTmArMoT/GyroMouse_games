@@ -189,6 +189,46 @@ describe("harmonic shield restoration", () => {
     sim.update(1 / 60);
     expect(recipient.shieldCurrent).toBeCloseTo(115 / 60);
   });
+
+  it("holds beam, blocks shieldCurrent, and accelerates shieldOfflineTimer at 2x until immediate restore", () => {
+    const donor = ship("donor", "tender", [-425, 0]);
+    const recipient = ship("recipient", "battleship");
+    recipient.shieldCurrent = 0;
+    recipient.shieldOfflineTimer = 3;
+    recipient.shieldDelayTimer = 5;
+    const system = new HarmonicShieldSystem();
+    advance(system, [donor, recipient], 0, 1);
+    expect(system.collectActiveBeams().map((beam) => beam.id)).toEqual(["donor:harmonic"]);
+    expect(recipient.shieldCurrent).toBe(0);
+    expect(recipient.shieldOfflineTimer).toBeCloseTo(2);
+
+    // Partial-tick transition: remaining 0.5s offline finishes in 0.5s of overlap, leaving 0.5s heal.
+    recipient.shieldOfflineTimer = 0.5;
+    system.update([donor, recipient], 2, 1);
+    expect(recipient.shieldOfflineTimer).toBe(0);
+    expect(recipient.shieldCurrent).toBeCloseTo(65 * 0.5);
+    expect(recipient.shieldDelayTimer).toBe(5);
+
+    // Full simulation ticks decrement offline timer at 2x (1x native + 1x harmonic).
+    const sim = new ClientCombatSimulation();
+    const simDonor = ship("sim_donor", "tender", [-425, 0]);
+    const simRecipient = ship("sim_recipient", "battleship");
+    simRecipient.shieldCurrent = 0;
+    simRecipient.shieldOfflineTimer = 2;
+    simRecipient.shieldDelayTimer = 5;
+    sim.addShip(simDonor);
+    sim.addShip(simRecipient);
+    for (let step = 0; step < 30; step++) sim.update(1 / 60); // 0.5s elapsed -> 1.0s offline remaining
+    expect(sim.activeBeams.map((beam) => beam.id)).toEqual(["sim_donor:harmonic"]);
+    expect(simRecipient.shieldCurrent).toBe(0);
+    expect(simRecipient.shieldOfflineTimer).toBeCloseTo(1);
+    for (let step = 0; step < 30; step++) sim.update(1 / 60); // another 0.5s -> timer reaches 0
+    expect(simRecipient.shieldOfflineTimer).toBeCloseTo(0);
+    expect(simRecipient.shieldCurrent).toBe(0);
+    for (let step = 0; step < 60; step++) sim.update(1 / 60); // 1s after reboot -> restores ignoring delay
+    expect(simRecipient.shieldDelayTimer).toBeGreaterThan(0);
+    expect(simRecipient.shieldCurrent).toBeCloseTo(65);
+  });
 });
 
 describe("tender haven amplification", () => {

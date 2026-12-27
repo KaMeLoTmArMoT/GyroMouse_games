@@ -38,7 +38,6 @@ import {
   getReworkPreset,
   REWORK_PRESETS,
   type ReworkPresetId,
-  reinforcementsDue,
 } from "./engine/reworkPresets";
 import { SCENARIOS } from "./engine/scenarios";
 import { isCapitalShip } from "./engine/shieldGeometry";
@@ -190,33 +189,13 @@ export default function App() {
     return () => clearTimeout(timeout);
   }, [breakdownNotification]);
 
-  const prevReinforcementTimeRef = useRef<{ sim: ClientCombatSimulation; timeS: number }>({
-    sim,
-    timeS: sim.timeElapsed,
-  });
-  useEffect(() => {
-    const reworkPresetId = parseReworkPresetId(enemyPresetId);
-    const presetConfig = reworkPresetId ? getReworkPreset(reworkPresetId) : undefined;
-    if (!presetConfig?.reinforcements) {
-      prevReinforcementTimeRef.current = { sim, timeS: sim.timeElapsed };
-      return;
-    }
-    const prev = prevReinforcementTimeRef.current;
-    const prevTimeS = prev.sim === sim ? prev.timeS : 0;
-    const nextTimeS = sim.timeElapsed;
-    prevReinforcementTimeRef.current = { sim, timeS: nextTimeS };
-    if (nextTimeS <= prevTimeS) return;
-    for (const ship of reinforcementsDue(presetConfig, 42, prevTimeS, nextTimeS)) {
-      sim.addShip(ship);
-    }
-  }, [sim, sim.timeElapsed, enemyPresetId, tick]);
-
   const { workerClient, workerPresenter, stepForward } = useWorkerSimulation(
     sim,
     showPerformance,
     performanceSamples,
     () => setTick((tick) => (tick + 1) % 10000),
     fogOfWar,
+    parseReworkPresetId(enemyPresetId),
   );
 
   useEffect(() => {

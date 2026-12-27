@@ -646,13 +646,43 @@ export class FighterMissionSystem {
       const groupIndex = this.wingGroupIndexScratch[w];
       const intel = this.context.intelEnabled ? this.context.teamIntel : undefined;
       const retained = wing.targetId ? navigation.byId.get(wing.targetId) : undefined;
-      const target =
-        (!reassess.has(leader) &&
+      const retainedTarget =
+        !reassess.has(leader) &&
         retained &&
         (!intel || intel.isKnown(leader.team, retained)) &&
         withinPursuitTheater(leader, retained, aliveShips)
           ? retained
-          : undefined) ??
+          : undefined;
+      let peelTender: ShipState | undefined;
+      if (!retainedTarget && groupIndex % 6 === 0) {
+        const tenders = navigation.hulls.get("tender");
+        if (tenders) {
+          let bestDistSq = Infinity;
+          for (let i = 0; i < tenders.length; i++) {
+            const enemy = tenders[i];
+            if (
+              enemy.team === leader.team ||
+              !isCombatAlive(enemy) ||
+              (intel && !intel.isKnown(leader.team, enemy))
+            ) {
+              continue;
+            }
+            const dx = enemy.pos[0] - leader.pos[0];
+            const dy = enemy.pos[1] - leader.pos[1];
+            const distSq = dx * dx + dy * dy;
+            if (
+              distSq < bestDistSq ||
+              (distSq === bestDistSq && peelTender && enemy.id < peelTender.id)
+            ) {
+              bestDistSq = distSq;
+              peelTender = enemy;
+            }
+          }
+        }
+      }
+      const target =
+        retainedTarget ??
+        peelTender ??
         findNavigationTarget(
           leader,
           orders.get(wing.groupId) ?? {

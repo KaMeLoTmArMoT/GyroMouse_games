@@ -1,6 +1,7 @@
 import type { ProjectileState, ShipState, SubsystemKey, SubsystemState } from "../types/combat";
 import { carrierFabricationProgress } from "./carrierHangar";
 import { FleetBreakdown } from "./fleetBreakdown";
+import type { PendingWarpWave } from "./reworkPresets";
 import type { ShieldHavenLease } from "./shieldHaven";
 import type { ClientCombatSimulation, FighterWingVisual } from "./simulation";
 
@@ -58,6 +59,7 @@ export interface SimulationPresentationMetadata {
   >;
   carrierFabrication: Record<string, ReturnType<typeof carrierFabricationProgress>>;
   fleetBreakdownText?: { team0: string; team1: string; full: string };
+  pendingWarpWaves?: PendingWarpWave[];
 }
 
 const FLEET_BREAKDOWN_INTERVAL = 15;
@@ -92,7 +94,10 @@ export class SimulationPresentationMetadataPacker {
     this.cloneForSameThread = cloneForSameThread;
   }
 
-  pack(sim: ClientCombatSimulation): SimulationPresentationMetadata {
+  pack(
+    sim: ClientCombatSimulation,
+    pendingWarpWaves?: PendingWarpWave[],
+  ): SimulationPresentationMetadata {
     const ships = sim.ships;
     const projectiles = sim.projectiles;
     const shipCount = ships.length;
@@ -279,6 +284,12 @@ export class SimulationPresentationMetadataPacker {
       carrierFabrication,
       fleetBreakdownText,
       leases,
+      pendingWarpWaves:
+        pendingWarpWaves && pendingWarpWaves.length > 0
+          ? clone
+            ? pendingWarpWaves.map((w) => ({ ...w }))
+            : pendingWarpWaves
+          : undefined,
     };
   }
 }

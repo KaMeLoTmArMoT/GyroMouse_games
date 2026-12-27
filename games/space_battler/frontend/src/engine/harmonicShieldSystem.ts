@@ -160,12 +160,22 @@ export class HarmonicShieldSystem {
       }
       if (!cycle.recipient) continue;
       const recipient = cycle.recipient;
-      const amount = Math.min(
-        recipient.shieldMax - recipient.shieldCurrent,
-        HARMONIC_RATE * Math.max(0, Math.min(time, cycle.activeUntil) - start),
-      );
-      recipient.shieldCurrent += amount;
-      onRestore?.(recipient, amount);
+      const overlapDt = Math.max(0, Math.min(time, cycle.activeUntil) - start);
+      let healDt = overlapDt;
+      const offlineTimer = recipient.shieldOfflineTimer ?? 0;
+      if (offlineTimer > 0 && overlapDt > 0) {
+        const extraDt = Math.min(offlineTimer, overlapDt);
+        recipient.shieldOfflineTimer = Math.max(0, offlineTimer - extraDt);
+        healDt = overlapDt - extraDt;
+      }
+      if (healDt > 0) {
+        const amount = Math.min(
+          recipient.shieldMax - recipient.shieldCurrent,
+          HARMONIC_RATE * healDt,
+        );
+        recipient.shieldCurrent += amount;
+        onRestore?.(recipient, amount);
+      }
     }
     this.cleanup(ships, time);
   }

@@ -1,6 +1,13 @@
 import { configureArena, DEFAULT_ARENA_RADIUS } from "./arenaBoundary";
 import { FleetBreakdown } from "./fleetBreakdown";
 import { buildFleetFromSlots } from "./fleetBuilder";
+import {
+  getPendingReinforcementWaves,
+  getReworkPreset,
+  REWORK_PRESETS,
+  type ReworkPreset,
+  reinforcementsDue,
+} from "./reworkPresets";
 import { ClientCombatSimulation } from "./simulation";
 import { SimulationPresentationMetadataPacker } from "./simulationPresentationMetadata";
 import type {
@@ -37,6 +44,8 @@ export class SimulationWorkerHost {
   private lastPublishAtMs = -1;
   private dirty = false;
   private disposed = false;
+  private reworkPreset: ReworkPreset | undefined;
+  private reworkSeed = 42;
   private readonly send: (message: SimulationWorkerResponse, transfer?: ArrayBuffer[]) => void;
   private readonly synchronous: boolean;
 
@@ -81,6 +90,16 @@ export class SimulationWorkerHost {
         });
         this.simulation = sim;
         sim.crewVeterancy = { ...message.config.crewVeterancy };
+        this.reworkSeed = message.config.reworkSeed ?? 42;
+        const presetId = message.config.reworkPresetId
+          ? REWORK_PRESETS.find((id) => id === message.config.reworkPresetId)
+          : undefined;
+        this.reworkPreset = presetId ? getReworkPreset(presetId) : undefined;
+        const reinforcements = this.reworkPreset?.reinforcements;
+        if (reinforcements) {
+          const maxWaveTime = reinforcements.waves * reinforcements.intervalS;
+          sim.hasPendingReinforcements = () => sim.timeElapsed < maxWaveTime;
+        }
         this.attachEvents(sim);
         for (const fleet of message.config.fleets) {
           for (const ship of buildFleetFromSlots(
@@ -178,6 +197,7 @@ export class SimulationWorkerHost {
     this.steps = [];
     this.events = [];
     this.buffers = [];
+    this.reworkPreset = undefined;
     this.simulation = null;
   }
 
@@ -229,9 +249,20 @@ export class SimulationWorkerHost {
     if (!step || !sim) return;
     if (sim.winner !== -1) {
       this.tick++;
+      const prevTimeS = sim.timeElapsed;
       sim.update(1 / 60, (duration) => {
         this.stepDurationMs = duration;
       });
+      if (this.reworkPreset?.reinforcements) {
+        for (const ship of reinforcementsDue(
+          this.reworkPreset,
+          this.reworkSeed,
+          prevTimeS,
+          sim.timeElapsed,
+        )) {
+          sim.addShip(ship);
+        }
+      }
       this.dirty = true;
     }
     const remainingAfter = --step.remaining;
@@ -291,7 +322,16 @@ export class SimulationWorkerHost {
         epoch: this.epoch,
         buffer,
         byteLength,
-        presentation: this.presentation.pack(this.simulation),
+        presentation: this.presentation.pack(
+          this.simulation,
+          this.reworkPreset?.reinforcements
+            ? getPendingReinforcementWaves(
+                this.reworkPreset,
+                this.reworkSeed,
+                this.simulation.timeElapsed,
+              )
+            : undefined,
+        ),
         stepDurationMs: this.stepDurationMs,
         sentAtMs: performance.timeOrigin + performance.now(),
       },

@@ -49,7 +49,7 @@ const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; te
   fleet_vs_fleet: { total: 130, team0: 65, team1: 65 },
   carrier_vs_carrier: { total: 34, team0: 17, team1: 17 },
   giant_tender_vs_mixed_strike: { total: 112, team0: 2, team1: 110 },
-  capital_warp_waves: { total: 6, team0: 3, team1: 3 },
+  capital_warp_waves: { total: 38, team0: 19, team1: 19 },
 };
 
 function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number): Uint8Array {

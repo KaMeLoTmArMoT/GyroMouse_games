@@ -8,6 +8,7 @@ import {
   HARMONIC_SURFACE_GAP,
 } from "../engine/harmonicShieldSystem";
 import { EW_JAM_RADIUS } from "../engine/navigationContext";
+import type { PendingWarpWave } from "../engine/reworkPresets";
 import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import type { ClientCombatSimulation } from "../engine/simulation";
 import {
@@ -142,6 +143,48 @@ export function bindSimulationEvents(
   };
 }
 
+function drawPendingWarpWaves(
+  ctx: CanvasRenderingContext2D,
+  waves: readonly PendingWarpWave[] | undefined,
+  timeElapsed: number,
+  verticalScale: number,
+  zoom: number,
+): void {
+  if (!waves || waves.length === 0) return;
+  const invZoom = 1 / Math.max(0.05, zoom);
+  const overlay = unpitchedStrokeContext(ctx, verticalScale);
+  for (let i = 0; i < waves.length; i++) {
+    const wave = waves[i];
+    const color = wave.team === 0 ? "#38bdf8" : "#f87171";
+    const imminent = wave.timeRemainingS <= 10;
+    const far = wave.timeRemainingS > 15;
+    const pulse = imminent ? 0.5 + 0.5 * Math.sin(timeElapsed * 5.0) : 0;
+    const ringAlpha = far ? 0.22 : imminent ? 0.45 + 0.35 * pulse : 0.36;
+    const labelAlpha = far ? 0.48 : imminent ? 0.78 + 0.22 * pulse : 0.68;
+
+    overlay.save();
+    overlay.strokeStyle = color;
+    overlay.globalAlpha = ringAlpha;
+    overlay.lineWidth = (imminent ? 2.0 : 1.35) * invZoom;
+    overlay.setLineDash([12 * invZoom, 8 * invZoom]);
+    overlay.beginPath();
+    overlay.arc(wave.x, wave.y, wave.radius, 0, Math.PI * 2);
+    overlay.stroke();
+    overlay.restore();
+
+    ctx.save();
+    ctx.translate(wave.x, wave.y);
+    ctx.scale(invZoom, invZoom / verticalScale);
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = color;
+    ctx.globalAlpha = labelAlpha;
+    ctx.fillText(`WARP ${wave.timeRemainingS.toFixed(1)}s · +${wave.count}`, 0, 0);
+    ctx.restore();
+  }
+}
+
 export function renderTacticalFrame(
   canvas: HTMLCanvasElement,
   sim: TacticalPresentationState,
@@ -179,6 +222,7 @@ export function renderTacticalFrame(
 
   const safeRadius = activeArenaRadius(sim.timeElapsed);
   drawTacticalGrid(ctx, sim.timeElapsed, camera.pitchDeg, safeRadius);
+  drawPendingWarpWaves(ctx, sim.pendingWarpWaves, sim.timeElapsed, verticalScale, camera.zoom);
   const selectedSpottedShip = selectedShipId
     ? sim.ships.find(
         (ship) =>

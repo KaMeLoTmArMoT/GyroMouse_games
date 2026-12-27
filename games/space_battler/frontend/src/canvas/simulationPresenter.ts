@@ -2,6 +2,7 @@ import type { PerformanceSamples } from "../components/PerformanceHud";
 import { updateMapObstacles } from "../engine/battleMaps";
 import { carrierFabricationProgress } from "../engine/carrierHangar";
 import { FleetBreakdown } from "../engine/fleetBreakdown";
+import type { PendingWarpWave } from "../engine/reworkPresets";
 import type { ShieldHavenSystem } from "../engine/shieldHaven";
 import type { ClientCombatSimulation } from "../engine/simulation";
 import type { SimulationWorkerClient } from "../engine/simulationWorkerClient";
@@ -29,6 +30,7 @@ export type TacticalPresentationState = Pick<
 > & {
   shieldHaven: Pick<ShieldHavenSystem, "getLease">;
   getCarrierFabrication: (ship: ShipState) => ReturnType<typeof carrierFabricationProgress>;
+  pendingWarpWaves?: PendingWarpWave[];
 };
 
 // Add the velocity-dependent part of cubic Hermite interpolation to a linear
@@ -329,6 +331,7 @@ export class SimulationPresenter {
       if (!this.aliveProjectileIds.has(id)) this.projectiles.delete(id);
     }
     this.state.activeBeams = metadata.activeBeams;
+    this.state.pendingWarpWaves = metadata.pendingWarpWaves;
     this.simulation.winner = metadata.winner;
     this.simulation.winnerDeclaredTime = metadata.winnerDeclaredTime;
     this.simulation.stats = metadata.stats;
