@@ -3,6 +3,8 @@ import {
   REWORK_PRESET_GROUPS,
   REWORK_PRESET_META,
 } from "../src/components/fleet/ReworkPresetDropdown";
+import { OrdnanceAvoidanceBlock } from "../src/engine/flightBehaviors";
+import { spinalEscape } from "../src/engine/flightCapitalManeuvers";
 import {
   eligibleHarmonicRecipient,
   HARMONIC_SURFACE_GAP,
@@ -23,6 +25,7 @@ import {
 } from "../src/engine/reworkProfiles";
 import { hullEllipseAxes, shieldEnvelopeRadius } from "../src/engine/shieldGeometry";
 import { ShieldHavenSystem } from "../src/engine/shieldHaven";
+import { ClientCombatSimulation } from "../src/engine/simulation";
 import { SENSOR_PROFILES } from "../src/engine/teamIntel";
 import type { ShipState, WeaponDefinition } from "../src/types/combat";
 
@@ -353,6 +356,103 @@ describe("rework invariants", () => {
           `${name}: missileMaxSpeed ${w.missileMaxSpeed} must be >= projectileSpeed ${w.projectileSpeed}`,
         ).toBe(true);
       }
+    }
+  });
+
+  it("spinal avoidance ignores zero-speed spinal turrets behind (x <= 0) and ahead (x > 0) without NaN or phantom dodge", () => {
+    const enemy = createAlienNoseSniperGiant(1, [0, 0], 0, "nan_enemy_giant");
+    const spinal = enemy.turrets.find((t) => t.isSpinalGimbal);
+    expect(spinal, "expected spinal turret on alien giant").toBeDefined();
+    if (!spinal) return;
+    enemy.turrets = [
+      {
+        ...spinal,
+        cooldownTimer: 0,
+        weapon: { ...spinal.weapon, projectileSpeed: 0 },
+      },
+    ];
+    enemy.heading = 0;
+    const muzzleX = enemy.pos[0] + spinal.offset[0];
+    const craft = createCorvette(0, [0, 0], 0, "nan_craft");
+
+    const cases: Array<{ label: string; x: number; expectZero: boolean }> = [
+      { label: "far behind (4200u)", x: muzzleX - 4200, expectZero: true },
+      { label: "close behind (x <= 0)", x: muzzleX - 10, expectZero: true },
+      { label: "in front (x > 0)", x: muzzleX + 500, expectZero: false },
+    ];
+    for (const { label, x, expectZero } of cases) {
+      craft.pos = [x, 0];
+      craft.escapeUntil = 0;
+
+      const esc = spinalEscape(craft, [craft, enemy], [], 0);
+      expect(esc.every(Number.isFinite), `${label}: spinalEscape must be finite`).toBe(true);
+      expect(
+        Math.hypot(esc[0], esc[1]),
+        `${label}: no 2x maxSpeed phantom dodge kick`,
+      ).toBeLessThan(craft.maxSpeed * 2);
+      if (expectZero) {
+        expect(esc, `${label}: zero phantom dodge from spinalEscape`).toEqual([0, 0]);
+      }
+
+      const direct = OrdnanceAvoidanceBlock(craft, [], [craft, enemy], 0, "corridor", [10, -20]);
+      expect(direct.every(Number.isFinite), `${label}: OrdnanceAvoidanceBlock must be finite`).toBe(
+        true,
+      );
+      if (expectZero) {
+        expect(direct, `${label}: base velocity unchanged with zero phantom dodge`).toEqual([
+          10, -20,
+        ]);
+      }
+    }
+  });
+
+  it("simulation finiteness: dreadnought_armada_vs_carrier_swarm keeps all ships and projectiles finite", () => {
+    const sim = new ClientCombatSimulation();
+    for (const ship of assembleReworkPreset("dreadnought_armada_vs_carrier_swarm", 42)) {
+      sim.addShip(ship);
+    }
+
+    const dt = 1 / 60;
+    for (let tick = 0; tick < 120; tick++) {
+      sim.update(dt);
+    }
+
+    expect(sim.ships.length).toBeGreaterThan(0);
+    for (const ship of sim.ships) {
+      expect(
+        Number.isFinite(ship.pos[0]) && Number.isFinite(ship.pos[1]),
+        `${ship.id}: non-finite pos ${ship.pos}`,
+      ).toBe(true);
+      expect(
+        Number.isFinite(ship.velocity[0]) && Number.isFinite(ship.velocity[1]),
+        `${ship.id}: non-finite velocity ${ship.velocity}`,
+      ).toBe(true);
+      expect(Number.isFinite(ship.heading), `${ship.id}: non-finite heading ${ship.heading}`).toBe(
+        true,
+      );
+      expect(
+        Number.isFinite(ship.shieldCurrent),
+        `${ship.id}: non-finite shieldCurrent ${ship.shieldCurrent}`,
+      ).toBe(true);
+      expect(
+        Number.isFinite(ship.armorCurrent),
+        `${ship.id}: non-finite armorCurrent ${ship.armorCurrent}`,
+      ).toBe(true);
+      expect(
+        Number.isFinite(ship.hullCurrent),
+        `${ship.id}: non-finite hullCurrent ${ship.hullCurrent}`,
+      ).toBe(true);
+    }
+
+    for (const proj of sim.projectiles) {
+      expect(
+        Number.isFinite(proj.pos[0]) && Number.isFinite(proj.pos[1]),
+        `${proj.id}: non-finite projectile pos ${proj.pos}`,
+      ).toBe(true);
+      expect(
+        Number.isFinite(proj.velocity[0]) && Number.isFinite(proj.velocity[1]),
+        `${proj.id}: non-finite projectile velocity ${proj.velocity}`,
+      ).toBe(true);
     }
   });
 });
