@@ -10,7 +10,12 @@ import {
 } from "../engine/teamIntel";
 import type { IntelView, ProjectileState, ShipState } from "../types/combat";
 import type { LaserBeamEffect, ParticleEffect, VisualEffectsManager } from "./effects";
-import { drawGlowLine, explosionCoreSprite, shieldImpactGlowSprite } from "./glowSprites";
+import {
+  drawGlowLine,
+  drawRadialGlow,
+  explosionCoreSprite,
+  shieldImpactGlowSprite,
+} from "./glowSprites";
 import { renderBeam, renderProjectile } from "./projectileRenderer";
 import { discVisible, segmentVisible, type Viewport } from "./viewport";
 
@@ -293,6 +298,76 @@ function renderSparkBatch(
   batchBuckets.clear();
 }
 
+function renderWarpGateFlares(
+  ctx: CanvasRenderingContext2D,
+  effects: VisualEffectsManager,
+  viewport: Viewport,
+): void {
+  const gates = effects.warpGates;
+  if (gates.length === 0) return;
+  ctx.save();
+  for (let i = 0; i < gates.length; i++) {
+    const gate = gates[i];
+    const elapsed = gate.maxDuration - gate.remainingDuration;
+    if (elapsed <= 0 || gate.remainingDuration <= 0) continue;
+    const maxPulseR = gate.radius * 1.85;
+    if (!discVisible(viewport, gate.pos, maxPulseR + 8)) continue;
+
+    const isBlue = gate.team === 0;
+    const glowColor = isBlue ? "rgba(56, 189, 248, 0.75)" : "rgba(192, 132, 252, 0.75)";
+    const ringColor = isBlue ? "rgba(125, 211, 252, 1)" : "rgba(233, 213, 255, 1)";
+    const opening = Math.min(1, elapsed / 0.2);
+    const closing = Math.min(1, gate.remainingDuration / 0.3);
+    const [gx, gy] = gate.pos;
+
+    // Brief dramatic core bloom that peaks during the ship emergence window (~0.48s).
+    const emergence =
+      elapsed >= 0.38
+        ? Math.max(0, 1 - Math.abs(elapsed - 0.52) / 0.26)
+        : 0.35 * opening;
+    if (emergence > 0.02) {
+      const coreR = gate.radius * (0.55 + 0.75 * emergence) * Math.max(0.35, closing);
+      ctx.globalAlpha = Math.min(1, emergence * 0.92 * Math.max(0.25, closing));
+      drawRadialGlow(ctx, gx, gy, coreR, glowColor, "#ffffff");
+    }
+
+    // Crisp concentric emergence pulse ring expanding outward as reinforcements pop in.
+    if (elapsed >= 0.4) {
+      const pulseT = Math.min(1, (elapsed - 0.4) / 0.38);
+      const pulseAlpha = (1 - pulseT) * (1 - pulseT * 0.35);
+      const pulseR = gate.radius * (0.45 + 1.35 * pulseT);
+      ctx.globalAlpha = pulseAlpha * 0.85;
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = Math.max(1.2, gate.radius * 0.055 * (1 - pulseT * 0.55));
+      ctx.beginPath();
+      ctx.arc(gx, gy, pulseR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Secondary inner crisp echo ring for depth without shadowBlur.
+      if (pulseT > 0.08) {
+        const innerR = gate.radius * (0.28 + 0.9 * pulseT);
+        ctx.globalAlpha = pulseAlpha * 0.58;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = Math.max(0.9, gate.radius * 0.025 * (1 - pulseT * 0.5));
+        ctx.beginPath();
+        ctx.arc(gx, gy, innerR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else {
+      // Subtle pre-emergence convergence ring so incoming wave location reads cleanly.
+      const gatherT = Math.min(1, elapsed / 0.4);
+      const gatherR = gate.radius * (1.25 - 0.45 * gatherT);
+      ctx.globalAlpha = gatherT * 0.4;
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = Math.max(1, gate.radius * 0.026);
+      ctx.beginPath();
+      ctx.arc(gx, gy, gatherR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 export function renderPreHullEffects(
   ctx: CanvasRenderingContext2D,
   effects: VisualEffectsManager,
@@ -304,6 +379,7 @@ export function renderPreHullEffects(
   fogOfWarEnabled = false,
 ): void {
   effects.render(ctx);
+  renderWarpGateFlares(ctx, effects, viewport);
 
   for (let i = 0; i < effects.beams.length; i++) {
     const resolved = resolveBeamForIntel(effects.beams[i], ships, intelView, fogOfWarEnabled);
@@ -471,7 +547,7 @@ export function renderPreHullEffects(
       if (filterIntel && !isProjectileVisibleInIntel(proj, ships, intelView, fogOfWarEnabled)) {
         continue;
       }
-      const cullR = proj.weaponType === "railgun" ? 56 : 30;
+      const cullR = proj.weaponType === "railgun" ? 68 : 30;
       if (!discVisible(viewport, proj.pos, cullR)) continue;
       renderProjectile(ctx, proj, 1, zoom, baseTransform);
     }
@@ -483,7 +559,7 @@ export function renderPreHullEffects(
       ) {
         continue;
       }
-      const cullR = effect.projectile.weaponType === "railgun" ? 56 : 30;
+      const cullR = effect.projectile.weaponType === "railgun" ? 68 : 30;
       if (!discVisible(viewport, effect.projectile.pos, cullR)) continue;
       const alpha = effect.remainingDuration / effect.maxDuration;
       ctx.globalAlpha = baseAlpha * alpha;

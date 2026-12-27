@@ -192,6 +192,25 @@ and visible) and 160 fixed simulation-step durations:
 
       - **\*Host timing note:** Untouched phases (`broadphase`, `fc`, `proj.step`) ran ~22–29% faster than the Wave 7b run due to lower host CPU load. Normalized against `broadphase`, the real pure-JS Wave 7c win is `col` dropping **-61.2%** (`proj-stress`) and **-63.1%** (`mega-stress`) while preserving exact `opCounters` and `bench:swarm` outcomes.
       - **Cumulative `Wave 6b → Wave 7c` summary:** `proj-stress` (120t) `19.347 → 12.339 ms` (**-36.2%**), `mega-stress` (120t) `46.038 → 29.600 ms` (**-35.7%**), `bench:swarm` (300v300, 300t) `5.256 → 6.24 ms/tick` (`+18.7%`, staggered cadence + host variance).
+
+### Cumulative Summary (Baseline → Wave 7c)
+
+Exact recorded numbers from the sections above (`—` = not measured in that wave; `*` = host CPU contention variance noted above).
+
+| Milestone | Key Focus | `bench:swarm` 300v300 (`avg`) | `proj-stress` (`avg`) | `mega-stress` (`avg`) | Other Recorded Win |
+|---|---|---:|---:|---:|---|
+| Baseline | Pre-Wave 1 baseline | `14.320 ms` | — | — | `stress` `8.345 ms` |
+| **Wave 1** | `fc.acquire` spatial grid + `nav.findTarget` fast paths | `6.741 ms` | — | — | `stress` `5.279 ms` |
+| **Wave 2** | Single-pass `ProjectileEngine` grid bitset + scalar ellipse hit | `6.087 ms` | `30.121 ms` (300t) | — | `stress` `5.007 ms`; `proj.step` `0.344 → 0.156 ms` (swarm) |
+| **Wave 3** | Worker `MessageChannel` yield + coalesced `publish()` + fixed-schema metadata packer | — | — | — | `proj-stress` transport `5.115 → 0.577 ms/tick` |
+| **Wave 4** | Render projectile batching + pre-baked composite sprites | — | — | — | `renderProjectileBench` `0.339 → 0.223 ms/frame` (**-34.2%**) |
+| **Wave 5a–5c** | Missile threat cache, hoisted FC, nav/collision caches & pooled buffers | `6.134 ms` | `22.387 ms` (300t) | `59.007 ms` (300t) | `proj-stress` transport `0.547 ms/tick` |
+| **Wave 6a** | H1–H5 + N1 range/quadrant FC pruning & nav precomputes | — | `24.287 ms` (120t) | `53.064 ms` (120t) | `proj-stress` `losChecks` `5,796,299 → 0` |
+| **Wave 6b** | N2 dual-layer separation grid + N3 LUT/obstaclePool + N4 team proj grid | `5.256 ms` | `19.347 ms` (120t) | `46.038 ms` (120t) | `projectileHitTests` `-88.4%` (`proj-stress`) / `-90.5%` (`mega-stress`) |
+| **Wave 7a** | `K=8`/PD `K=4` FC stagger, `K=3` strike stagger, Giant turn hysteresis | `5.06 ms` | `14.908 ms` (120t) | `36.822 ms` (120t) | `fc` `-66.8%` (`proj-stress`) / `-67.7%` (`mega-stress`) |
+| **Wave 7b** | Remove `nav` O(N) scans & `beamEscape` allocs; drop `STRIKE_CYCLE_STAGGER` | `6.51 ms`* | `18.442 ms` (120t)* | `41.189 ms` (120t)* | `nav/bp` `-14.6%` (`proj-stress`) / `-21.4%` (`mega-stress`) |
+| **Wave 7c** | Pure-JS 3-layer collision grid & flat `FighterSys` typed-array pools | `6.24 ms`* | `12.339 ms` (120t)* | `29.600 ms` (120t)* | `col` `-71.5%` (`proj-stress`) / `-71.4%` (`mega-stress`) |
+
   - **Cumulative `Baseline → Wave 5c` summary (Ryzen 7 7700, Node 24, `1/60` s):**
     - `bench:swarm --size 300 --ticks 300` (Wave 0 → Wave 5c): `avg 14.320 → 6.134 ms` (**-57.2%**, **2.33×** speedup), `p95 23.589 → 8.928 ms` (**-62.2%**), `p99 28.032 → 14.289 ms` (**-49.0%**).
     - `proj-stress --profile` (Wave 2 → Wave 5c): Total `avg 30.121 → 22.387 ms` (**-25.7%**), `p95 40.510 → 29.344 ms` (**-27.6%**), `p99 46.615 → 35.263 ms` (**-24.4%**); transport `5.115 → 0.547 ms/tick` (**9.35×** faster).
