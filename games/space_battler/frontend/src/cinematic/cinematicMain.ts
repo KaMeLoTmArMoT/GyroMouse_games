@@ -69,7 +69,20 @@ function mountUI() {
         display: flex; align-items: center; gap: 10px; padding: 10px 14px;
         background: #0c1220; border-bottom: 1px solid #1e293b; flex-wrap: wrap;
       }
-      header h1 { font-size: 14px; font-weight: 600; margin: 0 8px 0 0; }
+      .nav-tabs {
+        display: flex; align-items: center; background: #18181b;
+        border: 1px solid #27272a; border-radius: 8px; padding: 4px; gap: 2px;
+        margin-right: 6px;
+      }
+      .nav-tab {
+        padding: 4px 12px; font-size: 12px; font-weight: 500; border-radius: 6px;
+        color: #a1a1aa; text-decoration: none; display: inline-flex; align-items: center;
+        gap: 6px; transition: color 0.15s, background 0.15s;
+      }
+      .nav-tab:hover { color: #e4e4e7; }
+      .nav-tab.active {
+        background: #06b6d4; color: #09090b; font-weight: 600;
+      }
       button, select, label.btn {
         background: #162033; color: #e2e8f0; border: 1px solid #1e293b;
         border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer;
@@ -99,7 +112,11 @@ function mountUI() {
       }
     </style>
     <header>
-      <h1>Space Battler — Cinematic (Live Sim)</h1>
+      <nav class="nav-tabs" aria-label="Space Battler views">
+        <a class="nav-tab" href="./index.html">🔧 Fleet Builder</a>
+        <a class="nav-tab" href="./index.html">🧭 Tactical Grid</a>
+        <span class="nav-tab active" aria-current="page">🎞 Cinematic</span>
+      </nav>
       <button id="playBtn" class="primary">Play</button>
       <button id="resetBtn">Reset</button>
       <select id="audioSelect"></select>
