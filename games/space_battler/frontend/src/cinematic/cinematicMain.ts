@@ -410,6 +410,55 @@ function startPlayer(timeline: CinematicTimeline) {
       ctx.stroke();
     }
 
+    // Real simulation beams (Alien Giant main laser, harmonic beams, etc.)
+    for (const beam of sim.activeBeams) {
+      const baseColor = beam.color ?? (beam.ownerTeam === 1 ? "#fb7185" : "#38bdf8");
+      const [x0, y0] = beam.from;
+      const [x1, y1] = beam.to;
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = baseColor;
+      ctx.globalAlpha = 0.24 + fx.glowPulse * 0.14;
+      ctx.lineWidth = beam.harmonic ? 26 : 38;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = beam.harmonic ? 10 : 14;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#f8fafc";
+      ctx.globalAlpha = 0.92;
+      ctx.lineWidth = beam.harmonic ? 3 : 5;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+
+      // Muzzle & impact flares
+      for (const [fxX, fxY, rad] of [
+        [x0, y0, 26],
+        [x1, y1, 42 + fx.glowPulse * 18],
+      ] as const) {
+        const g = ctx.createRadialGradient(fxX, fxY, 0, fxX, fxY, rad);
+        g.addColorStop(0, "rgba(255,255,255,0.95)");
+        g.addColorStop(0.4, baseColor);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.arc(fxX, fxY, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // Real simulation projectiles
     for (const p of sim.projectiles) {
       const isAlien = p.ownerTeam === 1;
