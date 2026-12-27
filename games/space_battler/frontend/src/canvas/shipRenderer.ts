@@ -762,52 +762,71 @@ function drawHullDamage(ctx: CanvasRenderingContext2D, ship: ShipState, decals: 
   ctx.save();
   const baseAlpha = ctx.globalAlpha;
 
-  for (const [x, y] of decals) {
-    const rx = Math.min(s * 0.12, Math.max(8, s * 0.045));
-    const ry = rx * 0.65;
-    ctx.fillStyle = "rgba(8, 10, 14, 0.36)";
+  for (let i = 0; i < decals.length; i++) {
+    const [x, y] = decals[i];
+    const scale = 0.72 + ((i * 37) % 10) * 0.055;
+    const aspect = 0.55 + ((i * 23) % 7) * 0.05;
+    const angle = i * 1.15 + 0.4;
+    const rx = Math.min(12, Math.max(3, s * 0.032)) * scale;
+    const ry = rx * aspect;
+    ctx.fillStyle = "rgba(12, 14, 18, 0.14)";
     ctx.beginPath();
-    ctx.ellipse(x, y, rx, ry, 0.4, 0, Math.PI * 2);
+    ctx.ellipse(x, y, rx * 1.35, ry * 1.35, angle, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "rgba(30, 22, 20, 0.28)";
-    ctx.lineWidth = Math.min(1.8, Math.max(0.6, rx * 0.09));
-    ctx.stroke();
-    ctx.fillStyle = "rgba(3, 5, 8, 0.48)";
+    ctx.fillStyle = "rgba(8, 10, 14, 0.24)";
     ctx.beginPath();
-    ctx.ellipse(x, y, rx * 0.52, ry * 0.52, 0.4, 0, Math.PI * 2);
+    ctx.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2);
     ctx.fill();
-  }
-
-  if (scarred || burning) {
-    ctx.strokeStyle = "#030508";
-    ctx.lineWidth = Math.max(1.2, s * 0.045);
+    ctx.fillStyle = "rgba(4, 6, 9, 0.34)";
     ctx.beginPath();
-    for (const side of [-1, 1]) {
-      ctx.moveTo(s * 0.12, side * s * 0.12);
-      ctx.lineTo(s * 0.25, side * s * 0.19);
-      ctx.lineTo(s * 0.21, side * s * 0.25);
-      ctx.lineTo(s * 0.36, side * s * 0.3);
-    }
-    ctx.stroke();
+    ctx.ellipse(x, y, rx * 0.5, ry * 0.5, angle, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   if (burning) {
-    const flicker = 0.75 + 0.25 * Math.sin(time / 85 + ship.pos[0]);
-    ctx.globalAlpha *= flicker;
-    for (const side of [-1, 1]) {
-      drawRadialGlow(ctx, s * 0.25, side * s * 0.22, Math.max(3, s * 0.14), "#f97316");
-      ctx.fillStyle = "#ef4420";
+    const anchors: Vector2[] =
+      decals.length > 0
+        ? decals.length <= 2
+          ? decals
+          : [decals[decals.length - 1], decals[Math.floor(decals.length / 2)]]
+        : [
+            [s * 0.18, -s * 0.14],
+            [s * 0.22, s * 0.12],
+          ];
+    const glowR = Math.min(14, Math.max(3.5, s * 0.08));
+    for (let i = 0; i < anchors.length; i++) {
+      const [ax, ay] = anchors[i];
+      const phase = time / (90 + i * 25) + ship.pos[0] + i * 2.1;
+      const flicker = 0.65 + 0.35 * Math.sin(phase);
+      ctx.globalAlpha = baseAlpha * flicker;
+      drawRadialGlow(ctx, ax, ay, glowR * (0.85 + 0.2 * flicker), "#f97316");
+      ctx.fillStyle = "rgba(251, 146, 60, 0.5)";
       ctx.beginPath();
-      ctx.moveTo(s * 0.18, side * s * 0.18);
-      ctx.lineTo(s * 0.25, side * s * (0.34 + flicker * 0.08));
-      ctx.lineTo(s * 0.32, side * s * 0.2);
-      ctx.closePath();
+      ctx.arc(ax, ay, Math.max(0.9, glowR * 0.22 * flicker), 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "#fbbf24";
+      const speckR = Math.max(0.6, glowR * 0.1);
+      ctx.fillStyle = "#fde68a";
       ctx.beginPath();
-      ctx.arc(s * 0.25, side * s * 0.21, Math.max(1, s * 0.035), 0, Math.PI * 2);
+      ctx.arc(
+        ax + Math.cos(phase * 1.3) * glowR * 0.28,
+        ay + Math.sin(phase * 1.7) * glowR * 0.28,
+        speckR,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.fillStyle = "rgba(251, 191, 36, 0.85)";
+      ctx.beginPath();
+      ctx.arc(
+        ax + Math.cos(phase * 0.9 + 2.4) * glowR * 0.42,
+        ay + Math.sin(phase * 1.2 + 1.8) * glowR * 0.36,
+        speckR * 0.75,
+        0,
+        Math.PI * 2,
+      );
       ctx.fill();
     }
+    ctx.globalAlpha = baseAlpha;
   }
 
   if (critical) {

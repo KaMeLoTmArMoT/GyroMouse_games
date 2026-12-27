@@ -3,6 +3,12 @@ import {
   REWORK_PRESET_GROUPS,
   REWORK_PRESET_META,
 } from "../src/components/fleet/ReworkPresetDropdown";
+import {
+  eligibleHarmonicRecipient,
+  HARMONIC_SURFACE_GAP,
+  harmonicSurfaceGap,
+  tenderSupportMaxCenterDist,
+} from "../src/engine/harmonicShieldSystem";
 import { assembleReworkPreset, REWORK_PRESETS } from "../src/engine/reworkPresets";
 import {
   createAlienNoseSniperGiant,
@@ -16,6 +22,7 @@ import {
   createTorpedoBomber,
 } from "../src/engine/reworkProfiles";
 import { hullEllipseAxes, shieldEnvelopeRadius } from "../src/engine/shieldGeometry";
+import { ShieldHavenSystem } from "../src/engine/shieldHaven";
 import { SENSOR_PROFILES } from "../src/engine/teamIntel";
 import type { ShipState, WeaponDefinition } from "../src/types/combat";
 
@@ -289,6 +296,31 @@ describe("rework invariants", () => {
       expect(countByRole(team0), `${id} blue counts`).toEqual(expectedBlue);
       expect(countByRole(team1), `${id} red counts`).toEqual(expectedRed);
     }
+  });
+
+  it("tender support reach: giant_tender_vs_mixed_strike spawn distance satisfies harmonic transfer and aura", () => {
+    const ships = assembleReworkPreset("giant_tender_vs_mixed_strike", 42);
+    const giant = ships.find((s) => s.id === "human_giant_0");
+    const tender = ships.find((s) => s.id === "tender_0_0");
+    expect(giant, "expected human_giant_0 in giant_tender_vs_mixed_strike").toBeDefined();
+    expect(tender, "expected tender_0_0 in giant_tender_vs_mixed_strike").toBeDefined();
+    if (!giant || !tender) return;
+
+    giant.shieldCurrent = giant.shieldMax * 0.5;
+    expect(harmonicSurfaceGap(tender, giant)).toBeLessThanOrEqual(HARMONIC_SURFACE_GAP);
+    expect(eligibleHarmonicRecipient(tender, giant)).toBe(true);
+
+    const haven = new ShieldHavenSystem();
+    haven.cleanup(ships);
+    expect(giant.havenRadiusMultiplier).toBe(1.2);
+    expect(haven.overflowMultiplier(giant)).toBe(0.9);
+
+    const outOfRange = tenderSupportMaxCenterDist(tender, giant) + 1;
+    tender.pos = [giant.pos[0] - outOfRange, giant.pos[1]];
+    expect(eligibleHarmonicRecipient(tender, giant)).toBe(false);
+    haven.cleanup(ships);
+    expect(giant.havenRadiusMultiplier).toBe(1);
+    expect(haven.overflowMultiplier(giant)).toBe(1);
   });
 
   it("weapon sanity: finite positive damage/cooldown/range and valid missileAccel speed cap", () => {

@@ -31,7 +31,6 @@ import {
 } from "./flightControl";
 import type { RangePhase } from "./flightCycles";
 import { hostileFlakThreats, isCombatAlive } from "./flightThreats";
-import { HARMONIC_RANGE } from "./harmonicShieldSystem";
 import {
   clamp,
   compareById,
@@ -83,6 +82,15 @@ const obstacleDecisions = new WeakMap<ShipState, { tick: number; correction: num
 
 const NON_FIGHTER_TARGET_STAGGER = 4;
 const STRIKE_STEERING_CADENCE = 3;
+const HARMONIC_RENDEZVOUS_GAP = 320;
+
+function harmonicRendezvousDistance(
+  a: ShipState,
+  b: ShipState,
+  gapScale = 1,
+): number {
+  return shieldEnvelopeRadius(a) + shieldEnvelopeRadius(b) + HARMONIC_RENDEZVOUS_GAP * gapScale;
+}
 
 interface CachedStrikeSteering {
   tick: number;
@@ -498,6 +506,22 @@ function selectNavigationTarget(
         combatCapital &&
         closeNavigationThreat(enemy, rangeSquared, navigationDistanceSquared(ship, enemy));
     }
+    const allTenders = context.hulls.get("tender");
+    if (allTenders) {
+      for (let i = 0; i < allTenders.length; i++) {
+        const enemy = allTenders[i];
+        if (enemy.team === ship.team) continue;
+        if (teamIntel && !teamIntel.isKnown(ship.team, enemy)) continue;
+        if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
+        const safe = !fighter || safeNavigationTarget(enemy, aliveShips, context);
+        if (fighter && !safe) continue;
+        hasSafeTarget = true;
+        candidates.push(enemy);
+        hasCloseCapitalThreat ||=
+          combatCapital &&
+          closeNavigationThreat(enemy, rangeSquared, navigationDistanceSquared(ship, enemy));
+      }
+    }
   }
   if (
     candidates.length === 0 &&
@@ -659,6 +683,7 @@ function selectNavigationTarget(
     if (
       preferCapital &&
       !isCapitalShip(enemy) &&
+      enemy.hullClass !== "tender" &&
       !(coordinated && local && (isolated || enemy.id === previousId))
     )
       continue;
@@ -903,7 +928,8 @@ export function updateShipNavigation(
     const rescueTarget = tenderRescueTarget(ship, aliveShips);
     if (
       rescueTarget &&
-      vecDistance(ship.pos, rescueTarget.pos) > HARMONIC_RANGE * 0.9 &&
+      vecDistance(ship.pos, rescueTarget.pos) >
+        harmonicRendezvousDistance(ship, rescueTarget, 0.9) &&
       ship.hullCurrent / Math.max(1, ship.hullMax) >= 0.35
     )
       thrustMultiplier = 1.35;
@@ -1149,7 +1175,8 @@ export function updateShipNavigation(
       if (risk >= 1.5) continue;
       const dx = ship.pos[0] - peer.pos[0];
       const dy = ship.pos[1] - peer.pos[1];
-      const score = 1 / (1 + Math.sqrt(dx * dx + dy * dy) / (HARMONIC_RANGE * 2.4)) - risk;
+      const reach = harmonicRendezvousDistance(ship, peer);
+      const score = 1 / (1 + Math.sqrt(dx * dx + dy * dy) / (reach * 2.4)) - risk;
       if (score > bestScore || (score === bestScore && tender && peer.id < tender.id)) {
         tender = peer;
         bestScore = score;
@@ -1162,7 +1189,7 @@ export function updateShipNavigation(
       const towardX = distance < 1e-6 ? 0 : dx / distance;
       const towardY = distance < 1e-6 ? 0 : dy / distance;
       const rendezvousSpeed = clamp(
-        (distance - HARMONIC_RANGE * 0.8) * 0.6,
+        (distance - harmonicRendezvousDistance(ship, tender, 0.8)) * 0.6,
         0,
         ship.maxSpeed * 0.6,
       );

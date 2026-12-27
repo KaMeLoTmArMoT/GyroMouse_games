@@ -676,24 +676,29 @@ export class VisualEffectsManager {
         ),
       );
     }
+    const hullColors = ["#334155", "#475569", "#64748b"];
     for (let i = 0; i < 5 && this.debrisShards.length < 200; i++) {
       const angle = impactAngle + (Math.random() - 0.5) * Math.PI * 2;
       const speed = 40 + Math.random() * 100;
       const lifetime = 0.8 + Math.random() * 0.7;
+      const hotEmber = i === 0;
+      const points: [number, number][] = [
+        [-0.95 - Math.random() * 0.25, -0.25 - Math.random() * 0.3],
+        [0.45 + Math.random() * 0.55, -0.35 - Math.random() * 0.25],
+        [0.85 + Math.random() * 0.3, 0.15 + Math.random() * 0.3],
+      ];
+      if (i % 2 === 0) {
+        points.push([-0.3 - Math.random() * 0.25, 0.25 + Math.random() * 0.35]);
+      }
       this.debrisShards.push({
         pos: [pos[0], pos[1]],
         velocity: [Math.cos(angle) * speed, Math.sin(angle) * speed],
         angle,
         rotationSpeed: (Math.random() - 0.5) * 6,
-        points: [
-          [-1, -0.4],
-          [0.8, -0.6],
-          [1, 0.4],
-          [-0.5, 0.6],
-        ],
-        color: "#475569",
-        accentColor: "#fb923c",
-        size: 2 + Math.random() * 3,
+        points,
+        color: hotEmber ? "#475569" : hullColors[Math.floor(Math.random() * hullColors.length)],
+        accentColor: hotEmber ? "#fb923c" : "#1e293b",
+        size: 1.2 + Math.random() * 1.6,
         remainingDuration: lifetime,
         maxDuration: lifetime,
       });

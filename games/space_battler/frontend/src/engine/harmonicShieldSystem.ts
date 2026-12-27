@@ -1,8 +1,10 @@
 import type { ShipState } from "../types/combat";
 import type { ActiveBeam, BeamFireCallback } from "./beamLaserSystem";
 import { vecDistance } from "./math2d";
+import { shieldEnvelopeRadius } from "./shieldGeometry";
 
 export const HARMONIC_RANGE = 500;
+export const HARMONIC_SURFACE_GAP = 220;
 export const HARMONIC_RATE = 65;
 export const HARMONIC_ACTIVE_SECONDS = 6;
 export const HARMONIC_CYCLE_SECONDS = 10;
@@ -19,6 +21,36 @@ interface HarmonicCycle {
   readyAt: number;
 }
 
+/** Un-amplified shield envelope radius used for Tender support checks to avoid circular aura scaling. */
+export function baseShieldEnvelopeRadius(ship: Pick<ShipState, "hullClass" | "size">): number {
+  return shieldEnvelopeRadius({
+    hullClass: ship.hullClass,
+    size: ship.size,
+    havenRadiusMultiplier: 1,
+  });
+}
+
+export function tenderSupportMaxCenterDist(
+  donor: Pick<ShipState, "hullClass" | "size">,
+  recipient: Pick<ShipState, "hullClass" | "size">,
+): number {
+  return Math.max(
+    HARMONIC_RANGE,
+    baseShieldEnvelopeRadius(donor) + baseShieldEnvelopeRadius(recipient) + HARMONIC_SURFACE_GAP,
+  );
+}
+
+export function harmonicSurfaceGap(
+  donor: Pick<ShipState, "hullClass" | "size" | "pos">,
+  recipient: Pick<ShipState, "hullClass" | "size" | "pos">,
+): number {
+  return (
+    vecDistance(donor.pos, recipient.pos) -
+    baseShieldEnvelopeRadius(donor) -
+    baseShieldEnvelopeRadius(recipient)
+  );
+}
+
 export function eligibleHarmonicRecipient(donor: ShipState, recipient: ShipState): boolean {
   return (
     donor.isAlive &&
@@ -28,7 +60,7 @@ export function eligibleHarmonicRecipient(donor: ShipState, recipient: ShipState
     recipient.hullClass !== "tender" &&
     recipient.team === donor.team &&
     recipient.shieldCurrent < recipient.shieldMax &&
-    vecDistance(donor.pos, recipient.pos) <= HARMONIC_RANGE
+    vecDistance(donor.pos, recipient.pos) <= tenderSupportMaxCenterDist(donor, recipient)
   );
 }
 

@@ -3,7 +3,10 @@
 import type { MapObstacle } from "../engine/battleMaps";
 import { spaceAudio } from "../engine/audioEngine";
 import { activeArenaRadius } from "../engine/flightControl";
-import { HARMONIC_RANGE } from "../engine/harmonicShieldSystem";
+import {
+  baseShieldEnvelopeRadius,
+  HARMONIC_SURFACE_GAP,
+} from "../engine/harmonicShieldSystem";
 import { EW_JAM_RADIUS } from "../engine/navigationContext";
 import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import type { ClientCombatSimulation } from "../engine/simulation";
@@ -230,7 +233,12 @@ export function renderTacticalFrame(
       ctx.lineWidth = 1.5;
       ctx.setLineDash([8, 8]);
       ctx.beginPath();
-      ctx.arc(...selectedSpottedShip.pos, HARMONIC_RANGE, 0, Math.PI * 2);
+      ctx.arc(
+        ...selectedSpottedShip.pos,
+        baseShieldEnvelopeRadius(selectedSpottedShip) + HARMONIC_SURFACE_GAP,
+        0,
+        Math.PI * 2,
+      );
       ctx.stroke();
       ctx.restore();
     }

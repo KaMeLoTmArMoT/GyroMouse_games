@@ -1148,6 +1148,7 @@ function scoreShipCandidate(
     enemy.hullClass === "cruiser";
   let role = enemy.id === primary?.id ? 2 : 0;
   if ((turret.isSpinalGimbal || weapon.weaponType === "missile") && capital) role += 3;
+  if (weapon.weaponType !== "point_defense" && enemy.hullClass === "tender") role += 1.5;
   if (
     (weapon.weaponType === "point_defense" || ship.hullClass === "strike_craft") &&
     enemy.hullClass === "strike_craft"
