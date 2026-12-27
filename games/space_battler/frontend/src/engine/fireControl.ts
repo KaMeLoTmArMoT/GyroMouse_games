@@ -33,9 +33,12 @@ import {
   projectileMaxHp,
 } from "./shipProfiles";
 import { SPATIAL_CELL_SIZE } from "./spatialGridConstants";
-import { INTEL_GHOST, INTEL_SPOTTED, INTEL_UNSEEN, type TeamIntel } from "./teamIntel";
+import { INTEL_GHOST, INTEL_UNSEEN, type TeamIntel } from "./teamIntel";
 
 const BLIND_FIRE_GHOST_AGE_TICKS = 150;
+const STAGGER_REACQUIRE_INTERVAL = 8;
+const STAGGER_PD_REACQUIRE_INTERVAL = 4;
+const STAGGER_MIN_SHIPS = 32;
 
 export function mountPosition(ship: ShipState, turret: TurretMountState): Vector2 {
   return vecAdd(ship.pos, rotatePoint(turret.offset, ship.heading));
@@ -741,6 +744,7 @@ function ensureShipMissileScratchCapacity(length: number): Int32Array {
 interface MissileContext {
   projectiles: ProjectileState[];
   stablePayloads: boolean;
+  missileById: Map<string, ProjectileState>;
   missilesByTarget: Map<string, ProjectileState[]>;
   incomingPayloadByTarget: Map<string, MissilePayload>;
   reservations: WeakMap<MissileLock[], { count: number; byTarget: Map<string, MissilePayload> }>;
@@ -783,6 +787,7 @@ function indexMissiles(
   defendingTeam?: number,
   stablePayloads = false,
 ): MissileContext {
+  const missileById = new Map<string, ProjectileState>();
   const missilesByTarget = new Map<string, ProjectileState[]>();
   const incomingPayloadByTarget = new Map<string, MissilePayload>();
   const targetTeams = new Map(ships.map((ship) => [ship.id, ship.team]));
@@ -792,6 +797,7 @@ function indexMissiles(
     if (!enemyMissilesByTeam.has(ship.team)) enemyMissilesByTeam.set(ship.team, []);
   for (const missile of projectiles) {
     if (missile.weaponType !== "missile" || !(missile.hp > 0) || !(missile.lifetime > 0)) continue;
+    missileById.set(missile.id, missile);
     if (missile.targetId !== null) {
       const incoming = missilesByTarget.get(missile.targetId);
       if (incoming) incoming.push(missile);
@@ -810,6 +816,7 @@ function indexMissiles(
   return {
     projectiles,
     stablePayloads,
+    missileById,
     missilesByTarget,
     incomingPayloadByTarget,
     reservations: new WeakMap(),
@@ -1011,6 +1018,7 @@ export function prepareFireControlContext(
           : {
               projectiles,
               stablePayloads,
+              missileById: new Map(),
               missilesByTarget: new Map(),
               incomingPayloadByTarget: new Map(),
               reservations: new WeakMap(),
@@ -1683,6 +1691,218 @@ function getDefendedFleet(ships: ShipState[], ship: ShipState): ShipState[] {
   ) ?? [ship];
 }
 
+function buildFireSolution(
+  kind: FireSolution["kind"],
+  target: ShipState | ProjectileState,
+  aimX: number,
+  aimY: number,
+  projectileSpeed: number,
+  score: number,
+  out?: FireSolution,
+  outAim?: Vector2,
+): FireSolution {
+  if (out) {
+    out.kind = kind;
+    out.target = target;
+    if (projectileSpeed > 0) {
+      const aimBuf = outAim ?? [0, 0];
+      aimBuf[0] = aimX;
+      aimBuf[1] = aimY;
+      out.aim = aimBuf;
+    } else {
+      out.aim = target.pos;
+    }
+    out.score = score;
+    return out;
+  }
+  return {
+    kind,
+    target,
+    aim: projectileSpeed > 0 ? [aimX, aimY] : target.pos,
+    score,
+  };
+}
+
+function validateRetainedTarget(
+  ship: ShipState,
+  turret: TurretMountState,
+  primaryId: string | undefined,
+  ships: ShipState[],
+  projectiles: ProjectileState[],
+  muzzle: Vector2,
+  muzzleX: number,
+  muzzleY: number,
+  rangeSq: number,
+  lifetime: number,
+  circular: boolean,
+  midCos: number,
+  midSin: number,
+  cosHalf: number,
+  cosHalfSq: number,
+  guided: boolean,
+  launchSpread: number,
+  turnRadius: number,
+  mapObstacles: readonly MapObstacle[] | undefined,
+  weapon: WeaponDefinition,
+  navCtx: NavigationContext | undefined,
+  missileIndex: MissileContext | undefined,
+  reservedPayloadByTarget: Map<string, MissilePayload> | undefined,
+  intelStore: TeamIntel["teams"][number] | undefined,
+  allowBlindFire: boolean,
+  currentTick: number,
+  opCounters: SimOpCounters | undefined,
+  out: FireSolution | undefined,
+  outAim: Vector2 | undefined,
+): FireSolution | null {
+  const targetId = turret.currentTargetId;
+  if (!targetId) return null;
+  const hasMapObstacles = Boolean(mapObstacles && mapObstacles.length > 0);
+
+  if (turret.currentTargetKind === "missile") {
+    const index = missileIndex ?? indexMissiles(ships, projectiles, ship.team);
+    const missile = index.missileById.get(targetId);
+    if (!missile || missile.hp <= 0 || missile.lifetime <= 0 || missile.ownerTeam === ship.team)
+      return null;
+    const mx = missile.pos[0];
+    const my = missile.pos[1];
+    const dx = mx - muzzleX;
+    const dy = my - muzzleY;
+    if (dx * dx + dy * dy > rangeSq) return null;
+    if (!inMountArcVector(dx, dy, circular, midCos, midSin, cosHalf, cosHalfSq)) return null;
+    if (hasMapObstacles) {
+      if (opCounters) opCounters.losChecks++;
+      if (!hasClearLineOfSight(muzzle, mx, my, guided, launchSpread, turnRadius, mapObstacles))
+        return null;
+    }
+    let aimX = mx;
+    let aimY = my;
+    if (weapon.projectileSpeed > 0) {
+      const t = interceptTimeScalar(
+        dx,
+        dy,
+        missile.velocity[0],
+        missile.velocity[1],
+        weapon.projectileSpeed,
+      );
+      if (t === null || t > lifetime) return null;
+      aimX += missile.velocity[0] * t;
+      aimY += missile.velocity[1] * t;
+      if (
+        !inMountArcVector(aimX - muzzleX, aimY - muzzleY, circular, midCos, midSin, cosHalf, cosHalfSq)
+      )
+        return null;
+      if (hasMapObstacles) {
+        if (opCounters) opCounters.losChecks++;
+        if (
+          !hasClearLineOfSight(muzzle, aimX, aimY, guided, launchSpread, turnRadius, mapObstacles)
+        )
+          return null;
+      }
+    }
+    return buildFireSolution("missile", missile, aimX, aimY, weapon.projectileSpeed, 0, out, outAim);
+  }
+
+  const existingTarget =
+    navCtx?.byId.get(targetId) ?? defendedLazyContexts.get(ships)?.byId.get(targetId);
+  if (
+    !existingTarget ||
+    !existingTarget.isAlive ||
+    existingTarget.isDocked ||
+    existingTarget.isDebris ||
+    existingTarget.team === ship.team
+  )
+    return null;
+  if (
+    ship.hullClass === "strike_craft" &&
+    existingTarget.hullClass !== "strike_craft" &&
+    existingTarget.hullClass !== "scout" &&
+    (ship.fighterPhase !== "attack" || existingTarget.id !== primaryId)
+  )
+    return null;
+
+  let tx: number;
+  let ty: number;
+  let tvx: number;
+  let tvy: number;
+  if (intelStore) {
+    const slot = existingTarget.shipSlot;
+    const intelStatus = slot !== undefined ? intelStore.status[slot] : INTEL_UNSEEN;
+    if (intelStatus === INTEL_UNSEEN) return null;
+    if (intelStatus === INTEL_GHOST) {
+      if (
+        !allowBlindFire ||
+        currentTick - intelStore.lastSeenTick[slot!] > BLIND_FIRE_GHOST_AGE_TICKS
+      )
+        return null;
+      tx = intelStore.lastX[slot!];
+      ty = intelStore.lastY[slot!];
+      tvx = intelStore.lastVx[slot!];
+      tvy = intelStore.lastVy[slot!];
+    } else {
+      tx = existingTarget.pos[0];
+      ty = existingTarget.pos[1];
+      tvx = existingTarget.velocity[0];
+      tvy = existingTarget.velocity[1];
+    }
+  } else {
+    tx = existingTarget.pos[0];
+    ty = existingTarget.pos[1];
+    tvx = existingTarget.velocity[0];
+    tvy = existingTarget.velocity[1];
+  }
+
+  const dx = tx - muzzleX;
+  const dy = ty - muzzleY;
+  const surfRadius = directionalSurfaceRadius(existingTarget, dx, dy);
+  const effectiveRange = weapon.range + surfRadius;
+  if (dx * dx + dy * dy > effectiveRange * effectiveRange) return null;
+  if (!inMountArcVector(dx, dy, circular, midCos, midSin, cosHalf, cosHalfSq)) return null;
+  if (guided) {
+    const index = missileIndex ?? indexMissiles(ships, projectiles, ship.team);
+    if (!canAllocateGuidedMissile(existingTarget, weapon, index, reservedPayloadByTarget))
+      return null;
+  }
+  if (hasMapObstacles) {
+    if (opCounters) opCounters.losChecks++;
+    if (!hasClearLineOfSight(muzzle, tx, ty, guided, launchSpread, turnRadius, mapObstacles))
+      return null;
+  }
+
+  let aimX = tx;
+  let aimY = ty;
+  if (weapon.projectileSpeed > 0) {
+    const t = interceptTimeScalar(dx, dy, tvx, tvy, weapon.projectileSpeed);
+    if (
+      t === null ||
+      (t > lifetime &&
+        (surfRadius <= 0 || t - surfRadius / weapon.projectileSpeed > lifetime))
+    )
+      return null;
+    aimX += tvx * t;
+    aimY += tvy * t;
+    if (
+      !inMountArcVector(aimX - muzzleX, aimY - muzzleY, circular, midCos, midSin, cosHalf, cosHalfSq)
+    )
+      return null;
+    if (hasMapObstacles) {
+      if (opCounters) opCounters.losChecks++;
+      if (!hasClearLineOfSight(muzzle, aimX, aimY, guided, launchSpread, turnRadius, mapObstacles))
+        return null;
+    }
+  }
+  if (existingTarget.id !== primaryId) turret.sideTargetId = existingTarget.id;
+  return buildFireSolution(
+    "ship",
+    existingTarget,
+    aimX,
+    aimY,
+    weapon.projectileSpeed,
+    0,
+    out,
+    outAim,
+  );
+}
+
 export function acquireMountTarget(
   ship: ShipState,
   turret: TurretMountState,
@@ -1698,6 +1918,26 @@ export function acquireMountTarget(
   out?: FireSolution,
   outAim?: Vector2,
 ): FireSolution | null {
+  turret.sideTargetId = undefined;
+  const weapon = turret.weapon;
+  const navCtx = shipPrecomputed ? shipPrecomputed.navCtx : navigationContext(ships);
+  const staggerMod =
+    weapon.weaponType === "point_defense"
+      ? STAGGER_PD_REACQUIRE_INTERVAL
+      : STAGGER_REACQUIRE_INTERVAL;
+  const shipIndex =
+    (navCtx?.separationGrid.ships === ships
+      ? navCtx.separationGrid.shipIndexByShip.get(ship)
+      : undefined) ??
+    ship.shipSlot ??
+    0;
+  const isScanTick =
+    tick === undefined ||
+    tick <= 0 ||
+    ships.length <= STAGGER_MIN_SHIPS ||
+    (tick + shipIndex) % staggerMod === 0;
+  if (!isScanTick && !turret.currentTargetId) return null;
+
   const opCounters = shipPrecomputed?.opCounters;
   const cosH = shipPrecomputed ? shipPrecomputed.cosH : Math.cos(ship.heading);
   const sinH = shipPrecomputed ? shipPrecomputed.sinH : Math.sin(ship.heading);
@@ -1706,7 +1946,6 @@ export function acquireMountTarget(
   const muzzle = acquireMuzzleScratch;
   muzzle[0] = muzzleX;
   muzzle[1] = muzzleY;
-  const weapon = turret.weapon;
   const rangeSq = weapon.range * weapon.range;
   const lifetime = projectileLifetime(weapon);
   const [minArc, maxArc] = turret.baseArc;
@@ -1726,29 +1965,12 @@ export function acquireMountTarget(
     cosHalf = Math.cos(halfArc);
     cosHalfSq = cosHalf * cosHalf;
   }
-  const navCtx = shipPrecomputed ? shipPrecomputed.navCtx : navigationContext(ships);
-  const ewTrackingMult = shipPrecomputed
-    ? shipPrecomputed.ewJammed
-      ? 0.8
-      : 1
-    : ship.hullClass === "strike_craft" &&
-        isJammedByEnemyEw(ship.pos[0], ship.pos[1], ship.team, navCtx)
-      ? 0.8
-      : 1;
-  const trackingSpeed = Math.max(0.01, turret.trackingSpeed * ewTrackingMult);
   const guided = weapon.weaponType === "missile";
   const turnRadius = weapon.projectileSpeed / (projectileMaxHp(weapon) >= 120 ? 0.8 : 2.5);
   const launchSpread =
     guided && ship.hullClass === "missile_frigate"
       ? (([5, -5, 30, -30][ship.turrets.indexOf(turret)] ?? 0) * Math.PI) / 180
       : 0;
-  turret.sideTargetId = undefined;
-  const defense = pointDefenseMode(weapon);
-  const softTargetPenalty = weapon.weaponType === "point_defense" ? 10 : 8;
-  const applySoftLoadPenalty =
-    softTargetLoads !== undefined && softTargetLoads.size > 0 && ship.turrets.length >= 6;
-  let defendedShips: ShipState[] | undefined;
-  const state = resetAcquireEvalState();
   const primaryId = primary?.id;
 
   // Snapshot live payloads once; append firing reservations in mount order.
@@ -1781,110 +2003,56 @@ export function acquireMountTarget(
     weapon.projectileSpeed > 0 &&
     (ship.hullClass !== "strike_craft" || guided || weapon.range >= 600);
   const currentTick = tick ?? 0;
-  if (
-    ship.hullClass === "strike_craft" &&
-    !guided &&
-    weapon.weaponType !== "point_defense" &&
-    turret.currentTargetId &&
-    turret.currentTargetKind === "ship" &&
-    navCtx
-  ) {
-    const enemyCount = navCtx.teamEnemies.get(ship.team)?.length ?? ships.length;
-    const shipIndex =
-      navCtx.separationGrid.ships === ships
-        ? (navCtx.separationGrid.shipIndexByShip.get(ship) ?? 0)
-        : 0;
-    if (enemyCount > 48 && ((navCtx.tick + shipIndex) & 1) !== 0) {
-      const existingTarget = navCtx.byId.get(turret.currentTargetId);
-      if (
-        existingTarget &&
-        existingTarget.isAlive &&
-        !existingTarget.isDocked &&
-        !existingTarget.isDebris &&
-        existingTarget.team !== ship.team &&
-        (!intelStore ||
-          (existingTarget.shipSlot !== undefined &&
-            intelStore.status[existingTarget.shipSlot] === INTEL_SPOTTED)) &&
-        (existingTarget.hullClass === "strike_craft" ||
-          existingTarget.hullClass === "scout" ||
-          (ship.fighterPhase === "attack" && existingTarget.id === primaryId))
-      ) {
-        const tx = existingTarget.pos[0];
-        const ty = existingTarget.pos[1];
-        const dxMuzzle = tx - muzzleX;
-        const dyMuzzle = ty - muzzleY;
-        const surfRadius = directionalSurfaceRadius(existingTarget, dxMuzzle, dyMuzzle);
-        const effectiveRange = weapon.range + surfRadius;
-        if (
-          dxMuzzle * dxMuzzle + dyMuzzle * dyMuzzle <= effectiveRange * effectiveRange &&
-          inMountArcVector(dxMuzzle, dyMuzzle, circular, midCos, midSin, cosHalf, cosHalfSq)
-        ) {
-          const role =
-            (existingTarget.id === primaryId ? 2 : 0) +
-            (existingTarget.hullClass === "strike_craft" ? 3 : 0);
-          evaluateAcquireScalar(
-            state,
-            muzzle,
-            muzzleX,
-            muzzleY,
-            ship.heading,
-            circular,
-            wrapped,
-            midCos,
-            midSin,
-            cosHalf,
-            cosHalfSq,
-            guided,
-            launchSpread,
-            turnRadius,
-            mapObstacles,
-            weapon,
-            lifetime,
-            trackingSpeed,
-            turret,
-            primaryId,
-            existingTarget,
-            "ship",
-            role,
-            0,
-            tx,
-            ty,
-            existingTarget.velocity[0],
-            existingTarget.velocity[1],
-            surfRadius,
-            opCounters,
-          );
-          if (state.bestTarget === existingTarget) {
-            if (existingTarget.id !== primaryId) turret.sideTargetId = existingTarget.id;
-            if (out) {
-              out.kind = "ship";
-              out.target = existingTarget;
-              if (weapon.projectileSpeed > 0) {
-                const aimBuf = outAim ?? [0, 0];
-                aimBuf[0] = state.bestAimX;
-                aimBuf[1] = state.bestAimY;
-                out.aim = aimBuf;
-              } else {
-                out.aim = existingTarget.pos;
-              }
-              out.score = state.bestScore;
-              return out;
-            }
-            return {
-              kind: "ship",
-              target: existingTarget,
-              aim:
-                weapon.projectileSpeed > 0
-                  ? [state.bestAimX, state.bestAimY]
-                  : existingTarget.pos,
-              score: state.bestScore,
-            };
-          }
-          resetAcquireEvalState();
-        }
-      }
-    }
+
+  if (!isScanTick) {
+    return validateRetainedTarget(
+      ship,
+      turret,
+      primaryId,
+      ships,
+      projectiles,
+      muzzle,
+      muzzleX,
+      muzzleY,
+      rangeSq,
+      lifetime,
+      circular,
+      midCos,
+      midSin,
+      cosHalf,
+      cosHalfSq,
+      guided,
+      launchSpread,
+      turnRadius,
+      mapObstacles,
+      weapon,
+      navCtx,
+      missileIndex,
+      reservedPayloadByTarget,
+      intelStore,
+      allowBlindFire,
+      currentTick,
+      opCounters,
+      out,
+      outAim,
+    );
   }
+
+  const ewTrackingMult = shipPrecomputed
+    ? shipPrecomputed.ewJammed
+      ? 0.8
+      : 1
+    : ship.hullClass === "strike_craft" &&
+        isJammedByEnemyEw(ship.pos[0], ship.pos[1], ship.team, navCtx)
+      ? 0.8
+      : 1;
+  const trackingSpeed = Math.max(0.01, turret.trackingSpeed * ewTrackingMult);
+  const defense = pointDefenseMode(weapon);
+  const softTargetPenalty = weapon.weaponType === "point_defense" ? 10 : 8;
+  const applySoftLoadPenalty =
+    softTargetLoads !== undefined && softTargetLoads.size > 0 && ship.turrets.length >= 6;
+  let defendedShips: ShipState[] | undefined;
+  const state = resetAcquireEvalState();
   if (fireControlSoA.ships === ships && fireControlSoA.count === ships.length) {
     const { posX, posY, velX, velY, surfaceBound, damagedPriority, teamCode, flags, count } =
       fireControlSoA;

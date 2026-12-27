@@ -81,6 +81,91 @@ const fighterDecisions = new WeakMap<
 const obstacleDecisions = new WeakMap<ShipState, { tick: number; correction: number }>();
 
 const NON_FIGHTER_TARGET_STAGGER = 4;
+const STRIKE_STEERING_CADENCE = 3;
+
+interface CachedStrikeSteering {
+  tick: number;
+  timeElapsed: number;
+  phase: ShipState["fighterPhase"];
+  targetId: string | null;
+  targetHeading: number;
+  desiredSpeed: number;
+  hasThrusterVelocity: boolean;
+  thrusterVx: number;
+  thrusterVy: number;
+  flankOrCover: boolean;
+}
+
+const strikeSteeringCache = new WeakMap<ShipState, CachedStrikeSteering>();
+const strikeThrusterScratch: Vector2 = [0, 0];
+
+const GIANT_TURN_HOLD_S = 2.0;
+const GIANT_TURN_DEADBAND = 0.025;
+const GIANT_TURN_ENTER_DEADBAND = 0.05;
+const GIANT_TURN_REVERSE_OVERRIDE = 0.55;
+const GIANT_TURN_WRAP_LOCK = Math.PI - 0.35;
+
+interface GiantTurnState {
+  dir: -1 | 0 | 1;
+  committedAt: number;
+  lastTime: number;
+}
+
+const giantTurnStates = new WeakMap<ShipState, GiantTurnState>();
+
+function isGiantShip(ship: ShipState): boolean {
+  return (
+    ship.hullClass === "dreadnought" ||
+    ship.hullModel === "human_obereg_giant" ||
+    ship.hullModel === "alien_monolith_giant"
+  );
+}
+
+/**
+ * Hysteresis + minimum hold cooldown for Giant/dreadnought turn direction so
+ * small bearing jitter, 5 Hz obstacle toggles, and ±π wrap-arounds do not
+ * cause rapid left/right steering reversals.
+ */
+function applyGiantTurnHysteresis(ship: ShipState, angleDiff: number, time: number): number {
+  let state = giantTurnStates.get(ship);
+  if (!state || time < state.lastTime) {
+    state = { dir: 0, committedAt: time - GIANT_TURN_HOLD_S, lastTime: time };
+    giantTurnStates.set(ship, state);
+  }
+  state.lastTime = time;
+  const absDiff = Math.abs(angleDiff);
+  if (state.dir !== 0 && absDiff > GIANT_TURN_WRAP_LOCK && Math.sign(angleDiff) !== state.dir) {
+    return angleDiff + state.dir * 2 * Math.PI;
+  }
+  const holdExpired = time - state.committedAt >= GIANT_TURN_HOLD_S;
+  if (absDiff <= GIANT_TURN_DEADBAND) {
+    if (holdExpired) state.dir = 0;
+    return 0;
+  }
+  const wantedDir: -1 | 1 = angleDiff > 0 ? 1 : -1;
+  if (state.dir === 0) {
+    if (absDiff < GIANT_TURN_ENTER_DEADBAND) return 0;
+    state.dir = wantedDir;
+    state.committedAt = time;
+    return angleDiff;
+  }
+  if (wantedDir === state.dir) return angleDiff;
+  if (holdExpired) {
+    if (absDiff < GIANT_TURN_ENTER_DEADBAND) {
+      state.dir = 0;
+      return 0;
+    }
+    state.dir = wantedDir;
+    state.committedAt = time;
+    return angleDiff;
+  }
+  if (absDiff >= GIANT_TURN_REVERSE_OVERRIDE) {
+    state.dir = wantedDir;
+    state.committedAt = time;
+    return angleDiff;
+  }
+  return 0;
+}
 
 function shipPhaseHash(id: string): number {
   let seed = 2166136261;
@@ -774,8 +859,45 @@ export function updateShipNavigation(
   let evadingOrdnance = false;
   let maintainingStandoff = false;
   let emergencyBreakout = false;
+  let avoidingObstacle = false;
+  let avoidingDebris = false;
+  let returningToArena = false;
+  let hasFlankOrCover = false;
   let thrustMultiplier = 1;
   const safeRadius = activeArenaRadius(context.timeElapsed);
+  const resolvedNav = navContext ?? navigationContext(aliveShips);
+  const isStrikeCraft = ship.hullClass === "strike_craft";
+  const simTick = context.tickCount ?? resolvedNav?.tick;
+  let cachedStrike: CachedStrikeSteering | undefined;
+  let reuseStrikeSteering = false;
+  if (isStrikeCraft) {
+    cachedStrike = strikeSteeringCache.get(ship);
+    if (cachedStrike && simTick !== undefined) {
+      const shipIndex =
+        resolvedNav?.separationGrid.ships === aliveShips
+          ? (resolvedNav.separationGrid.shipIndexByShip.get(ship) ?? shipPhaseHash(ship.id))
+          : shipPhaseHash(ship.id);
+      const strikePhase = ship.havenState === "seeking" ? "recover" : ship.fighterPhase;
+      const targetId = target?.id ?? null;
+      reuseStrikeSteering =
+        simTick > cachedStrike.tick &&
+        simTick - cachedStrike.tick < STRIKE_STEERING_CADENCE &&
+        context.timeElapsed >= cachedStrike.timeElapsed &&
+        cachedStrike.phase === strikePhase &&
+        cachedStrike.targetId === targetId &&
+        (simTick + shipIndex) % STRIKE_STEERING_CADENCE !== 0;
+    }
+  }
+  if (reuseStrikeSteering && cachedStrike) {
+    targetHeading = cachedStrike.targetHeading;
+    desiredSpeed = cachedStrike.desiredSpeed;
+    if (cachedStrike.hasThrusterVelocity) {
+      strikeThrusterScratch[0] = cachedStrike.thrusterVx;
+      strikeThrusterScratch[1] = cachedStrike.thrusterVy;
+      thrusterVelocity = strikeThrusterScratch;
+    }
+    hasFlankOrCover = cachedStrike.flankOrCover;
+  } else {
   if (ship.hullClass === "tender") {
     const rescueTarget = tenderRescueTarget(ship, aliveShips);
     if (
@@ -1085,7 +1207,7 @@ export function updateShipNavigation(
     targetHeading = Math.atan2(route[1], route[0]);
   }
   const distFromCenter = Math.hypot(ship.pos[0], ship.pos[1]);
-  const returningToArena = distFromCenter > safeRadius;
+  returningToArena = distFromCenter > safeRadius;
   const cover =
     target &&
     !emergencyBreakout &&
@@ -1152,7 +1274,7 @@ export function updateShipNavigation(
   // Preserve weapon-facing heading during active engagement; use lateral thrusters for avoidance.
   const preserveWeaponHeading =
     rangePhase === "engage" && !returningToArena && !boundaryPullingInward && !flank;
-  let avoidingObstacle =
+  avoidingObstacle =
     cover !== null || flank !== null || Math.abs(obstacleDecision.correction) > 1e-6;
   if (Math.abs(obstacleDecision.correction) > 1e-6) {
     const course =
@@ -1164,7 +1286,7 @@ export function updateShipNavigation(
     if (!preserveWeaponHeading) targetHeading = course;
   }
   const debrisVelocity = debrisAvoidanceVelocity(ship, intendedVelocity, allShips);
-  const avoidingDebris = vecDistance(debrisVelocity, intendedVelocity) > 1e-6;
+  avoidingDebris = vecDistance(debrisVelocity, intendedVelocity) > 1e-6;
   if (avoidingDebris) {
     thrusterVelocity = debrisVelocity;
     if (!preserveWeaponHeading) targetHeading = Math.atan2(debrisVelocity[1], debrisVelocity[0]);
@@ -1201,6 +1323,37 @@ export function updateShipNavigation(
     thrusterVelocity = mapVelocity;
     if (!preserveWeaponHeading) targetHeading = Math.atan2(mapVelocity[1], mapVelocity[0]);
   }
+  hasFlankOrCover = Boolean(flank || cover);
+  if (isStrikeCraft && simTick !== undefined) {
+    const strikePhase = ship.havenState === "seeking" ? "recover" : ship.fighterPhase;
+    const targetId = target?.id ?? null;
+    if (cachedStrike) {
+      cachedStrike.tick = simTick;
+      cachedStrike.timeElapsed = context.timeElapsed;
+      cachedStrike.phase = strikePhase;
+      cachedStrike.targetId = targetId;
+      cachedStrike.targetHeading = targetHeading;
+      cachedStrike.desiredSpeed = desiredSpeed;
+      cachedStrike.hasThrusterVelocity = thrusterVelocity !== null;
+      cachedStrike.thrusterVx = thrusterVelocity ? thrusterVelocity[0] : 0;
+      cachedStrike.thrusterVy = thrusterVelocity ? thrusterVelocity[1] : 0;
+      cachedStrike.flankOrCover = hasFlankOrCover;
+    } else {
+      strikeSteeringCache.set(ship, {
+        tick: simTick,
+        timeElapsed: context.timeElapsed,
+        phase: strikePhase,
+        targetId,
+        targetHeading,
+        desiredSpeed,
+        hasThrusterVelocity: thrusterVelocity !== null,
+        thrusterVx: thrusterVelocity ? thrusterVelocity[0] : 0,
+        thrusterVy: thrusterVelocity ? thrusterVelocity[1] : 0,
+        flankOrCover: hasFlankOrCover,
+      });
+    }
+  }
+  }
   const ewTurnMult =
     ship.hullClass === "strike_craft" &&
     isJammedByEnemyEw(
@@ -1228,7 +1381,10 @@ export function updateShipNavigation(
     extra.maxLateralG,
     thrustMultiplier * ewTurnMult * thrusterRatio,
   );
-  const angleDiff = normalizeAngle(targetHeading - ship.heading);
+  const rawAngleDiff = normalizeAngle(targetHeading - ship.heading);
+  const angleDiff = isGiantShip(ship)
+    ? applyGiantTurnHysteresis(ship, rawAngleDiff, context.timeElapsed)
+    : rawAngleDiff;
   let turnStep: number;
   const currentRate = ship.angularVelocity ?? 0;
   if (isCapitalShip(ship) && Math.abs(currentRate) > 1e-6) {
@@ -1274,7 +1430,7 @@ export function updateShipNavigation(
   const newForwardSpeed = currentForwardSpeed + forwardStep;
   let controlledX = forwardX * newForwardSpeed + rightX * newLateralSpeed;
   let controlledY = forwardY * newForwardSpeed + rightY * newLateralSpeed;
-  if ((flank || cover) && context.mapObstacles) {
+  if (hasFlankOrCover && context.mapObstacles) {
     // Bound actual momentum, not just desired thrust, at the same tangent envelope.
     for (const obstacle of context.mapObstacles) {
       const dx = obstacle.pos[0] - ship.pos[0];

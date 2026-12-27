@@ -128,6 +128,26 @@ and visible) and 160 fixed simulation-step durations:
       - `proj-stress` (120t): `avg 24.287 → 19.347 ms` (**-20.3%**), `p95=25.123 ms`, `fc=7.057 ms`, `nav=7.582 ms`, `broadphase=1.509 ms`, `proj.step=0.945 ms`, `col=1.605 ms`; `opCounters`: `gridCellsScanned 4,896,551 → 3,888,973` (**-20.6%**), `candidatesTested 14,925,054 → 14,894,176` (**-0.2%**), `losChecks=0`, `missileThreatCalls 754,523 → 747,830` (**-0.9%**), `projectileHitTests 2,672,291 → 309,777` (**-88.4%**).
       - `mega-stress` (120t): `avg 53.064 → 46.038 ms` (**-13.2%**), `p95 66.003 → 56.767 ms` (**-14.0%**), `fc 13.982 → 13.844 ms` (**-1.0%**), `nav 26.319 → 21.957 ms` (**-16.6%**), `broadphase 3.972 → 3.859 ms` (**-2.8%**), `proj.step 3.732 → 1.518 ms` (**-59.3%**), `col 3.696 → 3.498 ms` (**-5.4%**); `opCounters`: `gridCellsScanned 9,504,315 → 7,847,878` (**-17.4%**), `candidatesTested 33,284,193 → 33,280,013` (**-0.01%**), `losChecks=0`, `missileThreatCalls 1,565,432 → 1,564,125` (**-0.08%**), `projectileHitTests 6,363,031 → 603,499` (**-90.5%**).
       - `bench:swarm` (300v300, 300t): `avg=5.256 ms/tick` (vs `8.085 ms/tick` if enemy `strike_craft` stay in `obstaclePool`, **+53.8%** slower). New deterministic baseline: `aliveEnd=539`, `avgProj=158.43`, `maxProj=475` (due to N3 excluding enemy `strike_craft` from the 16-slot `obstaclePool`; N2/N4/LUT verified bit-exact with HEAD).
+    - **Wave 7a** (step-over-step `Wave 6b → Wave 7a` — `fireControl.ts` `K=8` / PD `K=4` staggered re-acquisition + 60 Hz `validateRetainedTarget`; `shipNavigationSystem.ts` + `fighterMissionSystem.ts` `K=3` strike-craft steering/cycle stagger + `GIANT_TURN_HOLD_S = 2.0` hysteresis; `flightBehaviors.ts` `1.5 s` Giant `escapeSide` hold):
+
+      | Scenario / Metric | Wave 6b | Wave 7a | Delta |
+      |---|---:|---:|---:|
+      | `proj-stress` (120t) `avg` | `19.347 ms` | `14.908 ms` | `-4.439 ms` (**-22.9%**) |
+      | `proj-stress` (120t) `p95` | `25.123 ms` | `21.235 ms` | `-3.888 ms` (**-15.5%**) |
+      | `proj-stress` `fc` / `nav` / `broadphase` / `proj.step` / `col` | `7.057` / `7.582` / `1.509` / `0.945` / `1.605 ms` | `2.344` / `7.718` / `1.561` / `0.981` / `1.632 ms` | `fc` **-66.8%**, `nav` +1.8%, `bp` +3.4%, `proj` +3.8%, `col` +1.7% |
+      | `proj-stress` `gridCellsScanned` | `3,888,973` | `893,784` | **-77.0%** |
+      | `proj-stress` `candidatesTested` | `14,894,176` | `3,091,475` | **-79.2%** |
+      | `proj-stress` `losChecks` / `missileThreatCalls` / `projectileHitTests` | `0` / `747,830` / `309,777` | `0` / `184,503` / `271,839` | `0` / **-75.3%** / **-12.2%** |
+      | `mega-stress` (120t) `avg` | `46.038 ms` | `36.822 ms` | `-9.216 ms` (**-20.0%**) |
+      | `mega-stress` (120t) `p95` | `56.767 ms` | `48.392 ms` | `-8.375 ms` (**-14.8%**) |
+      | `mega-stress` `fc` / `nav` / `broadphase` / `proj.step` / `col` | `13.844` / `21.957` / `3.859` / `1.518` / `3.498 ms` | `4.474` / `21.860` / `3.959` / `1.557` / `3.539 ms` | `fc` **-67.7%**, `nav` -0.4%, `bp` +2.6%, `proj` +2.6%, `col` +1.2% |
+      | `mega-stress` `gridCellsScanned` | `7,847,878` | `1,751,081` | **-77.7%** |
+      | `mega-stress` `candidatesTested` | `33,280,013` | `6,757,142` | **-79.7%** |
+      | `mega-stress` `losChecks` / `missileThreatCalls` / `projectileHitTests` | `0` / `1,564,125` / `603,499` | `0` / `393,831` / `546,469` | `0` / **-74.8%** / **-9.4%** |
+      | `bench:swarm` (300v300, 300t) `avg` | `5.256 ms/tick` | `5.06 ms/tick` | `-0.196 ms` (**-3.7%**) |
+      | `bench:swarm` `aliveEnd` / `avgProj` / `maxProj` | `539` / `158.43` / `475` | `528` / `155.3` / `467` | staggered cadence baseline |
+
+      - **Wave 7a Assessment:** `proj-stress` (`488` ships, `1,792` turrets) is now under the 60 Hz budget (`14.908 ms/tick` avg, `p95=21.235 ms`), and `fc` dropped by **~67%** on both stress presets (`gridCellsScanned -77%`, `candidatesTested -79%`, `missileThreatCalls -75%`). **`mega-stress` (`976` ships, `3,584` turrets) is NOT yet `<= 16.67 ms/tick`** (`36.822 ms/tick`, `RTF ~0.45×`). Remaining bottleneck for **Wave 7b**: **`nav` dominates at `21.860 ms` (`59.4%` of tick)**, followed by `fc` (`4.474 ms`, `12.2%`), `broadphase` (`3.959 ms`, `10.8%`), `col` (`3.539 ms`, `9.6%`), `proj.step` (`1.557 ms`, `4.2%`), and `lifecycle` (`1.359 ms`, `3.7%`). Wave 7b should target `nav`, `broadphase`, and `col` (e.g., flat `TypedArray` SoA / WASM hot loops).
   - **Cumulative `Baseline → Wave 5c` summary (Ryzen 7 7700, Node 24, `1/60` s):**
     - `bench:swarm --size 300 --ticks 300` (Wave 0 → Wave 5c): `avg 14.320 → 6.134 ms` (**-57.2%**, **2.33×** speedup), `p95 23.589 → 8.928 ms` (**-62.2%**), `p99 28.032 → 14.289 ms` (**-49.0%**).
     - `proj-stress --profile` (Wave 2 → Wave 5c): Total `avg 30.121 → 22.387 ms` (**-25.7%**), `p95 40.510 → 29.344 ms` (**-27.6%**), `p99 46.615 → 35.263 ms` (**-24.4%**); transport `5.115 → 0.547 ms/tick` (**9.35×** faster).
