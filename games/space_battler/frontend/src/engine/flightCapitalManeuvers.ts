@@ -721,12 +721,22 @@ export function capitalIntent(
             intent.rangePhase ?? "engage",
           )
         : rawVelocity;
+    const retreatVelocity = defensiveStandoff(
+      ship,
+      ships,
+      clampedVelocity,
+      effectiveStandoffRadius,
+    );
+    const finalVelocity = limitVelocity(retreatVelocity, ship.maxSpeed);
+    let heading = intent.heading;
+    if (retreatVelocity !== clampedVelocity) {
+      const speed = Math.hypot(finalVelocity[0], finalVelocity[1]);
+      if (speed > 1e-6) heading = Math.atan2(finalVelocity[1], finalVelocity[0]);
+    }
     return {
       ...intent,
-      velocity: limitVelocity(
-        defensiveStandoff(ship, ships, clampedVelocity, effectiveStandoffRadius),
-        ship.maxSpeed,
-      ),
+      heading,
+      velocity: finalVelocity,
     };
   }
   updateBroadsideManeuver(ship, target, gun, aimBearing, doctrine, dx, dy, distance);

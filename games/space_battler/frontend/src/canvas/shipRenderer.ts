@@ -520,6 +520,8 @@ export function renderArmorSectorArc(
   ctx.restore();
 }
 
+export type RangeLegendKey = "pd" | "rail" | "beam" | "plasma" | "torp" | "shield";
+
 export function renderShip(
   ctx: CanvasRenderingContext2D,
   ship: ShipState,
@@ -531,6 +533,7 @@ export function renderShip(
   cameraZoom?: number,
   ghost = false,
   armorSectorRatios?: ArrayLike<number>,
+  hoveredLegendKey: RangeLegendKey | null = null,
 ): void {
   if (!ship.isAlive) return;
   if (ship.isDebris) {
@@ -585,7 +588,7 @@ export function renderShip(
     ctx.setLineDash([]);
 
     // Draw deduplicated weapon-category range zones (max 1 per category)
-    drawGroupedTurretRangeZones(ctx, ship, elevation);
+    drawGroupedTurretRangeZones(ctx, ship, elevation, hoveredLegendKey);
   }
 
   // Use the same detailed deck and turret painter at every camera elevation.
@@ -624,6 +627,25 @@ export function renderShip(
         elevation,
       );
     }
+  }
+  if (selected && !ghost && hoveredLegendKey === "shield") {
+    const radius = shieldEnvelopeRadius(ship);
+    const verticalScale = Math.sin(elevation);
+    const projectedRadius = radius / verticalScale;
+    ctx.save();
+    ctx.beginPath();
+    if (verticalScale >= 0.999) {
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    } else {
+      ctx.ellipse(0, 0, radius, projectedRadius, 0, 0, Math.PI * 2);
+    }
+    ctx.fillStyle = "rgba(103, 232, 249, 0.14)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(103, 232, 249, 0.95)";
+    ctx.lineWidth = 3;
+    if (ship.shieldCurrent <= 0) ctx.setLineDash([8, 6]);
+    ctx.stroke();
+    ctx.restore();
   }
 
   // 5. Optional 8-Sector Armor Arc Overlay
@@ -1433,39 +1455,63 @@ function drawNewHull(
 
 const WEAPON_CATEGORY_META: Record<
   TurretMountState["weapon"]["weaponType"],
-  { fill: string; stroke: string; labelColor: string; shortLabel: string; labelAngle: number }
+  {
+    legendKey: Exclude<RangeLegendKey, "shield">;
+    fill: string;
+    stroke: string;
+    highlightFill: string;
+    highlightStroke: string;
+    labelColor: string;
+    shortLabel: string;
+    labelAngle: number;
+  }
 > = {
   point_defense: {
+    legendKey: "pd",
     fill: "rgba(245, 158, 11, 0.022)",
     stroke: "rgba(245, 158, 11, 0.36)",
+    highlightFill: "rgba(245, 158, 11, 0.14)",
+    highlightStroke: "rgba(245, 158, 11, 0.95)",
     labelColor: "#f59e0b",
     shortLabel: "PD",
     labelAngle: -Math.PI * 0.25,
   },
   railgun: {
+    legendKey: "rail",
     fill: "rgba(56, 189, 248, 0.024)",
     stroke: "rgba(56, 189, 248, 0.36)",
+    highlightFill: "rgba(56, 189, 248, 0.14)",
+    highlightStroke: "rgba(56, 189, 248, 0.95)",
     labelColor: "#38bdf8",
     shortLabel: "RAIL",
     labelAngle: -Math.PI * 0.4,
   },
   beam_laser: {
+    legendKey: "beam",
     fill: "rgba(232, 121, 249, 0.026)",
     stroke: "rgba(232, 121, 249, 0.38)",
+    highlightFill: "rgba(232, 121, 249, 0.15)",
+    highlightStroke: "rgba(232, 121, 249, 0.95)",
     labelColor: "#e879f9",
     shortLabel: "BEAM",
     labelAngle: 0,
   },
   plasma: {
+    legendKey: "plasma",
     fill: "rgba(52, 211, 153, 0.024)",
     stroke: "rgba(52, 211, 153, 0.36)",
+    highlightFill: "rgba(52, 211, 153, 0.14)",
+    highlightStroke: "rgba(52, 211, 153, 0.95)",
     labelColor: "#34d399",
     shortLabel: "PLASMA",
     labelAngle: Math.PI * 0.35,
   },
   missile: {
+    legendKey: "torp",
     fill: "rgba(251, 113, 133, 0.028)",
     stroke: "rgba(251, 113, 133, 0.4)",
+    highlightFill: "rgba(251, 113, 133, 0.15)",
+    highlightStroke: "rgba(251, 113, 133, 0.95)",
     labelColor: "#fb7185",
     shortLabel: "TORP",
     labelAngle: -Math.PI * 0.65,
@@ -1476,6 +1522,7 @@ function drawGroupedTurretRangeZones(
   ctx: CanvasRenderingContext2D,
   ship: ShipState,
   elevation: number,
+  hoveredLegendKey: RangeLegendKey | null = null,
 ): void {
   const groups = new Map<
     TurretMountState["weapon"]["weaponType"],
@@ -1527,11 +1574,15 @@ function drawGroupedTurretRangeZones(
     const startAngle = ship.heading + group.minArc;
     const endAngle = ship.heading + group.maxArc;
 
+    const isHighlighted = hoveredLegendKey !== null && meta.legendKey === hoveredLegendKey;
+    const isDimmed = hoveredLegendKey !== null && !isHighlighted;
+
     ctx.save();
     ctx.translate(tx, ty);
-    ctx.fillStyle = meta.fill;
-    ctx.strokeStyle = meta.stroke;
-    ctx.lineWidth = group.isHeavy ? 1.3 : 1.05;
+    if (isDimmed) ctx.globalAlpha *= 0.25;
+    ctx.fillStyle = isHighlighted ? meta.highlightFill : meta.fill;
+    ctx.strokeStyle = isHighlighted ? meta.highlightStroke : meta.stroke;
+    ctx.lineWidth = (group.isHeavy ? 1.3 : 1.05) * (isHighlighted ? 2.2 : 1);
 
     ctx.beginPath();
     if (useSector) {
@@ -1552,7 +1603,7 @@ function drawGroupedTurretRangeZones(
     ctx.translate(Math.cos(midAngle) * labelDist, Math.sin(midAngle) * labelDist);
     ctx.scale(1, 1 / verticalScale);
     ctx.fillStyle = meta.labelColor;
-    ctx.font = "10px monospace";
+    ctx.font = isHighlighted ? "bold 11px monospace" : "10px monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(`${meta.shortLabel} ${group.range}u`, 0, 0);

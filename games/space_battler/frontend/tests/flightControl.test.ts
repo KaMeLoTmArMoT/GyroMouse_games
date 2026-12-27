@@ -769,6 +769,49 @@ describe("missile frigate hit-and-run", () => {
     expect(fastestRetreat).toBeGreaterThan(71);
     expect(Math.abs(frigate.pos[1])).toBeGreaterThan(100);
   });
+
+  it("keeps heading toward target on torpedo evasion and aligns heading on defensive standoff", () => {
+    const frigate = ship("missile_frigate");
+    frigate.pos = [0, 0];
+    frigate.heading = 0;
+    const target = ship("battleship", 1);
+    target.pos = [1500, 0];
+    const torpedo = {
+      id: "torp_1",
+      ownerTeam: 1,
+      weaponType: "missile" as const,
+      pos: [600, 0] as Vector2,
+      velocity: [-600, 0] as Vector2,
+      damage: 100,
+      hp: 100,
+      maxHp: 100,
+      lifetime: 5,
+      targetId: frigate.id,
+      shieldMultiplier: 1,
+      armorMultiplier: 1,
+      hullMultiplier: 1,
+      turnRate: 0,
+      speed: 600,
+      hitRadius: 8,
+    };
+    const evasive = capitalIntent(frigate, target, [frigate, target], order, 1, [
+      torpedo as never,
+    ]);
+    expect(evasive.evadingOrdnance).toBe(true);
+    expect(evasive.heading).toBeCloseTo(0);
+    expect(Math.abs(evasive.velocity[1])).toBeGreaterThan(0);
+
+    const closeFrigate = ship("missile_frigate");
+    closeFrigate.pos = [0, 0];
+    closeFrigate.heading = 0;
+    const closeEnemy = ship("battleship", 1);
+    closeEnemy.pos = [400, 0];
+    const standoff = capitalIntent(closeFrigate, closeEnemy, [closeFrigate, closeEnemy], order, 1);
+    expect(standoff.velocity[0]).toBeLessThan(0);
+    expect(standoff.heading).toBeCloseTo(
+      Math.atan2(standoff.velocity[1], standoff.velocity[0]),
+    );
+  });
 });
 
 describe("flight behavior contracts", () => {

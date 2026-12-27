@@ -21,7 +21,7 @@ import { renderPostHullEffects, renderPreHullEffects } from "./effectsRenderer";
 import { renderHavenSlots, renderHavenTethers } from "./havenRenderer";
 import { renderMapObstacles } from "./obstacleRenderer";
 import { renderProjectileGuidance, renderProjectileThreats } from "./projectileRenderer";
-import { renderShip } from "./shipRenderer";
+import { type RangeLegendKey, renderShip } from "./shipRenderer";
 import type { TacticalPresentationState } from "./simulationPresenter";
 import {
   pitchVerticalScale,
@@ -148,6 +148,7 @@ export function renderTacticalFrame(
   selectedProjectileId: string | null | undefined,
   intelView: IntelView = "god",
   fogOfWarEnabled = false,
+  hoveredLegendKey: RangeLegendKey | null = null,
 ): void {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -347,6 +348,8 @@ export function renderTacticalFrame(
       cameraScale,
       camera.zoom,
       ghost,
+      undefined,
+      !ghost && ship.id === selectedShipId ? hoveredLegendKey : null,
     );
     if (!ghost && ship.isAlive && Math.hypot(...ship.pos) > safeRadius) {
       drawRadiationWarning(ctx, ship, sim.timeElapsed, verticalScale);

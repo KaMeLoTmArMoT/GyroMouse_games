@@ -1284,8 +1284,13 @@ export function updateShipNavigation(
     );
   }
   // Preserve weapon-facing heading during active engagement; use lateral thrusters for avoidance.
+  // Missile frigates turn into avoidance courses instead of crab-walking sideways at high speed.
   const preserveWeaponHeading =
-    rangePhase === "engage" && !returningToArena && !boundaryPullingInward && !flank;
+    ship.hullClass !== "missile_frigate" &&
+    rangePhase === "engage" &&
+    !returningToArena &&
+    !boundaryPullingInward &&
+    !flank;
   avoidingObstacle =
     cover !== null || flank !== null || Math.abs(obstacleDecision.correction) > 1e-6;
   if (Math.abs(obstacleDecision.correction) > 1e-6) {
