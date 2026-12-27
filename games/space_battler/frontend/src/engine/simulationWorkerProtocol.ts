@@ -276,7 +276,9 @@ export function packSimulationSnapshot(
         }
       }
     }
-    const warpBoosting = ship.warpBoostUntil !== undefined && sim.timeElapsed < ship.warpBoostUntil;
+    const warpBoosting =
+      (ship.warpBoostUntil !== undefined && sim.timeElapsed < ship.warpBoostUntil) ||
+      (ship.egressBoostUntil !== undefined && sim.timeElapsed < ship.egressBoostUntil);
     si[row + ShipWord.flags] =
       (ship.isAlive ? ShipFlags.alive : 0) |
       (ship.isDocked ? ShipFlags.docked : 0) |

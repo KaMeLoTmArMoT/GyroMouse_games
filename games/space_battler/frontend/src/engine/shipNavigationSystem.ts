@@ -1441,6 +1441,13 @@ export function updateShipNavigation(
       warpBoostMult = clamp(WARP_TARGET_SPEED / Math.max(1, ship.maxSpeed), 2.0, 4.5);
     }
   }
+  if (warpBoostMult === 1 && ship.egressBoostUntil !== undefined) {
+    if (context.timeElapsed >= ship.egressBoostUntil) {
+      ship.egressBoostUntil = undefined;
+    } else {
+      warpBoostMult = 1.5;
+    }
+  }
   thrustMultiplier *= mainEngineRatio * warpBoostMult;
   const currentSpeed = Math.hypot(ship.velocity[0], ship.velocity[1]);
   const maxTurnRate = computeEffectiveTurnRate(

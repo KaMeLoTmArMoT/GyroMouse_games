@@ -21,6 +21,11 @@ const MISSILE_SEEKER_RANGE = 1200;
 const MISSILE_SEEKER_RANGE_SQ = MISSILE_SEEKER_RANGE * MISSILE_SEEKER_RANGE;
 const MISSILE_SEEKER_HALF_CONE = Math.PI / 4;
 const MAX_FLAK_SHIP_TARGETS = 3;
+const TORPEDO_WEAVE_AMPLITUDE = 35;
+const TORPEDO_WEAVE_OMEGA = 3.0;
+const TORPEDO_WEAVE_MAX_OFFSET = 0.25;
+const TORPEDO_WEAVE_FADE_BASE = 240;
+const TORPEDO_WEAVE_FADE_RADIUS_SCALE = 1.5;
 
 function missileIdHash(id: string): number {
   let h = 0;
@@ -585,12 +590,42 @@ export class ProjectileEngine {
                 mapObstacles,
               )
             : null;
-          const angleDiff = normalizeAngle((avoidance ?? desiredAngle) - currentAngle);
+          const targetAngleDiff = normalizeAngle((avoidance ?? desiredAngle) - currentAngle);
           // Obstacle escape is independent of the heavy torpedo's target seeker cone.
           if (
             avoidance !== null ||
-            (target && distance > 10 && (!heavy || Math.abs(angleDiff) < Math.PI / 3))
+            (target && distance > 10 && (!heavy || Math.abs(targetAngleDiff) < Math.PI / 3))
           ) {
+            let steerAngle = avoidance ?? desiredAngle;
+            if (avoidance === null && (heavy || p.weapon?.ballisticKind === "torpedo")) {
+              const age = Math.max(0, (p.weapon?.fuelDuration ?? 5) - p.lifetime);
+              const phase = ((missileIdHash(p.id) >>> 0) % 6283) / 1000;
+              let fadeScale = 1;
+              if (target && toTarget) {
+                const surfaceRadius = directionalSurfaceRadius(
+                  target,
+                  -toTarget[0],
+                  -toTarget[1],
+                );
+                const fadeDist = Math.max(
+                  0,
+                  TORPEDO_WEAVE_FADE_BASE - surfaceRadius * TORPEDO_WEAVE_FADE_RADIUS_SCALE,
+                );
+                if (fadeDist > 0) {
+                  const distToSurface = Math.max(0, distance - surfaceRadius);
+                  if (distToSurface < fadeDist) {
+                    fadeScale = clamp(distToSurface / fadeDist, 0, 1);
+                  }
+                }
+              }
+              const maxBias = clamp(
+                (TORPEDO_WEAVE_AMPLITUDE * TORPEDO_WEAVE_OMEGA) / Math.max(1, curSpeed),
+                0,
+                TORPEDO_WEAVE_MAX_OFFSET,
+              );
+              steerAngle += Math.cos(TORPEDO_WEAVE_OMEGA * age + phase) * maxBias * fadeScale;
+            }
+            const angleDiff = normalizeAngle(steerAngle - currentAngle);
             const maxTurn = turnRate * step;
             const turn = clamp(angleDiff, -maxTurn, maxTurn);
             const newAngle = currentAngle + turn;

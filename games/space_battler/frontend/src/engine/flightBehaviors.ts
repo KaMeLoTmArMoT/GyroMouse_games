@@ -1155,7 +1155,8 @@ function computeBeamEscape(
   return true;
 }
 
-// Slow flagships bank early across a torpedo's course rather than trying to outrun it.
+// Corvettes and frigates dodge across a torpedo's course to break the seeker cone;
+// giants and cruisers hold their firing arc and armor discipline.
 function torpedoEscape(
   ship: ShipState,
   projectiles: ProjectileState[],
@@ -1168,10 +1169,9 @@ function torpedoEscape(
       : never
     : never,
 ): Vector2 {
+  if (isGiantShip(ship) || ship.hullClass === "cruiser") return velocity;
   const skirmisher = ship.hullClass === "missile_frigate";
-  const giant = isGiantShip(ship);
-  const retained = (skirmisher || giant) && (ship.escapeUntil ?? 0) > time;
-  const retainSideOnly = giant && !skirmisher;
+  const retained = skirmisher && (ship.escapeUntil ?? 0) > time;
   let closestArrival = Infinity;
   let velX = velocity[0];
   let velY = velocity[1];
@@ -1179,7 +1179,7 @@ function torpedoEscape(
   const escapeRadius = activeShieldRadius(ship) + 25;
   const escapeRadiusSquared = escapeRadius ** 2;
   let useGrid = false;
-  if (projectileGrid && (!retained || retainSideOnly) && projectiles.length > 0) {
+  if (projectileGrid && !retained && projectiles.length > 0) {
     projectileGrid.ensureBuilt(projectiles);
     if (projectileGrid.missileCount === 0) return velocity;
     const maxHorizon = skirmisher ? 2 : 1.5;
@@ -1216,8 +1216,7 @@ function torpedoEscape(
     if (arrival <= 0 || arrival > Math.min(skirmisher ? 2 : 1.5, missile.lifetime)) continue;
     const closestX = relX + closX * arrival;
     const closestY = relY + closY * arrival;
-    if ((!retained || retainSideOnly) && closestX * closestX + closestY * closestY > escapeRadiusSquared)
-      continue;
+    if (!retained && closestX * closestX + closestY * closestY > escapeRadiusSquared) continue;
     const speed = Math.sqrt(
       missile.velocity[0] * missile.velocity[0] + missile.velocity[1] * missile.velocity[1],
     );
@@ -1241,10 +1240,6 @@ function torpedoEscape(
       }
     } else {
       escaping = true;
-      if (giant && !retained) {
-        ship.escapeSide = escapeSign;
-        ship.escapeUntil = time + 1.5;
-      }
       const strength = escapeSign * ship.maxSpeed * 2;
       velX += lateralX * strength;
       velY += lateralY * strength;

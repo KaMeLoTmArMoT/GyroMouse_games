@@ -35,6 +35,8 @@ const BOMBER_STANDOFF = 2210;
 const MOSQUITO_ATTACK_STANDOFF = 460;
 const MOSQUITO_PEEL_DIST = 360;
 const MOSQUITO_HARD_EGRESS_DIST = 260;
+const EGRESS_BOOST_DURATION = 0.9;
+const EGRESS_BOOST_COOLDOWN = 7.0;
 const FIGHTER_CLEARANCE = 45;
 const MAX_OBSTACLES = 16;
 const MAX_PEERS = 20;
@@ -494,6 +496,17 @@ export class FighterMissionSystem {
   private setPhase(ship: ShipState, phase: FighterPhase): void {
     const wasRetreating = ship.fighterPhase === "egress" || ship.fighterPhase === "recover";
     if (!wasRetreating && (phase === "egress" || phase === "recover")) this.onEgress(ship);
+    if (ship.hullClass === "strike_craft" && isMosquito(ship)) {
+      const time = this.context.timeElapsed;
+      if (phase === "egress") {
+        if (time >= (ship.egressBoostCooldownUntil ?? 0) && time >= (ship.egressBoostUntil ?? 0)) {
+          ship.egressBoostUntil = time + EGRESS_BOOST_DURATION;
+          ship.egressBoostCooldownUntil = time + EGRESS_BOOST_COOLDOWN;
+        }
+      } else if (phase === "attack" && ship.egressBoostUntil !== undefined) {
+        ship.egressBoostUntil = undefined;
+      }
+    }
     ship.fighterPhase = phase;
   }
 
