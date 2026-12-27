@@ -66,23 +66,47 @@ function mountUI() {
         display: flex; flex-direction: column; overflow: hidden;
       }
       header {
-        display: flex; align-items: center; gap: 10px; padding: 10px 14px;
-        background: #0c1220; border-bottom: 1px solid #1e293b; flex-wrap: wrap;
+        height: 56px; padding: 0 24px; display: flex; align-items: center;
+        justify-content: space-between; gap: 16px; flex-shrink: 0;
+        background: rgba(24, 24, 27, 0.4); border-bottom: 1px solid rgba(39, 39, 42, 0.8);
+        backdrop-filter: blur(12px);
       }
+      .hdr-left { display: flex; align-items: center; gap: 24px; min-width: 0; }
+      .hub-link {
+        padding: 6px 10px; border-radius: 8px; background: #18181b;
+        border: 1px solid #27272a; color: #a1a1aa; text-decoration: none;
+        font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px;
+        white-space: nowrap;
+      }
+      .hub-link:hover { color: #e4e4e7; border-color: #3f3f46; }
+      .brand { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+      .brand-icon {
+        width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center;
+        justify-content: center; background: rgba(6, 182, 212, 0.1);
+        border: 1px solid rgba(6, 182, 212, 0.2); color: #22d3ee; font-size: 16px;
+      }
+      .brand-title {
+        font-size: 14px; font-weight: 600; letter-spacing: 0.025em; color: #f4f4f5;
+        display: flex; align-items: center; gap: 8px; line-height: 20px; margin: 0;
+      }
+      .brand-badge {
+        font-size: 10px; line-height: 14px; padding: 2px 6px; border-radius: 4px;
+        background: #083344; color: #22d3ee; border: 1px solid #155e75;
+      }
+      .brand-sub { font-size: 12px; line-height: 16px; color: #a1a1aa; margin: 0; }
       .nav-tabs {
         display: flex; align-items: center; background: #18181b;
-        border: 1px solid #27272a; border-radius: 8px; padding: 4px; gap: 2px;
-        margin-right: 6px;
+        border: 1px solid #27272a; border-radius: 8px; padding: 4px;
       }
       .nav-tab {
-        padding: 4px 12px; font-size: 12px; font-weight: 500; border-radius: 6px;
-        color: #a1a1aa; text-decoration: none; display: inline-flex; align-items: center;
-        gap: 6px; transition: color 0.15s, background 0.15s;
+        padding: 4px 12px; font-size: 12px; line-height: 16px; font-weight: 500;
+        border-radius: 4px; color: #a1a1aa; text-decoration: none;
+        display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+        transition: color 0.15s, background 0.15s;
       }
       .nav-tab:hover { color: #e4e4e7; }
-      .nav-tab.active {
-        background: #06b6d4; color: #09090b; font-weight: 600;
-      }
+      .nav-tab.active { background: #06b6d4; color: #09090b; font-weight: 600; }
+      .hdr-right { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
       button, select, label.btn {
         background: #162033; color: #e2e8f0; border: 1px solid #1e293b;
         border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer;
@@ -112,19 +136,31 @@ function mountUI() {
       }
     </style>
     <header>
-      <nav class="nav-tabs" aria-label="Space Battler views">
-        <a class="nav-tab" href="./index.html">🔧 Fleet Builder</a>
-        <a class="nav-tab" href="./index.html">🧭 Tactical Grid</a>
-        <span class="nav-tab active" aria-current="page">🎞 Cinematic</span>
-      </nav>
-      <button id="playBtn" class="primary">Play</button>
-      <button id="resetBtn">Reset</button>
-      <select id="audioSelect"></select>
-      <label class="btn">Custom WAV <input id="audioInput" type="file" accept="audio/*" /></label>
-      <label class="toggle"><input id="directorToggle" type="checkbox" checked /> Director Mode</label>
-      <div class="meta">
-        <span id="clockTxt">10.00s / 44.00s</span>
-        <span id="simTxt">tick 0 · 0 proj</span>
+      <div class="hdr-left">
+        <a class="hub-link" href="../../../index.html" title="Return to GyroMouse Hub">← Hub</a>
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">⚔</div>
+          <div>
+            <h1 class="brand-title">SPACE BATTLER <span class="brand-badge">2.5D SIM</span></h1>
+            <p class="brand-sub">Tactical Fleet Auto-Battler</p>
+          </div>
+        </div>
+        <nav class="nav-tabs" aria-label="Space Battler views">
+          <a class="nav-tab" href="./index.html">🔧 Fleet Builder</a>
+          <a class="nav-tab" href="./index.html">🧭 Tactical Grid</a>
+          <span class="nav-tab active" aria-current="page">🎞 Cinematic</span>
+        </nav>
+      </div>
+      <div class="hdr-right">
+        <button id="playBtn" class="primary">Play</button>
+        <button id="resetBtn">Reset</button>
+        <select id="audioSelect"></select>
+        <label class="btn">Custom WAV <input id="audioInput" type="file" accept="audio/*" /></label>
+        <label class="toggle"><input id="directorToggle" type="checkbox" checked /> Director Mode</label>
+        <div class="meta">
+          <span id="clockTxt">10.00s / 44.00s</span>
+          <span id="simTxt">tick 0 · 0 proj</span>
+        </div>
       </div>
     </header>
     <div class="stage">
