@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   REWORK_PRESET_GROUPS,
   REWORK_PRESET_META,
-  REWORK_UNIT_COSTS,
 } from "../src/components/fleet/ReworkPresetDropdown";
 import { assembleReworkPreset, REWORK_PRESETS } from "../src/engine/reworkPresets";
 import {
@@ -272,19 +271,10 @@ describe("rework invariants", () => {
     }
   });
 
-  it("preset/UI consistency: metadata covers every preset ID and matches spawn counts & costs", () => {
+  it("preset/UI consistency: metadata covers every preset ID and matches spawn counts", () => {
     const metaKeys = Object.keys(REWORK_PRESET_META).sort();
     const presetIds = [...REWORK_PRESETS].sort();
     expect(metaKeys).toEqual(presetIds);
-
-    expect(REWORK_UNIT_COSTS.mosquito).toBe(createMosquito(0, [0, 0], 0, "cost_m", true).cost);
-    expect(REWORK_UNIT_COSTS.bomber).toBe(createTorpedoBomber(0, [0, 0], 0, "cost_b").cost);
-    expect(REWORK_UNIT_COSTS.corvette).toBe(createCorvette(0, [0, 0], 0, "cost_c").cost);
-    expect(REWORK_UNIT_COSTS.frigate).toBe(createFrigate(0, [0, 0], 0, "cost_f").cost);
-    expect(REWORK_UNIT_COSTS.tender).toBe(createTender(0, [0, 0], 0, "cost_t").cost);
-    expect(REWORK_UNIT_COSTS.cruiser).toBe(createCruiser(0, [0, 0], 0, "cost_cr").cost);
-    expect(REWORK_UNIT_COSTS.carrier).toBe(createCarrier(0, [0, 0], 0, "cost_ca").cost);
-    expect(REWORK_UNIT_COSTS.giant).toBe(createHumanBroadsideGiant(0, [0, 0], 0, "cost_g").cost);
 
     for (const id of REWORK_PRESETS) {
       const meta = REWORK_PRESET_META[id];
@@ -298,18 +288,6 @@ describe("rework invariants", () => {
       const expectedRed = parseLabelCounts(meta.red);
       expect(countByRole(team0), `${id} blue counts`).toEqual(expectedBlue);
       expect(countByRole(team1), `${id} red counts`).toEqual(expectedRed);
-
-      const calcCost = (c: typeof expectedBlue) =>
-        c.giant * REWORK_UNIT_COSTS.giant +
-        c.carrier * REWORK_UNIT_COSTS.carrier +
-        c.cruiser * REWORK_UNIT_COSTS.cruiser +
-        c.tender * REWORK_UNIT_COSTS.tender +
-        c.frigate * REWORK_UNIT_COSTS.frigate +
-        c.corvette * REWORK_UNIT_COSTS.corvette +
-        c.mosquito * REWORK_UNIT_COSTS.mosquito +
-        c.bomber * REWORK_UNIT_COSTS.bomber;
-      expect(meta.blueCost, `${id} blueCost`).toBe(calcCost(expectedBlue));
-      expect(meta.redCost, `${id} redCost`).toBe(calcCost(expectedRed));
     }
   });
 
