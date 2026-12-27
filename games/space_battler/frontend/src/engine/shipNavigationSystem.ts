@@ -1437,7 +1437,8 @@ export function updateShipNavigation(
     if (cancelWarpBoost) {
       ship.warpBoostUntil = undefined;
     } else {
-      warpBoostMult = 3;
+      const WARP_TARGET_SPEED = 340;
+      warpBoostMult = clamp(WARP_TARGET_SPEED / Math.max(1, ship.maxSpeed), 2.0, 4.5);
     }
   }
   thrustMultiplier *= mainEngineRatio * warpBoostMult;

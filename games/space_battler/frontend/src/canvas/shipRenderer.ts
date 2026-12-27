@@ -292,6 +292,7 @@ export function renderShipPreview(
   if (lowDetail && battlefield) {
     ctx.save();
     ctx.rotate(ship.heading);
+    if (isWarpBoostActive(ship, time)) drawWarpBoostVfx(ctx, ship, time);
     if (drawCachedHull(ctx, ship, cameraScale, true)) {
       ctx.restore();
       return;
@@ -302,6 +303,7 @@ export function renderShipPreview(
   if (ship.hullModel) {
     ctx.save();
     ctx.rotate(ship.heading);
+    if (isWarpBoostActive(ship, time)) drawWarpBoostVfx(ctx, ship, time);
     if (!(battlefield && drawCachedHull(ctx, ship, cameraScale))) {
       drawFactionHull(ctx, ship, isBlue, time);
     }
@@ -319,6 +321,7 @@ export function renderShipPreview(
   ctx.save();
   ctx.rotate(ship.heading);
   drawEngineGlow(ctx, ship);
+  if (isWarpBoostActive(ship, time)) drawWarpBoostVfx(ctx, ship, time);
   drawPreviewKeel(
     ctx,
     ship,
@@ -868,6 +871,66 @@ function drawHullDamage(ctx: CanvasRenderingContext2D, ship: ShipState, decals: 
       ctx.fill();
     }
   }
+  ctx.restore();
+}
+
+function isWarpBoostActive(ship: ShipState, time: number): boolean {
+  if (ship.warpBoostActive !== undefined) return ship.warpBoostActive;
+  return ship.warpBoostUntil !== undefined && time < ship.warpBoostUntil;
+}
+
+function drawWarpBoostVfx(ctx: CanvasRenderingContext2D, ship: ShipState, time: number): void {
+  const s = ship.size;
+  const flicker = 0.88 + 0.12 * Math.sin(time * 28 + ship.pos[0] * 0.13);
+  const isBlue = ship.team === 0;
+  const outerColor = isBlue ? "rgba(56, 189, 248, 0.58)" : "rgba(251, 146, 60, 0.58)";
+  const coreColor = isBlue ? "rgba(224, 242, 254, 0.92)" : "rgba(255, 237, 213, 0.92)";
+  const streakColor = isBlue ? "rgba(125, 211, 252, 0.45)" : "rgba(253, 186, 116, 0.45)";
+  const plumeLen = s * (1.2 + 0.25 * flicker);
+  const halfW = s * 0.085;
+  const coreLen = plumeLen * 0.62;
+  const coreW = halfW * 0.46;
+
+  ctx.save();
+  ctx.fillStyle = outerColor;
+  ctx.beginPath();
+  for (const [x, y] of engineNozzles(ship)) {
+    const nx = s * x;
+    const ny = s * y;
+    ctx.moveTo(nx, ny - halfW);
+    ctx.lineTo(nx - plumeLen, ny);
+    ctx.lineTo(nx, ny + halfW);
+    ctx.closePath();
+  }
+  ctx.fill();
+
+  ctx.fillStyle = coreColor;
+  ctx.beginPath();
+  for (const [x, y] of engineNozzles(ship)) {
+    const nx = s * x;
+    const ny = s * y;
+    ctx.moveTo(nx, ny - coreW);
+    ctx.lineTo(nx - coreLen, ny);
+    ctx.lineTo(nx, ny + coreW);
+    ctx.closePath();
+  }
+  ctx.fill();
+
+  // Twin slipstream streaks + trailing chevron wake for zoomed-out readability.
+  ctx.strokeStyle = streakColor;
+  ctx.lineWidth = Math.max(1.2, s * 0.04);
+  ctx.lineCap = "round";
+  const streakBack = -s * (1.75 + 0.35 * flicker);
+  const wakeTip = -s * (1.05 + 0.12 * flicker);
+  const wakeTail = -s * (1.55 + 0.22 * flicker);
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    ctx.moveTo(s * 0.2, side * s * 0.46);
+    ctx.lineTo(streakBack, side * s * 0.46);
+    ctx.moveTo(wakeTip, side * s * 0.52);
+    ctx.lineTo(wakeTail, side * s * 0.18);
+  }
+  ctx.stroke();
   ctx.restore();
 }
 

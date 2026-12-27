@@ -407,7 +407,7 @@ export function reinforcementsDue(
         ...reinforcements.spawn(wave, 1, seed),
       ];
       for (const ship of waveShips) {
-        ship.warpBoostUntil = t + 10;
+        ship.warpBoostUntil = t + 20;
       }
       spawned.push(...waveShips);
     }

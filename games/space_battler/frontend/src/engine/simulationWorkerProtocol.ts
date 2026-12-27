@@ -64,7 +64,7 @@ export const ShipWord = {
   subsystem1: 22,
 } as const;
 
-export const ShipFlags = { alive: 1, docked: 2, debris: 4 } as const;
+export const ShipFlags = { alive: 1, docked: 2, debris: 4, warpBoost: 1 << 7 } as const;
 export const SHIP_BLUE_INTEL_SHIFT = 3;
 export const SHIP_RED_INTEL_SHIFT = 5;
 export const SHIP_INTEL_MASK = 3;
@@ -276,10 +276,12 @@ export function packSimulationSnapshot(
         }
       }
     }
+    const warpBoosting = ship.warpBoostUntil !== undefined && sim.timeElapsed < ship.warpBoostUntil;
     si[row + ShipWord.flags] =
       (ship.isAlive ? ShipFlags.alive : 0) |
       (ship.isDocked ? ShipFlags.docked : 0) |
       (ship.isDebris ? ShipFlags.debris : 0) |
+      (warpBoosting ? ShipFlags.warpBoost : 0) |
       ((blueIntel & SHIP_INTEL_MASK) << SHIP_BLUE_INTEL_SHIFT) |
       ((redIntel & SHIP_INTEL_MASK) << SHIP_RED_INTEL_SHIFT);
     si[row + ShipWord.mountStart] = mountIndex;

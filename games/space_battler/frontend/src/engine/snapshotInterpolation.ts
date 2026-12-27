@@ -101,6 +101,7 @@ export function interpolateSimulationSnapshot(
     ship.isAlive = (flags & ShipFlags.alive) !== 0;
     ship.isDocked = (flags & ShipFlags.docked) !== 0;
     ship.isDebris = (flags & ShipFlags.debris) !== 0;
+    ship.warpBoostActive = (flags & ShipFlags.warpBoost) !== 0;
     ship.intelBlueStatus = (flags >>> SHIP_BLUE_INTEL_SHIFT) & SHIP_INTEL_MASK;
     ship.intelRedStatus = (flags >>> SHIP_RED_INTEL_SHIFT) & SHIP_INTEL_MASK;
     const ghostX = scalar(ShipWord.ghostX);
