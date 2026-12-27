@@ -1,6 +1,6 @@
 import type { ProjectileState, ShipState, TurretMountState, Vector2 } from "../types/combat";
 import type { MapObstacle } from "./battleMaps";
-import { fullCircle, mountPosition } from "./fireControl";
+import { fullCircle } from "./fireControl";
 import { classifyRange, type RangePhase } from "./flightCycles";
 import {
   clamp,
@@ -982,10 +982,14 @@ export function HitAndRunSkirmishBlock(
       : doctrine.desiredDistance;
   const effectiveEngagementRange =
     safeRadius !== undefined ? Math.min(engagementRange, safeRadius * 0.75) : engagementRange;
-  target = imminentSkirmishThreat(ship, settings.ships ?? [], target) ?? target;
-  const rangePhase = classifyRange(vecDistance(ship.pos, target.pos), effectiveEngagementRange);
-  const delta = vecSub(target.pos, ship.pos);
-  const bearing = Math.atan2(delta[1], delta[0]);
+  if (settings.ships) {
+    target = imminentSkirmishThreat(ship, settings.ships, target) ?? target;
+  }
+  const dx = target.pos[0] - ship.pos[0];
+  const dy = target.pos[1] - ship.pos[1];
+  const distance = Math.sqrt(dx * dx + dy * dy);
+  const rangePhase = classifyRange(distance, effectiveEngagementRange);
+  const bearing = Math.atan2(dy, dx);
   let side = ship.skirmishCycle?.side ?? 1;
   if (settings.ships) {
     const fleetSide = skirmishFleetSide(ship, settings.ships, bearing);
@@ -1001,13 +1005,16 @@ export function HitAndRunSkirmishBlock(
         ...doctrine.approach,
         standoffThreshold: effectiveEngagementRange,
         aimBearing: bearing,
+        dx,
+        dy,
+        distance,
       },
     );
   const heading = normalizeAngle(bearing + side * breakoffAngle);
   return {
     rangePhase,
     heading,
-    velocity: vecScale([Math.cos(heading), Math.sin(heading)], breakoffSpeed),
+    velocity: [Math.cos(heading) * breakoffSpeed, Math.sin(heading) * breakoffSpeed],
   };
 }
 
@@ -1017,26 +1024,51 @@ export function imminentSkirmishThreat(
   ships: ShipState[],
   target?: ShipState,
 ): ShipState | null {
-  const approach = target
-    ? vecScale(vecNormalize(vecSub(target.pos, ship.pos)), ship.maxSpeed)
-    : ship.velocity;
+  const shipX = ship.pos[0];
+  const shipY = ship.pos[1];
+  const shipVx = ship.velocity[0];
+  const shipVy = ship.velocity[1];
+  let approachX = shipVx;
+  let approachY = shipVy;
+  if (target) {
+    const tdx = target.pos[0] - shipX;
+    const tdy = target.pos[1] - shipY;
+    const tlen = Math.sqrt(tdx * tdx + tdy * tdy);
+    if (tlen >= 1e-6) {
+      approachX = (tdx / tlen) * ship.maxSpeed;
+      approachY = (tdy / tlen) * ship.maxSpeed;
+    } else {
+      approachX = 0;
+      approachY = 0;
+    }
+  }
+  const candidates = navigationContext(ships)?.teamEnemyCapitals.get(ship.team) ?? ships;
   let threat: ShipState | null = null;
   let soonest = Infinity;
-  for (const enemy of ships) {
+  for (let i = 0; i < candidates.length; i++) {
+    const enemy = candidates[i];
     if (
       !enemy.isAlive ||
       enemy.isDocked ||
       enemy.isDebris ||
       enemy.team === ship.team ||
-      !["battleship", "dreadnought", "cruiser"].includes(enemy.hullClass)
+      (enemy.hullClass !== "battleship" &&
+        enemy.hullClass !== "dreadnought" &&
+        enemy.hullClass !== "cruiser")
     )
       continue;
-    const distance = vecDistance(ship.pos, enemy.pos);
-    if (distance >= 750) continue;
-    const toward = vecNormalize(vecSub(enemy.pos, ship.pos));
+    const dx = enemy.pos[0] - shipX;
+    const dy = enemy.pos[1] - shipY;
+    const distSq = dx * dx + dy * dy;
+    if (distSq >= 750 * 750) continue;
+    const distance = Math.sqrt(distSq);
+    const towardX = distance < 1e-6 ? 0 : dx / distance;
+    const towardY = distance < 1e-6 ? 0 : dy / distance;
+    const evx = enemy.velocity[0];
+    const evy = enemy.velocity[1];
     const closing = Math.max(
-      vecDot(vecSub(ship.velocity, enemy.velocity), toward),
-      vecDot(vecSub(approach, enemy.velocity), toward),
+      (shipVx - evx) * towardX + (shipVy - evy) * towardY,
+      (approachX - evx) * towardX + (approachY - evy) * towardY,
     );
     if (closing <= 0) continue;
     const arrival = distance / closing;
@@ -1104,17 +1136,21 @@ export function skirmishFleetVelocity(
 }
 
 function skirmishFleetSide(ship: ShipState, ships: ShipState[], bearing: number): number {
+  const nav = navigationContext(ships);
+  const candidates = nav ? nav.capitalsByTeam.get(ship.team) : ships;
+  if (!candidates || candidates.length === 0) return 0;
   let x = 0;
   let y = 0;
   let count = 0;
-  for (const peer of ships) {
+  for (let i = 0; i < candidates.length; i++) {
+    const peer = candidates[i];
     if (
       peer.id === ship.id ||
       !peer.isAlive ||
       peer.isDocked ||
       peer.isDebris ||
       peer.team !== ship.team ||
-      !isCapitalShip(peer)
+      (!nav && !isCapitalShip(peer))
     )
       continue;
     x += peer.pos[0];
@@ -1143,40 +1179,65 @@ export function LowHealthRetreatBlock(
   return null;
 }
 
+const beamEscapeScratch: [number, number] = [0, 0];
+
 // Instant beams can fire again while a capital turns, so include a buffer beyond both arc and range.
-function beamEscape(ship: ShipState, enemy: ShipState, turret: TurretMountState): Vector2 {
-  const muzzle = mountPosition(enemy, turret);
-  const relative = vecSub(ship.pos, muzzle);
-  const future = vecAdd(relative, vecScale(vecSub(ship.velocity, enemy.velocity), 0.7));
-  const range = turret.weapon.range + shieldEnvelopeRadius(ship) + 80;
-  const [minArc, maxArc] = turret.baseArc;
+function computeBeamEscape(
+  ship: ShipState,
+  shipEnvelope: number,
+  enemy: ShipState,
+  turret: TurretMountState,
+  relX: number,
+  relY: number,
+  relDistSq: number,
+  futX: number,
+  futY: number,
+  futDistSq: number,
+  range: number,
+  rangeSq: number,
+): boolean {
+  const minArc = turret.baseArc[0];
+  const maxArc = turret.baseArc[1];
   const center = (minArc + maxArc) / 2;
   const halfArc = (maxArc - minArc) / 2;
   const turnBuffer = 0.12 + Math.min(0.3, enemy.turnRate * 0.4);
-  let best: Vector2 = [0, 0];
+  const isFull = fullCircle(turret);
+  let bestX = 0;
+  let bestY = 0;
   let bestDepth = -Infinity;
-  for (const point of [relative, future]) {
-    const distance = vecDistance([0, 0], point);
+  let found = false;
+  for (let p = 0; p < 2; p++) {
+    const px = p === 0 ? relX : futX;
+    const py = p === 0 ? relY : futY;
+    const distSq = p === 0 ? relDistSq : futDistSq;
+    if (distSq > rangeSq) continue;
+    const distance = Math.sqrt(distSq);
     if (distance > range) continue;
-    const bearing = Math.atan2(point[1], point[0]);
+    const bearing = Math.atan2(py, px);
     const angle = normalizeAngle(bearing - enemy.heading - center);
-    const margin =
-      turnBuffer + Math.asin(clamp(shieldEnvelopeRadius(ship) / Math.max(1, distance), 0, 1));
+    const margin = turnBuffer + Math.asin(clamp(shipEnvelope / Math.max(1, distance), 0, 1));
     const angularDepth = halfArc + margin - Math.abs(angle);
-    if (!fullCircle(turret) && angularDepth < 0) continue;
+    if (!isFull && angularDepth < 0) continue;
     const radialDepth = range - distance;
-    const depth = fullCircle(turret) ? radialDepth : Math.min(radialDepth, distance * angularDepth);
+    const depth = isFull ? radialDepth : Math.min(radialDepth, distance * angularDepth);
     if (depth <= bestDepth) continue;
     bestDepth = depth;
-    const outward: Vector2 = distance > 1e-6 ? vecScale(point, 1 / distance) : [1, 0];
+    const invDist = distance > 1e-6 ? 1 / distance : 0;
+    const outX = distance > 1e-6 ? px * invDist : 1;
+    const outY = distance > 1e-6 ? py * invDist : 0;
     const side = Math.sign(angle) || ((Number(ship.id.split("_").at(-1)) || 0) % 2 ? -1 : 1);
-    const direction: Vector2 =
-      fullCircle(turret) || radialDepth <= distance * angularDepth
-        ? outward
-        : [-outward[1] * side, outward[0] * side];
-    best = vecScale(direction, ship.maxSpeed * 0.25);
+    const useOutward = isFull || radialDepth <= distance * angularDepth;
+    const dirX = useOutward ? outX : -outY * side;
+    const dirY = useOutward ? outY : outX * side;
+    const speed = ship.maxSpeed * 0.25;
+    bestX = dirX * speed;
+    bestY = dirY * speed;
+    found = true;
   }
-  return best;
+  if (!found || bestX * bestX + bestY * bestY <= 0) return false;
+  beamEscapeScratch[0] = bestX;
+  beamEscapeScratch[1] = bestY;
+  return true;
 }
 
 // Slow flagships bank early across a torpedo's course rather than trying to outrun it.
@@ -1301,10 +1362,14 @@ export function OrdnanceAvoidanceBlock(
   let avoidanceY = 0;
   let beamAvoidanceX = 0;
   let beamAvoidanceY = 0;
-  let closestBeam = Infinity;
+  let closestBeamSq = Infinity;
   const beamVulnerable = ship.hullClass === "corvette" || ship.hullClass === "strike_craft";
   const strikeCraft = ship.hullClass === "strike_craft";
   const shipEnvelope = shieldEnvelopeRadius(ship);
+  const shipX = ship.pos[0];
+  const shipY = ship.pos[1];
+  const shipVx = ship.velocity[0];
+  const shipVy = ship.velocity[1];
   const indexedTurrets = nav?.spinalOrBeamTurretsByTeam.get(ship.team);
   if (indexedTurrets) {
     for (let i = 0; i < indexedTurrets.length; i++) {
@@ -1314,12 +1379,36 @@ export function OrdnanceAvoidanceBlock(
       if (!enemy.isAlive || enemy.team === ship.team) continue;
       const turret = entry.turret;
       if (beamVulnerable && entry.isBeam) {
-        const beam = beamEscape(ship, enemy, turret);
-        const distance = vecDistance(ship.pos, mountPosition(enemy, turret));
-        if (vecDot(beam, beam) > 0 && distance < closestBeam) {
-          closestBeam = distance;
-          beamAvoidanceX = beam[0];
-          beamAvoidanceY = beam[1];
+        const relX = shipX - entry.muzzleX;
+        const relY = shipY - entry.muzzleY;
+        const relDistSq = relX * relX + relY * relY;
+        if (relDistSq < closestBeamSq) {
+          const range = entry.range + shipEnvelope + 80;
+          const rangeSq = range * range;
+          const futX = relX + (shipVx - enemy.velocity[0]) * 0.7;
+          const futY = relY + (shipVy - enemy.velocity[1]) * 0.7;
+          const futDistSq = futX * futX + futY * futY;
+          if (
+            (relDistSq <= rangeSq || futDistSq <= rangeSq) &&
+            computeBeamEscape(
+              ship,
+              shipEnvelope,
+              enemy,
+              turret,
+              relX,
+              relY,
+              relDistSq,
+              futX,
+              futY,
+              futDistSq,
+              range,
+              rangeSq,
+            )
+          ) {
+            closestBeamSq = relDistSq;
+            beamAvoidanceX = beamEscapeScratch[0];
+            beamAvoidanceY = beamEscapeScratch[1];
+          }
         }
       }
       if (!entry.isSpinal) continue;
@@ -1327,15 +1416,15 @@ export function OrdnanceAvoidanceBlock(
       const forwardY = entry.forwardY;
       const lateralX = -forwardY;
       const lateralY = forwardX;
-      const relX = ship.pos[0] - entry.muzzleX;
-      const relY = ship.pos[1] - entry.muzzleY;
+      const relX = shipX - entry.muzzleX;
+      const relY = shipY - entry.muzzleY;
       const x = relX * forwardX + relY * forwardY;
       const arrival =
         Math.max(0, turret.cooldownTimer) + Math.max(0, x) / turret.weapon.projectileSpeed;
       if (arrival > 1.5) continue;
       const predictionTime = clamp(arrival, 0.2, 1.5);
-      const predictedX = relX + (ship.velocity[0] - enemy.velocity[0]) * predictionTime;
-      const predictedY = relY + (ship.velocity[1] - enemy.velocity[1]) * predictionTime;
+      const predictedX = relX + (shipVx - enemy.velocity[0]) * predictionTime;
+      const predictedY = relY + (shipVy - enemy.velocity[1]) * predictionTime;
       const futureX = predictedX * forwardX + predictedY * forwardY;
       const y = relX * lateralX + relY * lateralY;
       const futureY = predictedX * lateralX + predictedY * lateralY;
@@ -1367,39 +1456,62 @@ export function OrdnanceAvoidanceBlock(
       const forwardX = Math.cos(enemy.heading);
       const forwardY = Math.sin(enemy.heading);
       for (const turret of enemy.turrets) {
-        if (
+        const isBeam =
           beamVulnerable &&
           (enemy.hullClass === "cruiser" || enemy.hullClass === "battleship") &&
-          turret.weapon.weaponType === "beam_laser"
-        ) {
-          const beam = beamEscape(ship, enemy, turret);
-          const distance = vecDistance(ship.pos, mountPosition(enemy, turret));
-          if (vecDot(beam, beam) > 0 && distance < closestBeam) {
-            closestBeam = distance;
-            beamAvoidanceX = beam[0];
-            beamAvoidanceY = beam[1];
+          turret.weapon.weaponType === "beam_laser";
+        if (!isBeam && !turret.isSpinalGimbal) continue;
+        const muzzleX = enemy.pos[0] + (turret.offset[0] * forwardX - turret.offset[1] * forwardY);
+        const muzzleY = enemy.pos[1] + (turret.offset[0] * forwardY + turret.offset[1] * forwardX);
+        const relX = shipX - muzzleX;
+        const relY = shipY - muzzleY;
+        if (isBeam) {
+          const relDistSq = relX * relX + relY * relY;
+          if (relDistSq < closestBeamSq) {
+            const range = turret.weapon.range + shipEnvelope + 80;
+            const rangeSq = range * range;
+            const futX = relX + (shipVx - enemy.velocity[0]) * 0.7;
+            const futY = relY + (shipVy - enemy.velocity[1]) * 0.7;
+            const futDistSq = futX * futX + futY * futY;
+            if (
+              (relDistSq <= rangeSq || futDistSq <= rangeSq) &&
+              computeBeamEscape(
+                ship,
+                shipEnvelope,
+                enemy,
+                turret,
+                relX,
+                relY,
+                relDistSq,
+                futX,
+                futY,
+                futDistSq,
+                range,
+                rangeSq,
+              )
+            ) {
+              closestBeamSq = relDistSq;
+              beamAvoidanceX = beamEscapeScratch[0];
+              beamAvoidanceY = beamEscapeScratch[1];
+            }
           }
         }
         if (!turret.isSpinalGimbal) continue;
         const lateralX = -forwardY;
         const lateralY = forwardX;
-        const muzzleX = enemy.pos[0] + (turret.offset[0] * forwardX - turret.offset[1] * forwardY);
-        const muzzleY = enemy.pos[1] + (turret.offset[0] * forwardY + turret.offset[1] * forwardX);
-        const relX = ship.pos[0] - muzzleX;
-        const relY = ship.pos[1] - muzzleY;
         const x = relX * forwardX + relY * forwardY;
         const arrival =
           Math.max(0, turret.cooldownTimer) + Math.max(0, x) / turret.weapon.projectileSpeed;
         if (arrival > 1.5) continue;
         const predictionTime = clamp(arrival, 0.2, 1.5);
-        const predictedX = relX + (ship.velocity[0] - enemy.velocity[0]) * predictionTime;
-        const predictedY = relY + (ship.velocity[1] - enemy.velocity[1]) * predictionTime;
+        const predictedX = relX + (shipVx - enemy.velocity[0]) * predictionTime;
+        const predictedY = relY + (shipVy - enemy.velocity[1]) * predictionTime;
         const futureX = predictedX * forwardX + predictedY * forwardY;
         const y = relX * lateralX + relY * lateralY;
         const futureY = predictedX * lateralX + predictedY * lateralY;
         const lateralDistance = y * futureY < 0 ? 0 : Math.min(Math.abs(y), Math.abs(futureY));
         const width =
-          shieldEnvelopeRadius(ship) +
+          shipEnvelope +
           35 +
           Math.max(x, futureX) *
             Math.tan(Math.max(Math.abs(turret.baseArc[0]), Math.abs(turret.baseArc[1])) + 0.05);

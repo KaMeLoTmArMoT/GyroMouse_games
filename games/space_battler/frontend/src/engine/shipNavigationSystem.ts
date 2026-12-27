@@ -55,6 +55,7 @@ import {
   tacticalSupportRadius,
 } from "./navigationContext";
 import { obstacleCourseCorrection } from "./obstacleNavigation";
+import { GRID_FLAG_CAPITAL } from "./separationSpatialGrid";
 import { activeShieldRadius, isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { SHIP_DOCTRINES } from "./shipDoctrines";
 import { CORVETTE_FLAK_THREAT_RADIUS, flakThreatRadius, HULL_PROFILES } from "./shipProfiles";
@@ -1045,17 +1046,28 @@ export function updateShipNavigation(
     thrusterVelocity = intent.velocity;
     if (ship.hullClass === "missile_frigate" && thrusterVelocity) {
       const squadCtx = navContext ?? navigationContext(aliveShips);
-      const sep = separation(ship, aliveShips);
-      const blended = blendMediumSquadVelocity(
-        ship,
-        thrusterVelocity,
-        sep,
-        squadCtx?.mediumSquads,
-        squadCtx?.byId,
-      );
-      if (blended !== thrusterVelocity) {
-        thrusterVelocity = limitVelocity(blended, ship.maxSpeed);
-        targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+      const member = squadCtx?.mediumSquads.get(ship);
+      if (
+        squadCtx &&
+        member &&
+        member.slotIndex > 0 &&
+        isCombatAlive(member.leader) &&
+        (!squadCtx.byId || squadCtx.byId.get(member.leader.id) === member.leader)
+      ) {
+        // capitalIntent already computes separation internally; only wingmen needing squad
+        // blending recompute it here until FlightIntent exposes separation directly.
+        const sep = separation(ship, aliveShips);
+        const blended = blendMediumSquadVelocity(
+          ship,
+          thrusterVelocity,
+          sep,
+          squadCtx.mediumSquads,
+          squadCtx.byId,
+        );
+        if (blended !== thrusterVelocity) {
+          thrusterVelocity = limitVelocity(blended, ship.maxSpeed);
+          targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+        }
       }
     }
     rangePhase = intent.rangePhase;
@@ -1466,11 +1478,27 @@ export function updateShipNavigation(
           0.5 * (ctx.separationGrid.maxObstacleSpeedBound() + 10) +
           1
         : Infinity;
-      let maxReachSq = useReachBound
-        ? (maxCapitalBound + 0.5 * (Math.abs(controlledX) + Math.abs(controlledY))) ** 2
+      const initialReach = useReachBound
+        ? maxCapitalBound + 0.5 * (Math.abs(controlledX) + Math.abs(controlledY))
         : Infinity;
-      for (let index = 0; index < capitals.length; index++) {
-        const capital = capitals[index];
+      let maxReachSq = useReachBound ? initialReach * initialReach : Infinity;
+      const useGrid = useReachBound && ctx.aliveCapitals.length > 16;
+      const grid = useGrid ? ctx.separationGrid : undefined;
+      const hullFlags = grid?.hullFlags;
+      if (grid) {
+        const queryRadius =
+          initialReach + (grid.maxObstacleSpeedBound() + 10) * Math.max(dt, 0.05);
+        grid.queryNonStrike(shipPosX, shipPosY, queryRadius);
+      }
+      const list = grid ? aliveShips : capitals;
+      const listLen = list.length;
+      for (
+        let index = grid ? grid.nextIndex(0) : 0;
+        index < listLen;
+        index = grid ? grid.nextIndex(index + 1) : index + 1
+      ) {
+        if (hullFlags && (hullFlags[index] & GRID_FLAG_CAPITAL) === 0) continue;
+        const capital = list[index];
         if (!capital.isAlive || (!ctx && !isCapitalShip(capital))) continue;
         const dx = capital.pos[0] - shipPosX;
         const dy = capital.pos[1] - shipPosY;

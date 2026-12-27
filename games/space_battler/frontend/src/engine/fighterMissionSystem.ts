@@ -67,7 +67,6 @@ const PARALLEL_WINGS_PER_WAVE = 3;
 const WING_RELAUNCH_DELAY = 0.25;
 const WING_RALLY_TOLERANCE = 65;
 const SAFE_RALLY_STAGGER = 4;
-const STRIKE_CYCLE_STAGGER = 3;
 const EW_RALLY_RADIUS = 260;
 const EW_ANTICAMP_THREAT_RADIUS_SQ = 1100 * 1100;
 
@@ -206,7 +205,6 @@ export class FighterMissionSystem {
     ShipState,
     {
       tick: number;
-      navTick: number;
       phase: FighterPhase;
       heading: number;
       speed: number;
@@ -956,19 +954,6 @@ export class FighterMissionSystem {
     if (!wing) return { heading: ship.heading, speed: 0 };
     const phase = ship.havenState === "seeking" ? "recover" : (ship.fighterPhase ?? wing.phase);
     const previous = this.steering.get(ship);
-    if (previous && previous.phase === phase && navigation.persistentCache) {
-      const shipIndex =
-        navigation.separationGrid.ships === aliveShips
-          ? (navigation.separationGrid.shipIndexByShip.get(ship) ?? shipPhaseHash(ship.id))
-          : shipPhaseHash(ship.id);
-      if (
-        navigation.tick > previous.navTick &&
-        navigation.tick - previous.navTick < STRIKE_CYCLE_STAGGER &&
-        (navigation.tick + shipIndex) % STRIKE_CYCLE_STAGGER !== 0
-      ) {
-        return previous;
-      }
-    }
     const tier = this.context.crewVeterancy?.[ship.team] ?? "pilot";
     const tactics = CREW_TACTICS[tier];
     const tick = fighterTacticalTick(ship, timeElapsed, aliveShips, tier);
@@ -1679,7 +1664,6 @@ export class FighterMissionSystem {
           );
     const decision = {
       tick,
-      navTick: navigation.tick,
       phase,
       heading: finalHeading,
       speed,

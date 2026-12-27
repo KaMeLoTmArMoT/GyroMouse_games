@@ -150,7 +150,13 @@ function defensiveStandoff(
   let correctedX = velocity[0];
   let correctedY = velocity[1];
   let changed = false;
-  for (const enemy of navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships) {
+  const nav = navigationContext(ships);
+  const enemies =
+    (damaged
+      ? nav?.teamEnemies.get(ship.team)
+      : nav?.teamEnemyCapitals.get(ship.team)) ?? ships;
+  for (let i = 0; i < enemies.length; i++) {
+    const enemy = enemies[i];
     // Fighter runs already manage their own clearance; capitals must not chase their
     // rapidly changing bearings with full-speed defensive translation.
     if (
@@ -355,7 +361,7 @@ export function carrierStandoffVelocity(
       anchor = enemyCenter;
       drift = [0, 0];
     }
-    enemies = context.teamEnemies.get(ship.team) ?? ships;
+    enemies = context.teamEnemyCapitals.get(ship.team) ?? ships;
   } else {
     const filteredEnemies = ships.filter((peer) => isCombatAlive(peer) && peer.team !== ship.team);
     if (!filteredEnemies.length) return [0, 0];
@@ -681,21 +687,16 @@ export function capitalIntent(
       }
     }
     const sep = calculateSeparation(ship, ships);
-    const velocity = defensiveStandoff(
-      ship,
-      ships,
-      vecAdd(vecAdd(intent.velocity, skirmishSpacing(ship, ships)), sep),
-      effectiveStandoffRadius,
-    );
+    const rawVelocity = vecAdd(vecAdd(intent.velocity, skirmishSpacing(ship, ships)), sep);
     const evasiveVelocity = OrdnanceAvoidanceBlock(
       ship,
       projectiles,
       ships,
       time,
       "torpedo",
-      velocity,
+      rawVelocity,
     );
-    if (evasiveVelocity !== velocity) {
+    if (evasiveVelocity !== rawVelocity) {
       const combined = vecAdd(evasiveVelocity, sep);
       return {
         ...intent,
@@ -711,22 +712,19 @@ export function capitalIntent(
         evadingOrdnance: true,
       };
     }
+    const clampedVelocity =
+      ship.hullClass === "missile_frigate" || intent.rangePhase === "approach"
+        ? clampLateralVelocity(
+            { heading: intent.heading, maxSpeed: ship.maxSpeed },
+            rawVelocity,
+            doctrine.lateralSpeedRatio,
+            intent.rangePhase ?? "engage",
+          )
+        : rawVelocity;
     return {
       ...intent,
       velocity: limitVelocity(
-        defensiveStandoff(
-          ship,
-          ships,
-          ship.hullClass === "missile_frigate" || intent.rangePhase === "approach"
-            ? clampLateralVelocity(
-                { heading: intent.heading, maxSpeed: ship.maxSpeed },
-                velocity,
-                doctrine.lateralSpeedRatio,
-                intent.rangePhase ?? "engage",
-              )
-            : velocity,
-          effectiveStandoffRadius,
-        ),
+        defensiveStandoff(ship, ships, clampedVelocity, effectiveStandoffRadius),
         ship.maxSpeed,
       ),
     };
