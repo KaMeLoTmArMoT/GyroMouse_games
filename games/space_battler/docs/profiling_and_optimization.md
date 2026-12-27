@@ -170,6 +170,28 @@ and visible) and 160 fixed simulation-step durations:
 
       - **\*Host timing note:** Single-pass wall-clock times showed ~27–35% uniform slowdown on untouched phases (`broadphase`, `fc`, `col`, `proj.step`) and `bench:swarm` uninstrumented (`6.51 ms`) vs instrumented (`4.41 ms`). Normalized against untouched `broadphase`, `nav` dropped **-14.6%** on `proj-stress` and **-21.4%** on `mega-stress`.
       - **Wave 7b `mega-stress` breakdown & Wave 7c recommendation:** `nav` `21.863 ms` (**53.1%**), `fc` `5.765 ms` (**14.0%**), `broadphase` `5.034 ms` (**12.2%**), `col` `4.565 ms` (**11.1%**), `proj.step` `2.056 ms` (**5.0%**), `lifecycle` `1.816 ms` (**4.4%**), `telemetry` `0.087 ms` (**0.2%**). **Recommendation: Wave 7c (WASM SoA / `updateCycle` 16-sector optimization) IS needed** — even discounting host variance (~`30–32 ms/tick`), `mega-stress` remains ~2× above the `16.67 ms` 60 Hz budget, and `nav` (`FighterSys.updateCycle` `0.717 ms/tick` + `updateWings` `0.667 ms/tick` in `bench:swarm`) plus `broadphase`/`col` still dominate.
+    - **Wave 7c (pure-JS)** (step-over-step `Wave 7b → Wave 7c` — 3-layer collision grid & flat `FighterSys` pools; WASM SoA was skipped after ROI evaluation showed <5% gain without SIMD):
+      - **Changes:** `collisionContactSolver.ts` (3-layer grid `nonStrike` / `strike0` / `strike1` + `gridMeta` + `tetheredCount`/`tethersDirty` tracking), `fighterMissionSystem.ts` (flat typed-array `obs*` / `peer*` pools replacing object pools + `ensureWings` fast path over `hulls.get("strike_craft")`), `flightBehaviors.ts` (remove redundant nested corvette branch in `calculateSeparation`).
+
+      | Scenario / Metric | Wave 7b | Wave 7c | Delta |
+      |---|---:|---:|---:|
+      | `proj-stress` (120t) `avg` | `18.442 ms` | `12.339 ms` | `-6.103 ms` (**-33.1%**)* |
+      | `proj-stress` (120t) `p95` | `29.454 ms` | `18.935 ms` | `-10.519 ms` (**-35.7%**)* |
+      | `proj-stress` `fc` / `nav` / `broadphase` / `proj.step` / `col` | `3.160` / `8.645` / `2.047` / `1.445` / `2.198 ms` | `2.272` / `6.269` / `1.503` / `1.028` / `0.626 ms` | `col` **-71.5%** (share `11.9% → 5.1%`, `col/bp` `1.074× → 0.417×`, **-61.2%**); `nav/bp` `4.223× → 4.171×` (-1.2%) |
+      | `proj-stress` `gridCellsScanned` | `892,735` | `892,735` | `0` (exact) |
+      | `proj-stress` `candidatesTested` | `3,087,612` | `3,087,612` | `0` (exact) |
+      | `proj-stress` `losChecks` / `missileThreatCalls` / `projectileHitTests` | `0` / `184,978` / `274,362` | `0` / `184,978` / `274,362` | `0` / `0` / `0` (exact) |
+      | `mega-stress` (120t) `avg` | `41.189 ms` | `29.600 ms` | `-11.589 ms` (**-28.1%**)* |
+      | `mega-stress` (120t) `p95` | `61.906 ms` | `44.004 ms` | `-17.902 ms` (**-28.9%**)* |
+      | `mega-stress` `fc` / `nav` / `broadphase` / `proj.step` / `col` | `5.765` / `21.863` / `5.034` / `2.056` / `4.565 ms` | `4.351` / `17.036` / `3.903` / `1.568` / `1.306 ms` | `col` **-71.4%** (share `11.1% → 4.4%`, `col/bp` `0.907× → 0.335×`, **-63.1%**); `nav/bp` `4.343× → 4.365×` (+0.5%) |
+      | `mega-stress` `gridCellsScanned` | `1,752,374` | `1,752,374` | `0` (exact) |
+      | `mega-stress` `candidatesTested` | `6,737,525` | `6,737,525` | `0` (exact) |
+      | `mega-stress` `losChecks` / `missileThreatCalls` / `projectileHitTests` | `0` / `392,481` / `556,953` | `0` / `392,481` / `556,953` | `0` / `0` / `0` (exact) |
+      | `bench:swarm` (300v300, 300t) `avg` | `6.51 ms/tick` (`4.41` inst.) | `6.24 ms/tick` (`5.14` inst.) | `-0.27 ms` (-4.1%) |
+      | `bench:swarm` `aliveEnd` / `avgProj` / `maxProj` | `524` / `155.3` / `467` | `524` / `155.3` / `467` | 100% bit-identical |
+
+      - **\*Host timing note:** Untouched phases (`broadphase`, `fc`, `proj.step`) ran ~22–29% faster than the Wave 7b run due to lower host CPU load. Normalized against `broadphase`, the real pure-JS Wave 7c win is `col` dropping **-61.2%** (`proj-stress`) and **-63.1%** (`mega-stress`) while preserving exact `opCounters` and `bench:swarm` outcomes.
+      - **Cumulative `Wave 6b → Wave 7c` summary:** `proj-stress` (120t) `19.347 → 12.339 ms` (**-36.2%**), `mega-stress` (120t) `46.038 → 29.600 ms` (**-35.7%**), `bench:swarm` (300v300, 300t) `5.256 → 6.24 ms/tick` (`+18.7%`, staggered cadence + host variance).
   - **Cumulative `Baseline → Wave 5c` summary (Ryzen 7 7700, Node 24, `1/60` s):**
     - `bench:swarm --size 300 --ticks 300` (Wave 0 → Wave 5c): `avg 14.320 → 6.134 ms` (**-57.2%**, **2.33×** speedup), `p95 23.589 → 8.928 ms` (**-62.2%**), `p99 28.032 → 14.289 ms` (**-49.0%**).
     - `proj-stress --profile` (Wave 2 → Wave 5c): Total `avg 30.121 → 22.387 ms` (**-25.7%**), `p95 40.510 → 29.344 ms` (**-27.6%**), `p99 46.615 → 35.263 ms` (**-24.4%**); transport `5.115 → 0.547 ms/tick` (**9.35×** faster).

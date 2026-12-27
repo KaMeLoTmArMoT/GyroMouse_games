@@ -18,6 +18,20 @@ import { WasmHotLoops } from "./wasmHotLoops";
 const MAX_REPULSOR_STEP = 4;
 // Two soft-displacement budgets plus rounding slack; this only widens candidate discovery.
 const COLLISION_SCAN_MARGIN = 2 * MAX_REPULSOR_STEP + 1e-6;
+const GRID_LAYER_NON_STRIKE = 0;
+const GRID_LAYER_STRIKE_0 = 1;
+const GRID_LAYER_STRIKE_1 = 2;
+const GRID_META_LAYER_MASK = 3;
+const GRID_META_SPECIAL = 4;
+const GRID_META_TEAM1 = 8;
+
+function isHavenActive(ship: ShipState): boolean {
+  return (
+    ship.havenState === "tethered" ||
+    (Boolean(ship.havenParentId && ship.havenSlotId) &&
+      (ship.havenState === "approaching" || ship.havenState === "releasing"))
+  );
+}
 
 function shipMass(hull: ShipState["hullClass"]): number {
   switch (hull) {
@@ -64,13 +78,18 @@ export class CollisionContactSolver {
   private nextContactId = 0;
   private gridWidth = 0;
   private gridOrigin = ARENA_RADIUS;
-  private gridHeads = new Int32Array(0);
+  private nonStrikeHeads = new Int32Array(0);
+  private strikeHeadsTeam0 = new Int32Array(0);
+  private strikeHeadsTeam1 = new Int32Array(0);
   private gridPrev = new Int32Array(256);
   private gridNext = new Int32Array(256);
   private gridCellOf = new Int32Array(256);
+  private gridMeta = new Uint8Array(256);
   private gridCandidates = new Uint32Array(8);
   private gridWordCount = 0;
-  private maxEnvelope = 0;
+  private maxNonStrikeEnvelope = 0;
+  private maxStrikeEnvelopeTeam0 = 0;
+  private maxStrikeEnvelopeTeam1 = 0;
   private readonly context: Pick<
     ClientCombatSimulation,
     "shieldHaven" | "observer" | "onWeaponImpact"
@@ -147,21 +166,26 @@ export class CollisionContactSolver {
     hotLoops.ensureCapacity(shipCount);
     const positions = hotLoops.collisionShips;
     const tethers = hotLoops.tetherFlags;
+    let tetheredCount = 0;
     for (let i = 0; i < shipCount; i++) {
-      positions[i * 3] = aliveShips[i].pos[0];
-      positions[i * 3 + 1] = aliveShips[i].pos[1];
+      const ship = aliveShips[i];
+      positions[i * 3] = ship.pos[0];
+      positions[i * 3 + 1] = ship.pos[1];
       positions[i * 3 + 2] = envelopes[i];
-      tethers[i] = Number(aliveShips[i].havenState === "tethered");
+      const isTethered = ship.havenState === "tethered" ? 1 : 0;
+      tethers[i] = isTethered;
+      tetheredCount += isTethered;
     }
-    const useGrid = aliveShips.length >= 256;
-    if (useGrid) this.rebuildCollisionGrid(aliveShips.length, positions);
+    const useGrid = shipCount >= 256;
+    if (useGrid) this.rebuildCollisionGrid(aliveShips, shipCount, positions);
     const { observer, shieldHaven } = this.context;
-    for (let i = 0; i < aliveShips.length; i++) {
+    let tethersDirty = false;
+    for (let i = 0; i < shipCount; i++) {
       // Scan live rows, not a stale whole-pass snapshot. Each ship's total soft
       // displacement is <= 4; hull corrections and lease changes refresh the suffix.
       let pairCount = useGrid
         ? this.collectCollisionRowPairs(
-            aliveShips.length,
+            shipCount,
             positions,
             tethers,
             hotLoops.collisionPairs,
@@ -171,7 +195,7 @@ export class CollisionContactSolver {
             i + 1,
           )
         : hotLoops.collectCollisionPairsWasm(
-            aliveShips.length,
+            shipCount,
             tetheredPass,
             COLLISION_SCAN_MARGIN,
             i,
@@ -182,12 +206,19 @@ export class CollisionContactSolver {
       let refresh = false;
       while (true) {
         if (refresh) {
-          // Damage can release guests other than the two ships in this pair.
-          for (let k = 0; k < aliveShips.length; k++)
-            tethers[k] = Number(aliveShips[k].havenState === "tethered");
+          if (tethersDirty) {
+            // Damage can release guests other than the two ships in this pair.
+            tetheredCount = 0;
+            for (let k = 0; k < shipCount; k++) {
+              const isTethered = aliveShips[k].havenState === "tethered" ? 1 : 0;
+              tethers[k] = isTethered;
+              tetheredCount += isTethered;
+            }
+            tethersDirty = false;
+          }
           pairCount = useGrid
             ? this.collectCollisionRowPairs(
-                aliveShips.length,
+                shipCount,
                 positions,
                 tethers,
                 hotLoops.collisionPairs,
@@ -197,7 +228,7 @@ export class CollisionContactSolver {
                 nextColumn,
               )
             : hotLoops.collectCollisionPairsWasm(
-                aliveShips.length,
+                shipCount,
                 tetheredPass,
                 COLLISION_SCAN_MARGIN,
                 i,
@@ -252,8 +283,20 @@ export class CollisionContactSolver {
         const totalMass = massA + massB;
         // Tethers are kinematic for unrelated contacts; hull penetration breaks attachment.
         if (nested) {
-          if (tetherA && (tetherB || a.havenParentId === b.id)) shieldHaven.release(a.id);
-          if (tetherB && (tetherA || b.havenParentId === a.id)) shieldHaven.release(b.id);
+          if (tetherA && (tetherB || a.havenParentId === b.id)) {
+            shieldHaven.release(a.id);
+            if (tethers[i] && a.havenState !== "tethered") {
+              tethers[i] = 0;
+              tetheredCount--;
+            }
+          }
+          if (tetherB && (tetherA || b.havenParentId === a.id)) {
+            shieldHaven.release(b.id);
+            if (tethers[j] && b.havenState !== "tethered") {
+              tethers[j] = 0;
+              tetheredCount--;
+            }
+          }
         }
         const fixedA =
           a.havenState === "tethered" ||
@@ -281,6 +324,9 @@ export class CollisionContactSolver {
               a.velocity[1] - b.velocity[1],
             );
             this.applyWreckImpact(vessel, wreck, wreckImpactDamage(wreck, relSpeed));
+            if (tetheredCount > 0 && (vessel.shieldCurrent <= 0 || vessel.hullCurrent <= 0)) {
+              tethersDirty = true;
+            }
             contacts.add(pair);
           }
         }
@@ -373,8 +419,14 @@ export class CollisionContactSolver {
           observer.onDamage(a, b.id, undefined, "ram", beforeA);
           observer.onDamage(b, a.id, undefined, "ram", beforeB);
         }
-        if (a.hullCurrent <= 0) this.destroyShip(a, b.team);
-        if (b.hullCurrent <= 0) this.destroyShip(b, a.team);
+        if (a.hullCurrent <= 0) {
+          this.destroyShip(a, b.team);
+          if (tetheredCount > 0) tethersDirty = true;
+        }
+        if (b.hullCurrent <= 0) {
+          this.destroyShip(b, a.team);
+          if (tetheredCount > 0) tethersDirty = true;
+        }
       }
     }
     this.nextContacts = this.contacts;
@@ -388,11 +440,26 @@ export class CollisionContactSolver {
     );
   }
 
-  private rebuildCollisionGrid(count: number, positions: Float64Array): void {
+  private getLayerHeads(layer: number): Int32Array {
+    return layer === GRID_LAYER_NON_STRIKE
+      ? this.nonStrikeHeads
+      : layer === GRID_LAYER_STRIKE_0
+        ? this.strikeHeadsTeam0
+        : this.strikeHeadsTeam1;
+  }
+
+  private rebuildCollisionGrid(
+    aliveShips: ShipState[],
+    count: number,
+    positions: Float64Array,
+  ): void {
     const width = Math.max(1, Math.ceil((2 * ARENA_RADIUS) / SPATIAL_CELL_SIZE));
     if (width !== this.gridWidth) {
       this.gridWidth = width;
-      this.gridHeads = new Int32Array(width * width);
+      const cellCount = width * width;
+      this.nonStrikeHeads = new Int32Array(cellCount);
+      this.strikeHeadsTeam0 = new Int32Array(cellCount);
+      this.strikeHeadsTeam1 = new Int32Array(cellCount);
     }
     this.gridOrigin = ARENA_RADIUS;
     if (count > this.gridNext.length) {
@@ -400,21 +467,49 @@ export class CollisionContactSolver {
       this.gridPrev = new Int32Array(capacity);
       this.gridNext = new Int32Array(capacity);
       this.gridCellOf = new Int32Array(capacity);
+      this.gridMeta = new Uint8Array(capacity);
       this.gridCandidates = new Uint32Array(Math.ceil(capacity / 32));
     }
     this.gridWordCount = Math.ceil(count / 32);
-    this.gridHeads.fill(-1);
-    this.maxEnvelope = 0;
+    this.nonStrikeHeads.fill(-1);
+    this.strikeHeadsTeam0.fill(-1);
+    this.strikeHeadsTeam1.fill(-1);
+    this.maxNonStrikeEnvelope = 0;
+    this.maxStrikeEnvelopeTeam0 = 0;
+    this.maxStrikeEnvelopeTeam1 = 0;
     for (let k = 0; k < count; k++) {
+      const ship = aliveShips[k];
+      const team = ship.team;
+      const special = Boolean(ship.isDebris) || isHavenActive(ship) || (team !== 0 && team !== 1);
+      const env = positions[k * 3 + 2];
+      let heads: Int32Array;
+      let meta: number;
+      if (!special && ship.hullClass === "strike_craft") {
+        if (team === 0) {
+          heads = this.strikeHeadsTeam0;
+          meta = GRID_LAYER_STRIKE_0;
+          if (env > this.maxStrikeEnvelopeTeam0) this.maxStrikeEnvelopeTeam0 = env;
+        } else {
+          heads = this.strikeHeadsTeam1;
+          meta = GRID_LAYER_STRIKE_1 | GRID_META_TEAM1;
+          if (env > this.maxStrikeEnvelopeTeam1) this.maxStrikeEnvelopeTeam1 = env;
+        }
+      } else {
+        heads = this.nonStrikeHeads;
+        meta =
+          GRID_LAYER_NON_STRIKE |
+          (special ? GRID_META_SPECIAL : 0) |
+          (team === 1 ? GRID_META_TEAM1 : 0);
+        if (env > this.maxNonStrikeEnvelope) this.maxNonStrikeEnvelope = env;
+      }
+      this.gridMeta[k] = meta;
       const cell = this.gridCell(positions[k * 3 + 1]) * width + this.gridCell(positions[k * 3]);
-      const head = this.gridHeads[cell];
+      const head = heads[cell];
       this.gridPrev[k] = -1;
       this.gridNext[k] = head;
       if (head !== -1) this.gridPrev[head] = k;
-      this.gridHeads[cell] = k;
+      heads[cell] = k;
       this.gridCellOf[k] = cell;
-      const env = positions[k * 3 + 2];
-      if (env > this.maxEnvelope) this.maxEnvelope = env;
     }
   }
 
@@ -422,17 +517,71 @@ export class CollisionContactSolver {
     const newCell = this.gridCell(y) * this.gridWidth + this.gridCell(x);
     const oldCell = this.gridCellOf[k];
     if (newCell === oldCell) return;
+    const heads = this.getLayerHeads(this.gridMeta[k] & GRID_META_LAYER_MASK);
     const prev = this.gridPrev[k];
     const next = this.gridNext[k];
     if (prev !== -1) this.gridNext[prev] = next;
-    else this.gridHeads[oldCell] = next;
+    else heads[oldCell] = next;
     if (next !== -1) this.gridPrev[next] = prev;
-    const head = this.gridHeads[newCell];
+    const head = heads[newCell];
     this.gridPrev[k] = -1;
     this.gridNext[k] = head;
     if (head !== -1) this.gridPrev[head] = k;
-    this.gridHeads[newCell] = k;
+    heads[newCell] = k;
     this.gridCellOf[k] = newCell;
+  }
+
+  private scanGridLayer(
+    heads: Int32Array,
+    rowX: number,
+    rowY: number,
+    queryRadius: number,
+    minJ: number,
+    skipNonSpecialTeam: number,
+  ): boolean {
+    const pad = Math.max(1, queryRadius) * Number.EPSILON * 8;
+    const minX = this.gridCell(rowX - queryRadius - pad);
+    const maxX = this.gridCell(rowX + queryRadius + pad);
+    const minY = this.gridCell(rowY - queryRadius - pad);
+    const maxY = this.gridCell(rowY + queryRadius + pad);
+    const width = this.gridWidth;
+    const next = this.gridNext;
+    const candidates = this.gridCandidates;
+    let any = false;
+    if (skipNonSpecialTeam === -1) {
+      for (let y = minY; y <= maxY; y++) {
+        const rowOffset = y * width;
+        for (let x = minX; x <= maxX; x++) {
+          let idx = heads[rowOffset + x];
+          while (idx !== -1) {
+            if (idx >= minJ) {
+              candidates[idx >>> 5] |= 1 << (idx & 31);
+              any = true;
+            }
+            idx = next[idx];
+          }
+        }
+      }
+      return any;
+    }
+    const meta = this.gridMeta;
+    const skipMeta = skipNonSpecialTeam === 1 ? GRID_META_TEAM1 : 0;
+    for (let y = minY; y <= maxY; y++) {
+      const rowOffset = y * width;
+      for (let x = minX; x <= maxX; x++) {
+        let idx = heads[rowOffset + x];
+        while (idx !== -1) {
+          if (idx >= minJ) {
+            if ((meta[idx] & (GRID_META_SPECIAL | GRID_META_TEAM1)) !== skipMeta) {
+              candidates[idx >>> 5] |= 1 << (idx & 31);
+              any = true;
+            }
+          }
+          idx = next[idx];
+        }
+      }
+    }
+    return any;
   }
 
   private collectCollisionRowPairs(
@@ -450,31 +599,70 @@ export class CollisionContactSolver {
     const rowX = positions[row * 3];
     const rowY = positions[row * 3 + 1];
     const rowEnv = positions[row * 3 + 2];
-    const queryRadius = rowEnv + this.maxEnvelope + margin;
-    const pad = Math.max(1, queryRadius) * Number.EPSILON * 8;
-    const minX = this.gridCell(rowX - queryRadius - pad);
-    const maxX = this.gridCell(rowX + queryRadius + pad);
-    const minY = this.gridCell(rowY - queryRadius - pad);
-    const maxY = this.gridCell(rowY + queryRadius + pad);
+    const rowMeta = this.gridMeta[row];
+    const rowLayer = rowMeta & GRID_META_LAYER_MASK;
+    const rowTether = tetherFlags[row];
     const startWord = minJ >>> 5;
     this.gridCandidates.fill(0, startWord, this.gridWordCount);
     let any = false;
-    for (let y = minY; y <= maxY; y++) {
-      const rowOffset = y * this.gridWidth;
-      for (let x = minX; x <= maxX; x++) {
-        let idx = this.gridHeads[rowOffset + x];
-        while (idx !== -1) {
-          if (idx >= minJ) {
-            this.gridCandidates[idx >>> 5] |= 1 << (idx & 31);
-            any = true;
-          }
-          idx = this.gridNext[idx];
+    if (this.maxNonStrikeEnvelope > 0) {
+      const skipTeam =
+        rowLayer === GRID_LAYER_STRIKE_0 ? 0 : rowLayer === GRID_LAYER_STRIKE_1 ? 1 : -1;
+      if (
+        this.scanGridLayer(
+          this.nonStrikeHeads,
+          rowX,
+          rowY,
+          rowEnv + this.maxNonStrikeEnvelope + margin,
+          minJ,
+          skipTeam,
+        )
+      ) {
+        any = true;
+      }
+    }
+    if (!tetheredPass || rowTether !== 0) {
+      if (
+        this.maxStrikeEnvelopeTeam0 > 0 &&
+        rowLayer !== GRID_LAYER_STRIKE_0 &&
+        (rowLayer === GRID_LAYER_STRIKE_1 ||
+          (rowMeta & (GRID_META_SPECIAL | GRID_META_TEAM1)) !== 0)
+      ) {
+        if (
+          this.scanGridLayer(
+            this.strikeHeadsTeam0,
+            rowX,
+            rowY,
+            rowEnv + this.maxStrikeEnvelopeTeam0 + margin,
+            minJ,
+            -1,
+          )
+        ) {
+          any = true;
+        }
+      }
+      if (
+        this.maxStrikeEnvelopeTeam1 > 0 &&
+        rowLayer !== GRID_LAYER_STRIKE_1 &&
+        (rowLayer === GRID_LAYER_STRIKE_0 ||
+          (rowMeta & (GRID_META_SPECIAL | GRID_META_TEAM1)) !== GRID_META_TEAM1)
+      ) {
+        if (
+          this.scanGridLayer(
+            this.strikeHeadsTeam1,
+            rowX,
+            rowY,
+            rowEnv + this.maxStrikeEnvelopeTeam1 + margin,
+            minJ,
+            -1,
+          )
+        ) {
+          any = true;
         }
       }
     }
     if (!any) return 0;
     let pairs = 0;
-    const rowTether = tetherFlags[row];
     let word = startWord;
     let bits = this.gridCandidates[word] & (-1 << (minJ & 31));
     while (word < this.gridWordCount) {
