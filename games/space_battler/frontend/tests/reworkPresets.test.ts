@@ -50,6 +50,9 @@ const EXPECTED_COUNTS: Record<ReworkPresetId, { total: number; team0: number; te
   carrier_vs_carrier: { total: 34, team0: 17, team1: 17 },
   giant_tender_vs_mixed_strike: { total: 112, team0: 2, team1: 110 },
   capital_warp_waves: { total: 38, team0: 19, team1: 19 },
+  dreadnought_armada_vs_carrier_swarm: { total: 465, team0: 205, team1: 260 },
+  alien_siege_vs_human_relief_waves: { total: 419, team0: 180, team1: 239 },
+  twin_carrier_taskforce_vs_mosquito_tempest: { total: 476, team0: 158, team1: 318 },
 };
 
 function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number): Uint8Array {
@@ -67,7 +70,7 @@ function runTicksAndSnapshot(preset: ReworkPresetId, seed: number, ticks: number
 }
 
 describe("rework presets", () => {
-  it("exposes all 27 expected preset ids", () => {
+  it("exposes all 30 expected preset ids", () => {
     expect(REWORK_PRESETS).toEqual([
       "giant_vs_giant",
       "giant_vs_100_mosquitoes",
@@ -96,6 +99,9 @@ describe("rework presets", () => {
       "carrier_vs_carrier",
       "giant_tender_vs_mixed_strike",
       "capital_warp_waves",
+      "dreadnought_armada_vs_carrier_swarm",
+      "alien_siege_vs_human_relief_waves",
+      "twin_carrier_taskforce_vs_mosquito_tempest",
     ]);
   });
 

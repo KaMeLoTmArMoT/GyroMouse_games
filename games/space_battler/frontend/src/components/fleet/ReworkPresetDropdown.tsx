@@ -153,6 +153,21 @@ export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "
     blue: "1 Giant + 1 Cruis + 1 Carrier + 12 Mosq + 4 Bomb (+3×2)",
     red: "1 Alien Giant + 1 Cruis + 1 Carrier + 12 Mosq + 4 Bomb (+3×2)",
   },
+  dreadnought_armada_vs_carrier_swarm: {
+    group: "Swarm & Fleet",
+    blue: "3G + 1 Tender + 1 Carrier + 4 Cr + 6F + 8C + 142 Mosq + 40 Bomb",
+    red: "1G + 3 Carriers + 2 Cr + 4F + 6C + 192 Mosq + 52 Bomb",
+  },
+  alien_siege_vs_human_relief_waves: {
+    group: "Swarm & Fleet",
+    blue: "2G + 1 Tender + 2 Carriers + 3 Cr + 6F + 8C + 124 Mosq + 34 Bomb (+3×30)",
+    red: "3G + 2 Carriers + 4 Cr + 6F + 4C + 172 Mosq + 48 Bomb",
+  },
+  twin_carrier_taskforce_vs_mosquito_tempest: {
+    group: "Swarm & Fleet",
+    blue: "2G + 2 Carriers + 3 Cr + 6F + 10C + 104 Mosq + 31 Bomb",
+    red: "1G + 2 Carriers + 2 Cr + 2F + 255 Mosq + 56 Bomb (+2×40)",
+  },
 };
 
 export interface ReworkPresetDropdownProps {

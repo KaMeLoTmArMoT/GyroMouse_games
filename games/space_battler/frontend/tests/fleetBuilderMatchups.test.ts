@@ -177,6 +177,9 @@ describe("fleet builder matchups", () => {
       "rework:fleet_vs_fleet",
       "rework:carrier_vs_carrier",
       "rework:capital_warp_waves",
+      "rework:dreadnought_armada_vs_carrier_swarm",
+      "rework:alien_siege_vs_human_relief_waves",
+      "rework:twin_carrier_taskforce_vs_mosquito_tempest",
     ]);
     const selectedOption = options.find(
       (element) => (element.props as { "aria-selected"?: boolean })["aria-selected"] === true,

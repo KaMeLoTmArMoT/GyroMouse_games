@@ -42,6 +42,9 @@ export const REWORK_PRESETS = [
   "carrier_vs_carrier",
   "giant_tender_vs_mixed_strike",
   "capital_warp_waves",
+  "dreadnought_armada_vs_carrier_swarm",
+  "alien_siege_vs_human_relief_waves",
+  "twin_carrier_taskforce_vs_mosquito_tempest",
 ] as const;
 
 export type ReworkPresetId = (typeof REWORK_PRESETS)[number];
@@ -60,6 +63,7 @@ export interface ReworkReinforcements {
   intervalS: number;
   waves: number;
   perSide: number;
+  teams?: ReadonlyArray<0 | 1>;
   spawn: (wave: number, team: 0 | 1, seed: number) => ShipState[];
   previewZone?: (wave: number, team: 0 | 1, seed: number) => { x: number; y: number; radius: number };
 }
@@ -331,6 +335,108 @@ function spawnCapitalEdgeWave(wave: number, team: 0 | 1, seed: number): ShipStat
   return ships;
 }
 
+const HUMAN_RELIEF_WAVE_CRUISERS = 2;
+const HUMAN_RELIEF_WAVE_FRIGATES = 2;
+const HUMAN_RELIEF_WAVE_MOSQ = 20;
+const HUMAN_RELIEF_WAVE_BOMBERS = 6;
+const HUMAN_RELIEF_WAVE_PER_SIDE =
+  HUMAN_RELIEF_WAVE_CRUISERS +
+  HUMAN_RELIEF_WAVE_FRIGATES +
+  HUMAN_RELIEF_WAVE_MOSQ +
+  HUMAN_RELIEF_WAVE_BOMBERS;
+const HUMAN_RELIEF_WAVES_COUNT = 3;
+const HUMAN_RELIEF_WAVES_INTERVAL_S = 45;
+
+function computeHumanReliefWavePositions(
+  wave: number,
+  team: 0 | 1,
+  seed: number,
+): Array<{
+  x: number;
+  y: number;
+  heading: number;
+  kind: "cruiser" | "frigate" | "mosquito" | "bomber";
+}> {
+  const rng = createRng(hashSeed(seed, wave, team));
+  const baseAngle = Math.PI;
+  const capRadius = Math.max(600, ARENA_RADIUS - 520);
+  const mosqRadius = Math.max(600, ARENA_RADIUS - 280);
+  const bomberRadius = Math.max(600, ARENA_RADIUS - 200);
+  const positions: Array<{
+    x: number;
+    y: number;
+    heading: number;
+    kind: "cruiser" | "frigate" | "mosquito" | "bomber";
+  }> = [];
+  const capCount = HUMAN_RELIEF_WAVE_CRUISERS + HUMAN_RELIEF_WAVE_FRIGATES;
+  for (let i = 0; i < capCount; i++) {
+    const t = capCount === 1 ? 0 : i / (capCount - 1) - 0.5;
+    const angle = baseAngle + t * 0.42 + (rng() - 0.5) * 0.03;
+    const r = capRadius - rng() * 100;
+    const x = Math.cos(angle) * r;
+    const y = Math.sin(angle) * r;
+    const kind = i < HUMAN_RELIEF_WAVE_CRUISERS ? "cruiser" : "frigate";
+    positions.push({ x, y, heading: Math.atan2(-y, -x), kind });
+  }
+  for (let i = 0; i < HUMAN_RELIEF_WAVE_MOSQ; i++) {
+    const angle = baseAngle + (rng() - 0.5) * 0.44;
+    const r = mosqRadius - rng() * 180;
+    const x = Math.cos(angle) * r;
+    const y = Math.sin(angle) * r;
+    positions.push({ x, y, heading: Math.atan2(-y, -x), kind: "mosquito" });
+  }
+  for (let i = 0; i < HUMAN_RELIEF_WAVE_BOMBERS; i++) {
+    const t = i / (HUMAN_RELIEF_WAVE_BOMBERS - 1) - 0.5;
+    const angle = baseAngle + t * 0.54 + (rng() - 0.5) * 0.04;
+    const r = bomberRadius - rng() * 140;
+    const x = Math.cos(angle) * r;
+    const y = Math.sin(angle) * r;
+    positions.push({ x, y, heading: Math.atan2(-y, -x), kind: "bomber" });
+  }
+  return positions;
+}
+
+function spawnHumanReliefWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
+  const positions = computeHumanReliefWavePositions(wave, team, seed);
+  return positions.map((p, i) => {
+    const id = `hrw${wave}_t${team}_${p.kind}_${i}`;
+    if (p.kind === "cruiser") return createCruiser(team, [p.x, p.y], p.heading, id);
+    if (p.kind === "frigate") return createFrigate(team, [p.x, p.y], p.heading, id);
+    if (p.kind === "bomber") return createTorpedoBomber(team, [p.x, p.y], p.heading, id);
+    return createMosquito(team, [p.x, p.y], p.heading, id, i % 2 === 0);
+  });
+}
+
+const TEMPEST_WAVE_PER_SIDE = 40;
+const TEMPEST_WAVES_COUNT = 2;
+const TEMPEST_WAVES_INTERVAL_S = 60;
+
+function computeTempestMosqWavePositions(
+  wave: number,
+  team: 0 | 1,
+  seed: number,
+): Array<{ x: number; y: number; heading: number }> {
+  const rng = createRng(hashSeed(seed, wave, team));
+  const baseAngle = 0;
+  const maxRadius = Math.max(600, ARENA_RADIUS - 260);
+  const positions: Array<{ x: number; y: number; heading: number }> = [];
+  for (let i = 0; i < TEMPEST_WAVE_PER_SIDE; i++) {
+    const angle = baseAngle + (rng() - 0.5) * 0.85;
+    const r = maxRadius - rng() * 240;
+    const x = Math.cos(angle) * r;
+    const y = Math.sin(angle) * r;
+    positions.push({ x, y, heading: Math.atan2(-y, -x) });
+  }
+  return positions;
+}
+
+function spawnTempestMosqWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
+  const positions = computeTempestMosqWavePositions(wave, team, seed);
+  return positions.map((p, i) =>
+    createMosquito(team, [p.x, p.y], p.heading, `tw${wave}_t${team}_${i}`, i % 2 === 0),
+  );
+}
+
 const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
   mosquito_warp_waves: {
     id: "mosquito_warp_waves",
@@ -354,6 +460,30 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
         waveZoneFromPositions(computeCapitalEdgeWavePositions(wave, team, seed), 280, 180),
     },
   },
+  alien_siege_vs_human_relief_waves: {
+    id: "alien_siege_vs_human_relief_waves",
+    reinforcements: {
+      intervalS: HUMAN_RELIEF_WAVES_INTERVAL_S,
+      waves: HUMAN_RELIEF_WAVES_COUNT,
+      perSide: HUMAN_RELIEF_WAVE_PER_SIDE,
+      teams: [0],
+      spawn: spawnHumanReliefWave,
+      previewZone: (wave, team, seed) =>
+        waveZoneFromPositions(computeHumanReliefWavePositions(wave, team, seed), 320, 140),
+    },
+  },
+  twin_carrier_taskforce_vs_mosquito_tempest: {
+    id: "twin_carrier_taskforce_vs_mosquito_tempest",
+    reinforcements: {
+      intervalS: TEMPEST_WAVES_INTERVAL_S,
+      waves: TEMPEST_WAVES_COUNT,
+      perSide: TEMPEST_WAVE_PER_SIDE,
+      teams: [1],
+      spawn: spawnTempestMosqWave,
+      previewZone: (wave, team, seed) =>
+        waveZoneFromPositions(computeTempestMosqWavePositions(wave, team, seed), 300, 120),
+    },
+  },
 };
 
 export function getReworkPreset(id: ReworkPresetId): ReworkPreset {
@@ -372,7 +502,8 @@ export function getPendingReinforcementWaves(
     if (waveTimeS > currentTimeS) {
       const timeRemainingS = waveTimeS - currentTimeS;
       const result: PendingWarpWave[] = [];
-      for (const team of [0, 1] as const) {
+      const teams = reinforcements.teams ?? ([0, 1] as const);
+      for (const team of teams) {
         const zone = reinforcements.previewZone(wave, team, seed);
         result.push({
           x: zone.x,
@@ -402,10 +533,8 @@ export function reinforcementsDue(
   for (let wave = 1; wave <= reinforcements.waves; wave++) {
     const t = wave * reinforcements.intervalS;
     if (prevTimeS < t && nextTimeS >= t) {
-      const waveShips = [
-        ...reinforcements.spawn(wave, 0, seed),
-        ...reinforcements.spawn(wave, 1, seed),
-      ];
+      const teams = reinforcements.teams ?? ([0, 1] as const);
+      const waveShips = teams.flatMap((team) => reinforcements.spawn(wave, team, seed));
       for (const ship of waveShips) {
         ship.warpBoostUntil = t + 20;
       }
@@ -413,6 +542,54 @@ export function reinforcementsDue(
     }
   }
   return spawned;
+}
+
+function placeVerticalLine(ships: ShipState[], x: number, pad = 60, centerY = 0): void {
+  if (ships.length === 0) return;
+  const ys: number[] = [0];
+  for (let i = 1; i < ships.length; i++) {
+    ys.push(ys[i - 1] + minClearDist(ships[i - 1], ships[i], pad));
+  }
+  const mid = (ys[0] + ys[ys.length - 1]) * 0.5;
+  for (let i = 0; i < ships.length; i++) {
+    ships[i].pos = [x, centerY + ys[i] - mid];
+  }
+}
+
+function columnClearance(colA: readonly ShipState[], colB: readonly ShipState[], pad = 40): number {
+  let maxClear = 0;
+  for (const a of colA) {
+    for (const b of colB) {
+      const d = minClearDist(a, b, pad);
+      if (d > maxClear) maxClear = d;
+    }
+  }
+  return maxClear;
+}
+
+function spawnTeamGrid(
+  ships: ShipState[],
+  team: 0 | 1,
+  count: number,
+  cols: number,
+  startX: number,
+  dirX: -1 | 1,
+  colSpacing: number,
+  rowSpacing: number,
+  jitter: number,
+  rng: () => number,
+  createShip: (team: number, pos: [number, number], heading: number, index: number) => ShipState,
+  centerY = 0,
+): void {
+  const heading = team === 0 ? 0 : Math.PI;
+  const rows = Math.ceil(count / cols);
+  for (let i = 0; i < count; i++) {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = startX + dirX * col * colSpacing + (rng() - 0.5) * jitter;
+    const y = centerY + (row - (rows - 1) * 0.5) * rowSpacing + (rng() - 0.5) * jitter;
+    ships.push(createShip(team, [x, y], heading, i));
+  }
 }
 
 function spawnCarrierWing(ships: ShipState[], carrier: ShipState, team: 0 | 1): void {
@@ -869,6 +1046,225 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
       const ships: ShipState[] = [t0Giant, t0Cruiser, t0Carrier, t1Giant, t1Cruiser, t1Carrier];
       spawnCarrierWing(ships, t0Carrier, 0);
       spawnCarrierWing(ships, t1Carrier, 1);
+      storeCarrierAuxiliaries(ships);
+      return ships;
+    }
+
+    case "dreadnought_armada_vs_carrier_swarm": {
+      const ships: ShipState[] = [];
+
+      // Team 0 (Blue Fortress Line): 3G + 1T + 1Car(12M+4B) + 4Cr + 6F + 8C + 130M + 36B
+      const bGiants = [0, 1, 2].map((i) => createHumanBroadsideGiant(0, [0, 0], 0, `human_giant_${i}`));
+      const bSupport = [
+        createTender(0, [0, 0], 0, "tender_0_0"),
+        createCarrier(0, [0, 0], 0, "carrier_0_0"),
+      ];
+      const bCruisers = [0, 1, 2, 3].map((i) => createCruiser(0, [0, 0], 0, `cruiser_0_${i}`));
+      const bFrigates = [0, 1, 2, 3, 4, 5].map((i) => createFrigate(0, [0, 0], 0, `frigate_0_${i}`));
+      const bCorvettes = Array.from({ length: 8 }, (_, i) =>
+        createCorvette(0, [0, 0], 0, `corvette_0_${i}`),
+      );
+      const bGiantX = -3200;
+      const bSupportX = bGiantX - columnClearance(bGiants, bSupport, 50);
+      const bCruiserX = bGiantX + columnClearance(bGiants, bCruisers, 50);
+      const bFrigateX = bCruiserX + columnClearance(bCruisers, bFrigates, 40);
+      const bCorvetteX = bFrigateX + columnClearance(bFrigates, bCorvettes, 30);
+      placeVerticalLine(bGiants, bGiantX, 120);
+      placeVerticalLine(bSupport, bSupportX, 120);
+      placeVerticalLine(bCruisers, bCruiserX, 80);
+      placeVerticalLine(bFrigates, bFrigateX, 60);
+      placeVerticalLine(bCorvettes, bCorvetteX, 40);
+      ships.push(...bGiants, ...bSupport, ...bCruisers, ...bFrigates, ...bCorvettes);
+      spawnCarrierWing(ships, bSupport[1], 0);
+      spawnTeamGrid(ships, 0, 130, 8, bCorvetteX + 180, -1, 95, 105, 24, rng, (team, pos, heading, i) =>
+        createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+      );
+      spawnTeamGrid(ships, 0, 36, 3, bSupportX - 640, -1, 140, 140, 24, rng, (team, pos, heading, i) =>
+        createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
+      );
+
+      // Team 1 (Red Carrier Swarm): 1G + 3Car(each 12M+4B) + 2Cr + 4F + 6C + 156M + 40B
+      const rGiant = createAlienNoseSniperGiant(1, [0, 0], Math.PI, "alien_giant_0");
+      const rCarriers = [0, 1, 2].map((i) => createCarrier(1, [0, 0], Math.PI, `carrier_1_${i}`));
+      const rCruisers = [0, 1].map((i) => createCruiser(1, [0, 0], Math.PI, `cruiser_1_${i}`));
+      const rFrigates = [0, 1, 2, 3].map((i) => createFrigate(1, [0, 0], Math.PI, `frigate_1_${i}`));
+      const rCorvettes = Array.from({ length: 6 }, (_, i) =>
+        createCorvette(1, [0, 0], Math.PI, `corvette_1_${i}`),
+      );
+      const rGiantX = 3200;
+      const rCarrierX = rGiantX + columnClearance([rGiant], rCarriers, 50);
+      const rCruiserX = rGiantX - columnClearance([rGiant], rCruisers, 50);
+      const rFrigateX = rCruiserX - columnClearance(rCruisers, rFrigates, 40);
+      const rCorvetteX = rFrigateX - columnClearance(rFrigates, rCorvettes, 30);
+      rGiant.pos = [rGiantX, 0];
+      placeVerticalLine(rCarriers, rCarrierX, 120);
+      placeVerticalLine(rCruisers, rCruiserX, 160);
+      placeVerticalLine(rFrigates, rFrigateX, 80);
+      placeVerticalLine(rCorvettes, rCorvetteX, 50);
+      ships.push(rGiant, ...rCarriers, ...rCruisers, ...rFrigates, ...rCorvettes);
+      for (const carrier of rCarriers) {
+        spawnCarrierWing(ships, carrier, 1);
+      }
+      spawnTeamGrid(ships, 1, 156, 8, rCorvetteX - 180, 1, 95, 100, 24, rng, (team, pos, heading, i) =>
+        createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+      );
+      spawnTeamGrid(ships, 1, 40, 4, rCarrierX + 640, 1, 140, 140, 24, rng, (team, pos, heading, i) =>
+        createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
+      );
+
+      storeCarrierAuxiliaries(ships);
+      return ships;
+    }
+
+    case "alien_siege_vs_human_relief_waves": {
+      const ships: ShipState[] = [];
+
+      // Team 0 (Blue Battered Defender): 2G + 1T + 2Car(each 12M+4B) + 3Cr + 6F + 8C + 100M + 26B
+      const bGiants = [0, 1].map((i) => createHumanBroadsideGiant(0, [0, 0], 0, `human_giant_${i}`));
+      const bSupport = [
+        createCarrier(0, [0, 0], 0, "carrier_0_0"),
+        createTender(0, [0, 0], 0, "tender_0_0"),
+        createCarrier(0, [0, 0], 0, "carrier_0_1"),
+      ];
+      const bCruisers = [0, 1, 2].map((i) => createCruiser(0, [0, 0], 0, `cruiser_0_${i}`));
+      const bFrigates = Array.from({ length: 6 }, (_, i) =>
+        createFrigate(0, [0, 0], 0, `frigate_0_${i}`),
+      );
+      const bCorvettes = Array.from({ length: 8 }, (_, i) =>
+        createCorvette(0, [0, 0], 0, `corvette_0_${i}`),
+      );
+      const bGiantX = -3200;
+      const bSupportX = bGiantX - columnClearance(bGiants, bSupport, 50);
+      const bCruiserX = bGiantX + columnClearance(bGiants, bCruisers, 50);
+      const bFrigateX = bCruiserX + columnClearance(bCruisers, bFrigates, 40);
+      const bCorvetteX = bFrigateX + columnClearance(bFrigates, bCorvettes, 30);
+      placeVerticalLine(bGiants, bGiantX, 140);
+      placeVerticalLine(bSupport, bSupportX, 120);
+      placeVerticalLine(bCruisers, bCruiserX, 90);
+      placeVerticalLine(bFrigates, bFrigateX, 60);
+      placeVerticalLine(bCorvettes, bCorvetteX, 40);
+      ships.push(...bGiants, ...bSupport, ...bCruisers, ...bFrigates, ...bCorvettes);
+      spawnCarrierWing(ships, bSupport[0], 0);
+      spawnCarrierWing(ships, bSupport[2], 0);
+      spawnTeamGrid(ships, 0, 100, 8, bCorvetteX + 180, -1, 95, 105, 24, rng, (team, pos, heading, i) =>
+        createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+      );
+      spawnTeamGrid(ships, 0, 26, 2, bSupportX - 640, -1, 150, 140, 24, rng, (team, pos, heading, i) =>
+        createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
+      );
+
+      // Team 1 (Red Relentless Siege): 3G + 2Car(each 12M+4B) + 4Cr + 6F + 4C + 148M + 40B
+      const rGiants = [0, 1, 2].map((i) => createAlienNoseSniperGiant(1, [0, 0], Math.PI, `alien_giant_${i}`));
+      const rCarriers = [0, 1].map((i) => createCarrier(1, [0, 0], Math.PI, `carrier_1_${i}`));
+      const rCruisers = Array.from({ length: 4 }, (_, i) =>
+        createCruiser(1, [0, 0], Math.PI, `cruiser_1_${i}`),
+      );
+      const rFrigates = Array.from({ length: 6 }, (_, i) =>
+        createFrigate(1, [0, 0], Math.PI, `frigate_1_${i}`),
+      );
+      const rCorvettes = Array.from({ length: 4 }, (_, i) =>
+        createCorvette(1, [0, 0], Math.PI, `corvette_1_${i}`),
+      );
+      const rGiantX = 3200;
+      const rCarrierX = rGiantX + columnClearance(rGiants, rCarriers, 50);
+      const rCruiserX = rGiantX - columnClearance(rGiants, rCruisers, 50);
+      const rFrigateX = rCruiserX - columnClearance(rCruisers, rFrigates, 40);
+      const rCorvetteX = rFrigateX - columnClearance(rFrigates, rCorvettes, 30);
+      placeVerticalLine(rGiants, rGiantX, 120);
+      placeVerticalLine(rCarriers, rCarrierX, 140);
+      placeVerticalLine(rCruisers, rCruiserX, 80);
+      placeVerticalLine(rFrigates, rFrigateX, 60);
+      placeVerticalLine(rCorvettes, rCorvetteX, 70);
+      ships.push(...rGiants, ...rCarriers, ...rCruisers, ...rFrigates, ...rCorvettes);
+      for (const carrier of rCarriers) {
+        spawnCarrierWing(ships, carrier, 1);
+      }
+      spawnTeamGrid(ships, 1, 148, 8, rCorvetteX - 180, 1, 95, 100, 24, rng, (team, pos, heading, i) =>
+        createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+      );
+      spawnTeamGrid(ships, 1, 40, 4, rCarrierX + 640, 1, 140, 140, 24, rng, (team, pos, heading, i) =>
+        createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
+      );
+
+      storeCarrierAuxiliaries(ships);
+      return ships;
+    }
+
+    case "twin_carrier_taskforce_vs_mosquito_tempest": {
+      const ships: ShipState[] = [];
+
+      // Team 0 (Blue Task Force): 2G + 2Car(each 12M+4B) + 3Cr + 6F + 10C + 80M + 23B
+      const bGiants = [0, 1].map((i) => createHumanBroadsideGiant(0, [0, 0], 0, `human_giant_${i}`));
+      const bCarriers = [0, 1].map((i) => createCarrier(0, [0, 0], 0, `carrier_0_${i}`));
+      const bCruisers = [0, 1, 2].map((i) => createCruiser(0, [0, 0], 0, `cruiser_0_${i}`));
+      const bFrigates = Array.from({ length: 6 }, (_, i) =>
+        createFrigate(0, [0, 0], 0, `frigate_0_${i}`),
+      );
+      const bCorvettes = Array.from({ length: 10 }, (_, i) =>
+        createCorvette(0, [0, 0], 0, `corvette_0_${i}`),
+      );
+      const bGiantX = -3200;
+      const bCarrierX = bGiantX - columnClearance(bGiants, bCarriers, 50);
+      const bCruiserX = bGiantX + columnClearance(bGiants, bCruisers, 50);
+      const bFrigateX = bCruiserX + columnClearance(bCruisers, bFrigates, 40);
+      const bCorvetteX = bFrigateX + columnClearance(bFrigates, bCorvettes, 30);
+      placeVerticalLine(bGiants, bGiantX, 140);
+      placeVerticalLine(bCarriers, bCarrierX, 140);
+      placeVerticalLine(bCruisers, bCruiserX, 90);
+      placeVerticalLine(bFrigates, bFrigateX, 60);
+      placeVerticalLine(bCorvettes, bCorvetteX, 40);
+      ships.push(...bGiants, ...bCarriers, ...bCruisers, ...bFrigates, ...bCorvettes);
+      for (const carrier of bCarriers) {
+        spawnCarrierWing(ships, carrier, 0);
+      }
+      spawnTeamGrid(ships, 0, 80, 6, bCorvetteX + 180, -1, 95, 105, 24, rng, (team, pos, heading, i) =>
+        createMosquito(team, pos, heading, `mosquito_${team}_${i}`, i % 2 === 0),
+      );
+      spawnTeamGrid(ships, 0, 23, 2, bCarrierX - 640, -1, 150, 140, 24, rng, (team, pos, heading, i) =>
+        createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
+      );
+
+      // Team 1 (Red Alpha-Strike Tempest): 1G + 2Car(each 12M+4B) + 2Cr + 2F + 231M + 48B
+      const rGiant = createAlienNoseSniperGiant(1, [0, 0], Math.PI, "alien_giant_0");
+      const rCarriers = [0, 1].map((i) => createCarrier(1, [0, 0], Math.PI, `carrier_1_${i}`));
+      const rCruisers = [0, 1].map((i) => createCruiser(1, [0, 0], Math.PI, `cruiser_1_${i}`));
+      const rFrigates = [0, 1].map((i) => createFrigate(1, [0, 0], Math.PI, `frigate_1_${i}`));
+      const rGiantX = 3200;
+      const rCarrierX = rGiantX + columnClearance([rGiant], rCarriers, 50);
+      const rCruiserX = rGiantX - columnClearance([rGiant], rCruisers, 50);
+      const rFrigateX = rCruiserX - columnClearance(rCruisers, rFrigates, 40);
+      rGiant.pos = [rGiantX, 0];
+      placeVerticalLine(rCarriers, rCarrierX, 140);
+      placeVerticalLine(rCruisers, rCruiserX, 160);
+      placeVerticalLine(rFrigates, rFrigateX, 120);
+      ships.push(rGiant, ...rCarriers, ...rCruisers, ...rFrigates);
+      for (const carrier of rCarriers) {
+        spawnCarrierWing(ships, carrier, 1);
+      }
+
+      // Red Mosquito Tempest: 3 concentric East/flanking arcs sweeping across ±110°
+      const arcSpan = Math.PI * 1.15;
+      const rings = [55, 76, 100];
+      let spawnedM = 0;
+      for (let r = 0; r < rings.length && spawnedM < 231; r++) {
+        const ringCount = rings[r];
+        const baseRadius = 1900 + r * 420;
+        for (let i = 0; i < ringCount && spawnedM < 231; i++) {
+          const t = ringCount === 1 ? 0.5 : i / (ringCount - 1);
+          const angle = -arcSpan * 0.5 + t * arcSpan + (rng() - 0.5) * 0.04;
+          const radius = baseRadius + (rng() - 0.5) * 140;
+          const x = 400 + Math.cos(angle) * radius;
+          const y = Math.sin(angle) * radius;
+          const heading = Math.atan2(-y, -2400 - x);
+          ships.push(createMosquito(1, [x, y], heading, `mosquito_1_${spawnedM}`, spawnedM % 2 === 0));
+          spawnedM++;
+        }
+      }
+
+      spawnTeamGrid(ships, 1, 48, 4, rCarrierX + 640, 1, 140, 130, 24, rng, (team, pos, heading, i) =>
+        createTorpedoBomber(team, pos, heading, `bomber_${team}_${i}`),
+      );
+
       storeCarrierAuxiliaries(ships);
       return ships;
     }
