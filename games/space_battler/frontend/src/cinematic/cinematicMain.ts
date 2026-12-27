@@ -328,7 +328,7 @@ function startPlayer(timeline: CinematicTimeline) {
       while (accumulator >= FIXED_STEP && steps < 4) {
         const stepDir = evaluateDirector(
           GIANT_VS_GIANT_PUSH_UP_DIRECTOR,
-          Math.round(timeline.windowStartSec * 60) + sim.tickCount,
+          trackTick,
           directorToggle.checked,
         );
         applyDirectorToSim(

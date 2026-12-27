@@ -80,6 +80,14 @@ export const GIANT_VS_GIANT_PUSH_UP_DIRECTOR: DirectorDirective[] = [
     note: "Release held salvos immediately at impact.",
   },
   {
+    id: "peak_drop_sync",
+    startTick: 1680,
+    endTick: 1682,
+    action: "reset_cooldowns",
+    targetTeam: "both",
+    note: "Second synchronized salvo on entry into the full drop section (28s, energy 0.905).",
+  },
+  {
     id: "finale_breath",
     startTick: 2160,
     endTick: 2640,
