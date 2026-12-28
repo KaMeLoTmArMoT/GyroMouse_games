@@ -311,12 +311,16 @@ export function findNavigationTarget(
         safeNavigationTarget(focus, aliveShips, ctx) &&
         withinPursuitTheater(ship, focus, aliveShips)
       ) {
-        if (decision) {
-          decision.target = focus;
-          decision.targetTick = decision.tick;
-          decision.wingTargetId = wingTargetId;
+        const dx = focus.pos[0] - ship.pos[0];
+        const dy = focus.pos[1] - ship.pos[1];
+        if (dx * dx + dy * dy <= 5000 * 5000) {
+          if (decision) {
+            decision.target = focus;
+            decision.targetTick = decision.tick;
+            decision.wingTargetId = wingTargetId;
+          }
+          return focus;
         }
-        return focus;
       }
     }
     if (
@@ -363,7 +367,10 @@ export function findNavigationTarget(
       (!teamIntel || teamIntel.isKnown(ship.team, focus)) &&
       withinPursuitTheater(ship, focus, aliveShips)
     ) {
-      return focus;
+      const dx = focus.pos[0] - ship.pos[0];
+      const dy = focus.pos[1] - ship.pos[1];
+      // Soft B2: only hard-override to focus when it's in local decision range.
+      if (dx * dx + dy * dy <= 3500 * 3500) return focus;
     }
   }
   const squadMember = context?.mediumSquads.get(ship);
