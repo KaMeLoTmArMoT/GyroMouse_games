@@ -29,6 +29,7 @@ import {
 } from "./shipNavigationSystem";
 import { flakThreatRadius } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
+import { resolveGroupOrder } from "./teamCommandLayer";
 
 const FIGHTER_STANDOFF = 520;
 const BOMBER_STANDOFF = 2210;
@@ -196,7 +197,12 @@ export interface FighterWingVisual {
 }
 
 type MissionContext = Pick<ClientCombatSimulation, "timeElapsed" | "orders" | "projectiles"> &
-  Partial<Pick<ClientCombatSimulation, "mapObstacles" | "intelEnabled" | "teamIntel">> &
+  Partial<
+    Pick<
+      ClientCombatSimulation,
+      "mapObstacles" | "intelEnabled" | "teamIntel" | "commandLayerEnabled" | "commands"
+    >
+  > &
   CrewContext;
 
 const EMPTY_FLAK: ShipState[] = [];
@@ -610,7 +616,7 @@ export class FighterMissionSystem {
         }
       }
     }
-    const { timeElapsed, orders } = this.context;
+    const { timeElapsed } = this.context;
     const reassess = this.reassessScratch;
     reassess.clear();
     this.flakContext = navigation;
@@ -699,11 +705,7 @@ export class FighterMissionSystem {
         peelTender ??
         findNavigationTarget(
           leader,
-          orders.get(wing.groupId) ?? {
-            groupId: leader.groupId,
-            priority: "capitals",
-            stance: "optimal_range",
-          },
+          resolveGroupOrder(this.context, wing.team, wing.groupId, "capitals", "optimal_range"),
           aliveShips,
           undefined,
           this.targetId(leader),

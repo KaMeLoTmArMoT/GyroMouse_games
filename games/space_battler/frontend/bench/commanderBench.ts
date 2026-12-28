@@ -1,0 +1,412 @@
+// Stage A baseline/control harness for commander AI evaluation.
+// Run: npx tsx games/space_battler/frontend/bench/commanderBench.ts [--fixtures ...]
+//      [--seeds 42,7,1] [--max-time 120] [--format table|json] [--no-swap]
+//      [--command-layer] [--no-verify]
+import { createHash } from "node:crypto";
+import { configureArena, DEFAULT_ARENA_RADIUS } from "../src/engine/arenaBoundary";
+import { fleetAdvantage } from "../src/engine/fleetAdvantage";
+import { ClientCombatSimulation } from "../src/engine/simulation";
+import {
+  auditSymmetricFleet,
+  buildCommanderFixture,
+  COMMANDER_FIXTURES,
+  type CommanderFixtureId,
+  isCommanderFixtureId,
+  swapFixtureTeams,
+} from "./commanderFixtures";
+
+const FIXED_STEP = 1 / 60;
+const DEFAULT_SEEDS = [42, 7, 1];
+const DEFAULT_MAX_TIME = 300;
+
+interface CliOptions {
+  fixtures: CommanderFixtureId[];
+  seeds: number[];
+  maxTime: number;
+  format: "table" | "json";
+  sideSwap: boolean;
+  commandLayer: boolean;
+  verify: boolean;
+}
+
+interface BenchRunResult {
+  fixture: CommanderFixtureId;
+  seed: number;
+  swapped: boolean;
+  commandLayer: boolean;
+  winner: number | null;
+  winnerLabel: string;
+  winnerSide: "left" | "right" | "draw" | "cap";
+  winnerTeam: number | null;
+  leftTeam: 0 | 1;
+  timeS: number;
+  alive: [number, number];
+  powerShare: [number, number];
+  leftShare: number;
+  ticks: number;
+  checksum: string;
+  updateAvgMs: number;
+  updateP95Ms: number;
+  updateMaxMs: number;
+}
+
+interface FixtureSummary {
+  fixture: CommanderFixtureId;
+  symmetric: boolean;
+  runs: number;
+  leftWins: number;
+  rightWins: number;
+  team0Wins: number;
+  team1Wins: number;
+  draws: number;
+  caps: number;
+  avgTimeS: number;
+  avgLeftShare: number;
+  avgTeam0Share: number;
+  avgUpdateMs: number;
+  maxUpdateMs: number;
+  determinismOk: boolean | null;
+}
+
+function parseArgs(argv: string[]): CliOptions {
+  let fixtures: CommanderFixtureId[] = COMMANDER_FIXTURES.map((fixture) => fixture.id);
+  let seeds = DEFAULT_SEEDS;
+  let maxTime = DEFAULT_MAX_TIME;
+  let format: "table" | "json" = "table";
+  let sideSwap = true;
+  let commandLayer = false;
+  let verify = true;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const next = argv[i + 1];
+    if (arg === "--fixtures" && next) {
+      const list = next.split(",").map((value) => value.trim());
+      if (list.length === 0 || list.some((value) => !isCommanderFixtureId(value))) {
+        throw new Error(
+          `Unknown fixture "${next}". Valid: ${COMMANDER_FIXTURES.map((f) => f.id).join(", ")}`,
+        );
+      }
+      fixtures = list as CommanderFixtureId[];
+      i++;
+    } else if (arg === "--seeds" && next) {
+      const parsed = next.split(",").map((value) => Number(value.trim()));
+      if (parsed.length === 0 || parsed.some((value) => !Number.isInteger(value))) {
+        throw new Error(`Invalid --seeds "${next}". Expected comma-separated integers.`);
+      }
+      seeds = parsed;
+      i++;
+    } else if (arg === "--max-time" && next) {
+      const parsed = Number(next);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new Error(`Invalid --max-time "${next}". Expected positive seconds.`);
+      }
+      maxTime = parsed;
+      i++;
+    } else if (arg === "--format" && next) {
+      if (next !== "table" && next !== "json") {
+        throw new Error(`Invalid --format "${next}". Expected "table" or "json".`);
+      }
+      format = next;
+      i++;
+    } else if (arg === "--no-swap") {
+      sideSwap = false;
+    } else if (arg === "--command-layer") {
+      commandLayer = true;
+    } else if (arg === "--no-verify") {
+      verify = false;
+    } else {
+      throw new Error(`Unknown or incomplete argument "${arg}".`);
+    }
+  }
+  return { fixtures, seeds, maxTime, format, sideSwap, commandLayer, verify };
+}
+
+function stateChecksum(sim: ClientCombatSimulation): string {
+  const snapshot = {
+    time: sim.timeElapsed,
+    tick: sim.tickCount,
+    winner: sim.winner,
+    ships: sim.ships.map((ship) => ({
+      id: ship.id,
+      team: ship.team,
+      pos: ship.pos,
+      velocity: ship.velocity,
+      heading: ship.heading,
+      shield: ship.shieldCurrent,
+      armor: ship.armorCurrent,
+      hull: ship.hullCurrent,
+      alive: ship.isAlive,
+      docked: ship.isDocked ?? false,
+      target: ship.navigationTargetId ?? null,
+    })),
+    projectiles: sim.projectiles.map((projectile) => ({
+      id: projectile.id,
+      pos: projectile.pos,
+      velocity: projectile.velocity,
+      hp: projectile.hp,
+      lifetime: projectile.lifetime,
+      targetId: projectile.targetId,
+    })),
+    stats: sim.stats,
+  };
+  return createHash("sha256").update(JSON.stringify(snapshot)).digest("hex").slice(0, 16);
+}
+
+function meanX(ships: readonly { team: number; pos: [number, number] }[], team: number): number {
+  let sum = 0;
+  let count = 0;
+  for (const ship of ships) {
+    if (ship.team !== team) continue;
+    sum += ship.pos[0];
+    count++;
+  }
+  return count > 0 ? sum / count : 0;
+}
+
+function runFixture(
+  fixture: CommanderFixtureId,
+  seed: number,
+  swapped: boolean,
+  maxTime: number,
+  commandLayer: boolean,
+): BenchRunResult {
+  configureArena(DEFAULT_ARENA_RADIUS);
+  const ships = buildCommanderFixture(fixture, seed);
+  if (swapped) swapFixtureTeams(ships);
+  const leftTeam: 0 | 1 = meanX(ships, 0) <= meanX(ships, 1) ? 0 : 1;
+
+  const sim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: commandLayer });
+  for (const ship of ships) {
+    if (!sim.addShip(ship)) throw new Error(`Failed to add ship ${ship.id}`);
+  }
+
+  const maxTicks = Math.round(maxTime / FIXED_STEP);
+  const durations: number[] = [];
+  let ticks = 0;
+  for (let tick = 0; tick < maxTicks; tick++) {
+    const start = performance.now();
+    sim.update(FIXED_STEP);
+    durations.push(performance.now() - start);
+    ticks++;
+    if (sim.winner !== null) break;
+  }
+
+  const sorted = [...durations].sort((a, b) => a - b);
+  const avg = durations.reduce((sum, value) => sum + value, 0) / Math.max(1, durations.length);
+  const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
+  const max = sorted[sorted.length - 1] ?? 0;
+  const [share0, share1] = fleetAdvantage(sim.ships, null);
+  const alive: [number, number] = [0, 0];
+  for (const ship of sim.ships) {
+    if (!ship.isAlive || ship.isDebris) continue;
+    if (ship.team === 0) alive[0]++;
+    else if (ship.team === 1) alive[1]++;
+  }
+  const winner = sim.winner;
+  const winnerTeam = winner === 0 || winner === 1 ? winner : null;
+  const winnerLabel = winner === 0 ? "T0" : winner === 1 ? "T1" : winner === -1 ? "draw" : "cap";
+  const winnerSide =
+    winnerTeam === null
+      ? winner === -1
+        ? "draw"
+        : "cap"
+      : winnerTeam === leftTeam
+        ? "left"
+        : "right";
+
+  return {
+    fixture,
+    seed,
+    swapped,
+    commandLayer,
+    winner,
+    winnerLabel,
+    winnerSide,
+    winnerTeam,
+    leftTeam,
+    timeS: sim.timeElapsed,
+    alive,
+    powerShare: [share0, share1],
+    leftShare: leftTeam === 0 ? share0 : share1,
+    ticks,
+    checksum: stateChecksum(sim),
+    updateAvgMs: avg,
+    updateP95Ms: p95,
+    updateMaxMs: max,
+  };
+}
+
+function pad(value: string | number, width: number): string {
+  return String(value).padEnd(width);
+}
+
+function summarize(
+  fixture: CommanderFixtureId,
+  symmetric: boolean,
+  rows: readonly BenchRunResult[],
+  determinismOk: boolean | null,
+): FixtureSummary {
+  const summary: FixtureSummary = {
+    fixture,
+    symmetric,
+    runs: rows.length,
+    leftWins: 0,
+    rightWins: 0,
+    team0Wins: 0,
+    team1Wins: 0,
+    draws: 0,
+    caps: 0,
+    avgTimeS: 0,
+    avgLeftShare: 0,
+    avgTeam0Share: 0,
+    avgUpdateMs: 0,
+    maxUpdateMs: 0,
+    determinismOk,
+  };
+  for (const row of rows) {
+    if (row.winnerSide === "left") summary.leftWins++;
+    else if (row.winnerSide === "right") summary.rightWins++;
+    else if (row.winner === -1) summary.draws++;
+    else summary.caps++;
+    if (row.winnerTeam === 0) summary.team0Wins++;
+    else if (row.winnerTeam === 1) summary.team1Wins++;
+    summary.avgTimeS += row.timeS;
+    summary.avgLeftShare += row.leftShare;
+    summary.avgTeam0Share += row.powerShare[0];
+    summary.avgUpdateMs += row.updateAvgMs;
+    summary.maxUpdateMs = Math.max(summary.maxUpdateMs, row.updateMaxMs);
+  }
+  const count = Math.max(1, rows.length);
+  summary.avgTimeS /= count;
+  summary.avgLeftShare /= count;
+  summary.avgTeam0Share /= count;
+  summary.avgUpdateMs /= count;
+  return summary;
+}
+
+function printRun(row: BenchRunResult): void {
+  console.log(
+    `${pad(row.fixture, 24)} seed=${pad(row.seed, 4)} swap=${pad(row.swapped ? "y" : "n", 1)} ` +
+      `winner=${pad(row.winnerLabel, 4)} side=${pad(row.winnerSide, 5)} ` +
+      `t=${pad(row.timeS.toFixed(1), 6)} alive=${pad(`${row.alive[0]}/${row.alive[1]}`, 7)} ` +
+      `leftShare=${pad(`${row.leftShare.toFixed(1)}%`, 6)} ` +
+      `upd=${pad(`${row.updateAvgMs.toFixed(2)}/${row.updateP95Ms.toFixed(2)}/${row.updateMaxMs.toFixed(2)}`, 16)} ` +
+      `chk=${row.checksum}`,
+  );
+}
+
+function printSummary(summary: FixtureSummary): void {
+  console.log(
+    `${pad(summary.fixture, 24)} runs=${pad(summary.runs, 3)} leftW=${pad(summary.leftWins, 2)} ` +
+      `rightW=${pad(summary.rightWins, 2)} T0W=${pad(summary.team0Wins, 2)} T1W=${pad(summary.team1Wins, 2)} ` +
+      `draw=${pad(summary.draws, 2)} cap=${pad(summary.caps, 2)} ` +
+      `avgT=${summary.avgTimeS.toFixed(1)}s avgLeftShare=${summary.avgLeftShare.toFixed(1)}% ` +
+      `avgT0Share=${summary.avgTeam0Share.toFixed(1)}% ` +
+      `upd=${summary.avgUpdateMs.toFixed(2)}/${summary.maxUpdateMs.toFixed(2)}ms ` +
+      `determinism=${summary.determinismOk === null ? "n/a" : summary.determinismOk ? "OK" : "FAIL"}`,
+  );
+}
+
+function main(): void {
+  const options = parseArgs(process.argv.slice(2));
+  const runs: BenchRunResult[] = [];
+  const summaries: FixtureSummary[] = [];
+  const audit: Array<{ fixture: CommanderFixtureId; ok: boolean; detail: string }> = [];
+
+  for (const fixtureInfo of COMMANDER_FIXTURES) {
+    if (!options.fixtures.includes(fixtureInfo.id)) continue;
+    const fixture = fixtureInfo.id;
+    const auditShips = buildCommanderFixture(fixture, options.seeds[0] ?? 42);
+    if (fixtureInfo.symmetric) {
+      const result = auditSymmetricFleet(auditShips);
+      audit.push({ fixture, ok: result.ok, detail: result.detail });
+      if (options.format === "table") {
+        console.log(
+          `fixture audit ${fixture}: ${result.ok ? "OK" : "MISMATCH"} (${result.detail})`,
+        );
+      }
+    } else {
+      const counts = [0, 0];
+      for (const ship of auditShips) {
+        if (ship.team === 0 || ship.team === 1) counts[ship.team]++;
+      }
+      audit.push({
+        fixture,
+        ok: counts[0] > 0 && counts[1] > 0,
+        detail: `asymmetric ${counts[0]}v${counts[1]} ships`,
+      });
+      if (options.format === "table") {
+        console.log(`fixture audit ${fixture}: OK (asymmetric ${counts[0]}v${counts[1]} ships)`);
+      }
+    }
+
+    const fixtureRows: BenchRunResult[] = [];
+    let determinismOk: boolean | null = null;
+    const orientations = options.sideSwap ? [false, true] : [false];
+    for (const seed of options.seeds) {
+      for (const swapped of orientations) {
+        const result = runFixture(fixture, seed, swapped, options.maxTime, options.commandLayer);
+        runs.push(result);
+        fixtureRows.push(result);
+        if (options.format === "table") printRun(result);
+
+        if (options.verify && determinismOk === null) {
+          const repeat = runFixture(fixture, seed, swapped, options.maxTime, options.commandLayer);
+          determinismOk =
+            repeat.checksum === result.checksum &&
+            repeat.winner === result.winner &&
+            repeat.timeS === result.timeS;
+          if (options.format === "table") {
+            console.log(`  determinism rerun ${fixture}: ${determinismOk ? "OK" : "FAIL"}`);
+          }
+        }
+      }
+    }
+    const summary = summarize(fixtureInfo.id, fixtureInfo.symmetric, fixtureRows, determinismOk);
+    summaries.push(summary);
+    if (options.format === "table") {
+      console.log("");
+      printSummary(summary);
+      console.log("");
+    }
+  }
+
+  if (options.format === "json") {
+    console.log(
+      JSON.stringify(
+        {
+          options: {
+            fixtures: options.fixtures,
+            seeds: options.seeds,
+            maxTime: options.maxTime,
+            sideSwap: options.sideSwap,
+            commandLayer: options.commandLayer,
+            verify: options.verify,
+          },
+          audit,
+          runs,
+          summaries,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  console.log("=== SUMMARY ===");
+  for (const summary of summaries) printSummary(summary);
+  const failedAudit = audit.some((entry) => !entry.ok);
+  const failedDeterminism = summaries.some((summary) => summary.determinismOk === false);
+  if (failedAudit || failedDeterminism) {
+    throw new Error("Commander harness self-check failed");
+  }
+}
+
+try {
+  main();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}

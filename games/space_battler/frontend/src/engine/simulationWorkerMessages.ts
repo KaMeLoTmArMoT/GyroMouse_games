@@ -26,6 +26,7 @@ export interface SimulationWorkerConfig {
   orders?: GroupOrder[];
   crewVeterancy?: Partial<Record<number, CrewVeterancy>>;
   intelEnabled?: boolean;
+  commandLayerEnabled?: boolean;
   reworkPresetId?: string;
   reworkSeed?: number;
 }

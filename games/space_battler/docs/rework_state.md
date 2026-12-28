@@ -1,6 +1,6 @@
 # Space Battler Rework — Phase 1 State
 
-Branch: `feat/space-battler-rework-p1` · HEAD: `0a2eee4`
+Branch: `feat/space-battler-rework-p1` (PR target: `main`) · HEAD: `c675179` · active fork: `feat/space-battler-commander-ai` (PR target: `feat/space-battler-rework-p1`)
 
 ## Recent Completed Milestones
 

@@ -59,6 +59,7 @@ import { activeShieldRadius, isCapitalShip, shieldEnvelopeRadius } from "./shiel
 import { SHIP_DOCTRINES } from "./shipDoctrines";
 import { CORVETTE_FLAK_THREAT_RADIUS, flakThreatRadius, HULL_PROFILES } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
+import { resolveGroupOrder } from "./teamCommandLayer";
 import type { TeamIntel } from "./teamIntel";
 
 // The denial band keeps three hull radii of clearance; threat awareness keeps six.
@@ -864,7 +865,15 @@ export function updateShipNavigation(
     "shieldHaven" | "orders" | "timeElapsed" | "projectiles" | "ships"
   > &
     Partial<
-      Pick<ClientCombatSimulation, "mapObstacles" | "intelEnabled" | "teamIntel" | "tickCount">
+      Pick<
+        ClientCombatSimulation,
+        | "mapObstacles"
+        | "intelEnabled"
+        | "teamIntel"
+        | "tickCount"
+        | "commandLayerEnabled"
+        | "commands"
+      >
     >,
   fighterCycle: FighterMissionSystem["updateCycle"],
   navContext?: NavigationContext,
@@ -1055,11 +1064,7 @@ export function updateShipNavigation(
       }
     }
   } else if (target) {
-    const order = context.orders.get(ship.groupId) ?? {
-      groupId: ship.groupId,
-      priority: "nearest",
-      stance: "optimal_range",
-    };
+    const order = resolveGroupOrder(context, ship.team, ship.groupId, "nearest", "optimal_range");
     const intent = capitalIntent(
       ship,
       target,

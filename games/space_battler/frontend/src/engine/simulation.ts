@@ -28,6 +28,7 @@ import {
 import { moveCarrierRecovery, updateCarrierHangars } from "./carrierHangar";
 import { CollisionContactSolver } from "./collisionContactSolver";
 import type { CombatObserver } from "./combatTelemetry";
+import { CommandTelemetry } from "./commandTelemetry";
 import type { CrewVeterancy } from "./crewVeterancy";
 import { canRegenShield, tickCrewRepair } from "./damageModel";
 import { FighterMissionSystem, type FighterWingVisual } from "./fighterMissionSystem";
@@ -54,6 +55,15 @@ import { findNavigationTarget, updateShipNavigation } from "./shipNavigationSyst
 import { isDecisiveHull } from "./shipProfiles";
 import { ShipWeaponSystem } from "./shipWeaponSystem";
 import { MAX_WORKER_SHIPS } from "./simulationWorkerProtocol";
+import { TeamBlackboard } from "./teamBlackboard";
+import {
+  type CommandIssueResult,
+  type CommandSource,
+  resolveGroupOrder as resolveCommandGroupOrder,
+  type TeamCommand,
+  type TeamCommandInput,
+  TeamCommandLayer,
+} from "./teamCommandLayer";
 import { TeamIntel } from "./teamIntel";
 import { TurretPool } from "./turretPool";
 
@@ -79,14 +89,24 @@ export class ClientCombatSimulation {
   mapObstacles: MapObstacle[];
   readonly selectedMap: BattleMapId;
   intelEnabled: boolean;
+  readonly commandLayerEnabled: boolean;
+  readonly commandTelemetry: CommandTelemetry;
+  readonly commands: TeamCommandLayer;
+  readonly blackboard = new TeamBlackboard();
   readonly teamIntel = new TeamIntel();
   readonly turretPool = new TurretPool();
   tickCount = 0;
   private nextShipSlot = 0;
   private readonly freeShipSlots: number[] = [];
-  constructor(selectedMap: BattleMapId = "empty_void", options?: { intelEnabled?: boolean }) {
+  constructor(
+    selectedMap: BattleMapId = "empty_void",
+    options?: { intelEnabled?: boolean; commandLayerEnabled?: boolean },
+  ) {
     this.selectedMap = selectedMap;
     this.intelEnabled = options?.intelEnabled ?? false;
+    this.commandLayerEnabled = options?.commandLayerEnabled ?? false;
+    this.commandTelemetry = new CommandTelemetry();
+    this.commands = new TeamCommandLayer(this.commandTelemetry);
     this.mapObstacles = createMapObstacles(selectedMap);
   }
 
@@ -392,6 +412,41 @@ export class ClientCombatSimulation {
     this.orders.set(order.groupId, order);
   }
 
+  issueTeamCommand(input: TeamCommandInput): CommandIssueResult {
+    if (!this.commandLayerEnabled) {
+      const safeInput = (input ?? {}) as Partial<TeamCommandInput>;
+      this.commandTelemetry.record({
+        time: this.timeElapsed,
+        team: typeof safeInput.team === "number" ? safeInput.team : -1,
+        groupId: typeof safeInput.groupId === "number" ? safeInput.groupId : -1,
+        kind: "rejected",
+        reason: "command layer disabled",
+        ...(safeInput.source !== undefined ? { source: safeInput.source } : {}),
+      });
+      return { accepted: false, rejectedReason: "disabled" };
+    }
+    return this.commands.issue(this.timeElapsed, input);
+  }
+
+  revokeTeamCommand(team: number, groupId: number, source?: CommandSource): boolean {
+    if (!this.commandLayerEnabled) return false;
+    return this.commands.revoke(team, groupId, this.timeElapsed, source);
+  }
+
+  getActiveTeamCommand(team: number, groupId: number): TeamCommand | undefined {
+    if (!this.commandLayerEnabled) return undefined;
+    return this.commands.getActive(team, groupId, this.timeElapsed);
+  }
+
+  resolveGroupOrder(
+    team: number,
+    groupId: number,
+    defaultPriority: GroupOrder["priority"] = "nearest",
+    defaultStance: GroupOrder["stance"] = "optimal_range",
+  ): GroupOrder {
+    return resolveCommandGroupOrder(this, team, groupId, defaultPriority, defaultStance);
+  }
+
   continueBattleWithRemnants(): void {
     this.ships = this.ships.filter((ship) => ship.isAlive && !ship.isDebris);
     this.tickCount = 0;
@@ -522,6 +577,10 @@ export class ClientCombatSimulation {
 
   private stepLifecycle(dt: number, safeRadius = activeArenaRadius(this.timeElapsed + dt)): void {
     this.timeElapsed += dt;
+    if (this.commandLayerEnabled) {
+      this.commands.prune(this.timeElapsed);
+      if (this.tickCount % 30 === 0) this.blackboard.prune(this.timeElapsed);
+    }
     updateMapObstacles(this.mapObstacles, this.timeElapsed);
     let write = 0;
     for (let i = 0; i < this.ships.length; i++) {
@@ -646,11 +705,13 @@ export class ClientCombatSimulation {
     navContext.capitalAssignments.clear();
     sortedAliveShips.sort(compareById);
     for (const ship of sortedAliveShips) {
-      const order = this.orders.get(ship.groupId) ?? {
-        groupId: ship.groupId,
-        priority: "nearest",
-        stance: "optimal_range",
-      };
+      const order = resolveCommandGroupOrder(
+        this,
+        ship.team,
+        ship.groupId,
+        "nearest",
+        "optimal_range",
+      );
       const target = findNavigationTarget(
         ship,
         order,

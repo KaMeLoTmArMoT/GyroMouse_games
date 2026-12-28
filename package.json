@@ -14,7 +14,8 @@
 		"bench:scenarios": "tsx games/space_battler/frontend/bench/scenarios.ts",
 		"bench:swarm": "tsx games/space_battler/frontend/bench/scenarios.ts --swarm",
 		"bench:diag": "tsx games/space_battler/frontend/bench/diag.ts",
-		"bench:rework": "tsx games/space_battler/frontend/bench/reworkSliceBench.ts"
+		"bench:rework": "tsx games/space_battler/frontend/bench/reworkSliceBench.ts",
+		"bench:commander": "tsx games/space_battler/frontend/bench/commanderBench.ts"
 	},
 	"dependencies": {
 		"@dimforge/rapier3d-compat": "^0.14.0",

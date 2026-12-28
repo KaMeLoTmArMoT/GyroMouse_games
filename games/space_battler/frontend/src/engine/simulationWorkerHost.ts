@@ -87,6 +87,7 @@ export class SimulationWorkerHost {
         configureArena(message.config.arenaRadius ?? DEFAULT_ARENA_RADIUS);
         const sim = new ClientCombatSimulation(message.config.selectedMap, {
           intelEnabled: message.config.intelEnabled,
+          commandLayerEnabled: message.config.commandLayerEnabled,
         });
         this.simulation = sim;
         sim.crewVeterancy = { ...message.config.crewVeterancy };
