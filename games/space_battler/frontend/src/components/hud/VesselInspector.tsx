@@ -1,4 +1,5 @@
-import { Copy, Shield, Target } from "lucide-react";
+import { Check, Copy, Shield, Target } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { CARRIER_FABRICATION_INTERVAL, carrierFabricationProgress } from "../../engine/carrierHangar";
 import type { CrewVeterancy } from "../../engine/crewVeterancy";
 import {
@@ -11,7 +12,7 @@ import { EW_JAM_RADIUS_SQ } from "../../engine/navigationContext";
 import { SHIELD_HAVEN_SLOTS } from "../../engine/shieldHaven";
 import type { ClientCombatSimulation } from "../../engine/simulation";
 import type { SimulationWorkerClient } from "../../engine/simulationWorkerClient";
-import type { ShipState } from "../../types/combat";
+import type { ShipState, SubsystemKey } from "../../types/combat";
 
 interface VesselInspectorProps {
   sim: ClientCombatSimulation;
@@ -22,6 +23,65 @@ interface VesselInspectorProps {
   havenParent?: ShipState;
   copiedNotification: boolean;
   onCopyTelemetry: () => void;
+}
+
+const ARMOR_SECTOR_LABELS = [
+  "Nose",
+  "P-Fore",
+  "P-Mid",
+  "P-Aft",
+  "Stern",
+  "S-Aft",
+  "S-Mid",
+  "S-Fore",
+] as const;
+
+const SUBSYSTEM_META: readonly { key: SubsystemKey; label: string }[] = [
+  { key: "reactor", label: "Reactor" },
+  { key: "crew", label: "Crew" },
+  { key: "mainEngines", label: "Main Engines" },
+  { key: "thrusters", label: "Thrusters" },
+  { key: "shieldDeflectors", label: "Shield Deflectors" },
+];
+
+interface WeaponGroupSummary {
+  key: string;
+  name: string;
+  count: number;
+  readyCount: number;
+  totalCooldownRemaining: number;
+  totalCooldownRatio: number;
+  range: number;
+}
+
+function groupTurretsByWeapon(turrets: ShipState["turrets"]): WeaponGroupSummary[] {
+  const groups = new Map<string, WeaponGroupSummary>();
+  for (let i = 0; i < turrets.length; i++) {
+    const t = turrets[i];
+    const key = `${t.weapon.weaponType}:${t.weapon.name}:${t.weapon.range}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        name: t.weapon.name,
+        count: 0,
+        readyCount: 0,
+        totalCooldownRemaining: 0,
+        totalCooldownRatio: 0,
+        range: t.weapon.range,
+      };
+      groups.set(key, group);
+    }
+    group.count += 1;
+    if (t.cooldownTimer > 0) {
+      group.totalCooldownRemaining += t.cooldownTimer;
+      group.totalCooldownRatio +=
+        t.weapon.cooldown > 0 ? Math.min(1, t.cooldownTimer / t.weapon.cooldown) : 0;
+    } else {
+      group.readyCount += 1;
+    }
+  }
+  return Array.from(groups.values());
 }
 
 const VETERANCY_BADGE_CLASS: Record<CrewVeterancy, string> = {
@@ -64,6 +124,30 @@ export function VesselInspector({
   onCopyTelemetry,
 }: VesselInspectorProps) {
   const ewJammed = selectedShip ? isShipEwJammed(selectedShip, sim.ships) : false;
+  const [copiedShipId, setCopiedShipId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const idCopied = selectedShip !== undefined && copiedShipId === selectedShip.id;
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyShipId = () => {
+    if (!selectedShip) return;
+    void navigator.clipboard?.writeText(selectedShip.id);
+    setCopiedShipId(selectedShip.id);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedShipId(null);
+      copyTimerRef.current = null;
+    }, 1200);
+  };
 
   return (
     <div className="flex-1 border border-zinc-800/80 rounded-lg p-3 bg-zinc-950/50 flex flex-col overflow-y-auto select-text">
@@ -106,7 +190,34 @@ export function VesselInspector({
         <div className="space-y-3 text-xs select-text">
           <div>
             <div className="font-semibold text-zinc-200 select-all">{selectedShip.name}</div>
-            <div className="text-[10px] text-zinc-500 font-mono flex items-center justify-between mt-0.5">
+            <div className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded border border-zinc-800 bg-zinc-900/90 px-1.5 py-0.5 text-[10px] font-mono">
+              <span className="truncate text-zinc-400 select-all" title={selectedShip.id}>
+                #{selectedShip.id}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyShipId}
+                title="Copy Ship ID"
+                className={`inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide transition-colors cursor-pointer ${
+                  idCopied
+                    ? "bg-emerald-950/70 text-emerald-400"
+                    : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                }`}
+              >
+                {idCopied ? (
+                  <>
+                    <Check className="w-2.5 h-2.5" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-2.5 h-2.5" />
+                    Copy
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="text-[10px] text-zinc-500 font-mono flex items-center justify-between mt-1">
               <span>
                 Class:{" "}
                 <span className="uppercase text-zinc-300 select-all">{selectedShip.hullClass}</span>
@@ -137,6 +248,10 @@ export function VesselInspector({
           </div>
 
           <DefenseBars ship={selectedShip} />
+          {selectedShip.armorSectorCount === 8 &&
+            selectedShip.armorSectors &&
+            selectedShip.armorSectorsMax && <ArmorSectorsSection ship={selectedShip} />}
+          {selectedShip.subsystems && <SubsystemsSection ship={selectedShip} />}
           <HavenSection
             selectedShip={selectedShip}
             havenGuests={havenGuests}
@@ -179,6 +294,130 @@ function DefenseBars({ ship }: { ship: ShipState }) {
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+function ArmorSectorsSection({ ship }: { ship: ShipState }) {
+  const sectors = ship.armorSectors;
+  const maxSectors = ship.armorSectorsMax;
+  if (!sectors || !maxSectors) return null;
+
+  return (
+    <div className="pt-2 border-t border-zinc-800/80 select-text">
+      <div className="text-[10px] uppercase font-semibold text-zinc-400 mb-1.5">
+        Armor Sectors (8)
+      </div>
+      <div className="grid grid-cols-2 gap-1 text-[10px] font-mono">
+        {ARMOR_SECTOR_LABELS.map((label, i) => {
+          const maxVal = maxSectors[i] ?? 0;
+          const curVal = sectors[i] ?? 0;
+          const pct = maxVal > 0 ? Math.max(0, Math.min(100, (curVal / maxVal) * 100)) : 0;
+          const rounded = Math.round(pct);
+          const breached = curVal <= 0 || rounded === 0;
+          const tone = breached
+            ? {
+                card: "border-red-800/80 bg-red-950/50",
+                text: "text-red-400 font-bold",
+                bar: "bg-red-500",
+              }
+            : pct < 35
+              ? {
+                  card: "border-orange-900/70 bg-orange-950/30",
+                  text: "text-orange-400",
+                  bar: "bg-orange-500",
+                }
+              : pct < 70
+                ? {
+                    card: "border-zinc-800 bg-zinc-900/80",
+                    text: "text-amber-400",
+                    bar: "bg-amber-400",
+                  }
+                : {
+                    card: "border-zinc-800 bg-zinc-900/80",
+                    text: "text-emerald-400",
+                    bar: "bg-emerald-400",
+                  };
+
+          return (
+            <div key={label} className={`px-1.5 py-1 rounded border ${tone.card}`}>
+              <div className="flex items-center justify-between gap-1 leading-tight">
+                <span className="text-zinc-300 truncate">
+                  <span className="text-zinc-500 mr-0.5">S{i}</span>
+                  {label}
+                </span>
+                <span className={tone.text}>{rounded}%</span>
+              </div>
+              <div className="h-1 bg-zinc-800 rounded-full overflow-hidden mt-1">
+                <div className={`h-full ${tone.bar} transition-all`} style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SubsystemsSection({ ship }: { ship: ShipState }) {
+  const subsystems = ship.subsystems;
+  if (!subsystems) return null;
+
+  return (
+    <div className="pt-2 border-t border-zinc-800/80 select-text">
+      <div className="flex items-center justify-between mb-1.5">
+        <span className="text-[10px] uppercase font-semibold text-zinc-400">Subsystems</span>
+        {ship.reactorDetonated && (
+          <span className="text-[9px] font-mono font-semibold text-red-400 uppercase">
+            Reactor Detonated
+          </span>
+        )}
+      </div>
+      <div className="space-y-1.5 text-[10px] font-mono">
+        {SUBSYSTEM_META.map(({ key, label }) => {
+          const sub = subsystems[key];
+          if (!sub) return null;
+          const pct = Math.max(0, Math.min(100, sub.health * 100));
+          const capPct = Math.max(0, Math.min(100, sub.repairCap * 100));
+          const hasCapLoss = capPct < 99.5;
+          const barColor = pct <= 30 ? "bg-red-500" : pct <= 60 ? "bg-amber-400" : "bg-emerald-400";
+          const textColor =
+            pct <= 30 ? "text-red-400" : pct <= 60 ? "text-amber-400" : "text-zinc-300";
+
+          return (
+            <div key={key}>
+              <div className="flex justify-between items-center mb-0.5 leading-tight">
+                <span className="text-zinc-400">{label}</span>
+                <span className={textColor}>
+                  {Math.round(pct)}%
+                  {hasCapLoss && (
+                    <span className="text-zinc-500 ml-1">(cap {Math.round(capPct)}%)</span>
+                  )}
+                </span>
+              </div>
+              <div className="relative h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                {hasCapLoss && (
+                  <div
+                    className="absolute inset-y-0 right-0 bg-zinc-950/75"
+                    style={{ width: `${100 - capPct}%` }}
+                  />
+                )}
+                <div
+                  className={`h-full ${barColor} transition-all`}
+                  style={{ width: `${pct}%` }}
+                />
+                {hasCapLoss && (
+                  <div
+                    className="absolute inset-y-0 w-px bg-zinc-200/80"
+                    style={{ left: `${capPct}%` }}
+                    title={`Repair cap: ${Math.round(capPct)}%`}
+                  />
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -263,10 +502,19 @@ function HardpointsSection({
   workerClient?: SimulationWorkerClient;
   selectedShip: ShipState;
 }) {
+  const weaponGroups = groupTurretsByWeapon(selectedShip.turrets);
+
   return (
     <div className="pt-2 border-t border-zinc-800/80 select-text">
-      <div className="text-[10px] uppercase font-semibold text-zinc-400 mb-1.5">
-        Hardpoints & Live Cooldowns
+      <div className="flex items-center justify-between mb-1.5">
+        <span className="text-[10px] uppercase font-semibold text-zinc-400">
+          Hardpoints & Live Cooldowns
+        </span>
+        {selectedShip.turrets.length > 0 && (
+          <span className="text-[9px] font-mono text-zinc-500">
+            {selectedShip.turrets.length} mounts
+          </span>
+        )}
       </div>
       <div className="space-y-1.5">
         {selectedShip.hullClass === "tender" && (
@@ -275,32 +523,33 @@ function HardpointsSection({
         {selectedShip.hullClass === "carrier" && (
           <CarrierHangarCard sim={sim} workerClient={workerClient} ship={selectedShip} />
         )}
-        {selectedShip.turrets.map((t) => {
-          const minDeg = Math.round(t.baseArc[0] * (180 / Math.PI));
-          const maxDeg = Math.round(t.baseArc[1] * (180 / Math.PI));
-          const curDeg = Math.round(t.currentLocalAngle * (180 / Math.PI));
-          const isCoolingDown = t.cooldownTimer > 0;
-          const cdProgress = isCoolingDown ? (t.cooldownTimer / t.weapon.cooldown) * 100 : 0;
+        {weaponGroups.map((group) => {
+          const allReady = group.readyCount === group.count;
+          const avgCdRemaining = group.totalCooldownRemaining / group.count;
+          const avgCdProgress = (group.totalCooldownRatio / group.count) * 100;
 
           return (
             <div
-              key={t.id}
+              key={group.key}
               className="p-2 rounded bg-zinc-900/90 border border-zinc-800 text-[10px] font-mono select-text"
             >
-              <div className="flex items-center justify-between text-zinc-200 font-medium">
-                <span className="select-all">{t.weapon.name}</span>
-                <span className={isCoolingDown ? "text-amber-400" : "text-emerald-400 font-bold"}>
-                  {isCoolingDown ? `${t.cooldownTimer.toFixed(1)}s` : "READY"}
+              <div className="flex items-center justify-between gap-2 text-zinc-200 font-medium">
+                <span className="select-all truncate">
+                  {group.name} <span className="text-zinc-500">×{group.count}</span>
+                </span>
+                <span className={allReady ? "text-emerald-400 font-bold" : "text-amber-400"}>
+                  {group.readyCount}/{group.count} RDY
                 </span>
               </div>
               <div className="h-1 bg-zinc-800 rounded-full overflow-hidden my-1">
-                <div className="h-full bg-amber-500 transition-all" style={{ width: `${cdProgress}%` }} />
+                <div
+                  className={`h-full transition-all ${allReady ? "bg-emerald-500/70" : "bg-amber-500"}`}
+                  style={{ width: `${allReady ? 100 : avgCdProgress}%` }}
+                />
               </div>
               <div className="text-[9px] text-zinc-500 flex justify-between select-all">
-                <span>
-                  Arc: [{minDeg}° .. {maxDeg}°] (at {curDeg}°)
-                </span>
-                <span>Range: {t.weapon.range}u</span>
+                <span>{allReady ? "All ready" : `Avg CD: ${avgCdRemaining.toFixed(1)}s`}</span>
+                <span>Range: {group.range}u</span>
               </div>
             </div>
           );

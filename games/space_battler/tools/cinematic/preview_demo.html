@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Space Battler — Cinematic Beat-Sync Preview</title>
+  <style>
+    :root {
+      --bg: #05080f;
+      --panel: #0c1220;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --t0: #38bdf8;
+      --t1: #fb7185;
+      --accent: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    header h1 {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0 8px 0 0;
+      letter-spacing: 0.02em;
+    }
+    button, label.btn {
+      background: #162033;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+    button:hover, label.btn:hover { background: #1e2c46; }
+    button.primary {
+      background: #0284c7;
+      border-color: #0ea5e9;
+      color: #fff;
+      font-weight: 600;
+    }
+    button.primary:hover { background: #0369a1; }
+    input[type="file"] { display: none; }
+    .meta {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      gap: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .hud {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      background: rgba(12, 18, 32, 0.78);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      line-height: 1.45;
+      pointer-events: none;
+      backdrop-filter: blur(4px);
+    }
+    .hud .cue { color: var(--accent); font-weight: 600; }
+    .hud .sub { color: var(--muted); font-size: 11px; }
+    footer {
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .scrubber-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    #scrubber {
+      flex: 1;
+      accent-color: var(--t0);
+    }
+    .cues-bar {
+      display: flex;
+      height: 18px;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .cue-seg {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      color: #0b1120;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+      padding: 0 4px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Space Battler — Cinematic Preview (Standalone)</h1>
+    <button id="playBtn" class="primary">Play</button>
+    <button id="resetBtn">Reset</button>
+    <select id="audioSelect" style="background:#162033;color:#e2e8f0;border:1px solid #1e293b;border-radius:6px;padding:6px 10px;font-size:12px;">
+      <option value="../../../../scratch/cinematic_audio/push_up_demo_10_44.wav">push_up_demo_10_44.wav (34s drop demo)</option>
+      <option value="../../../../scratch/cinematic_audio/push_up_techno.wav">push_up_techno.wav (full 2:07)</option>
+      <option value="../../../../scratch/cinematic_audio/the_chant_rekkt.wav">the_chant_rekkt.wav (full 3:42)</option>
+      <option value="">No audio (visual clock)</option>
+    </select>
+    <label class="btn">Custom WAV <input id="audioInput" type="file" accept="audio/*" /></label>
+    <span id="audioName" style="font-size:12px;color:#94a3b8;">Ready</span>
+    <div class="meta">
+      <span id="clockTxt">10.00s / 44.00s</span>
+      <span id="bpmTxt">161.5 BPM</span>
+    </div>
+  </header>
+
+  <div class="stage">
+    <canvas id="view"></canvas>
+    <div class="hud">
+      <div>Cue: <span class="cue" id="cueName">approach_wide</span></div>
+      <div class="sub" id="cueStats">zoom 0.22 · timeScale 1.00x · shake 0.00 · glow 0.18</div>
+      <div class="sub" id="cueNote">Breakdown approach: clean wide silhouette of both Giants.</div>
+    </div>
+  </div>
+
+  <footer>
+    <div class="scrubber-wrap">
+      <span style="font-size:11px;color:#94a3b8;width:36px;">10s</span>
+      <input id="scrubber" type="range" min="0" max="34" step="0.02" value="0" />
+      <span style="font-size:11px;color:#94a3b8;width:36px;text-align:right;">44s</span>
+    </div>
+    <div class="cues-bar" id="cuesBar"></div>
+  </footer>
+
+  <audio id="audioEl"></audio>
+
+  <script>
+    const DEMO = {
+      bpm: 161.5,
+      windowStart: 10,
+      windowEnd: 44,
+      duration: 34,
+      dropSec: 23,
+      cues: [
+        { id: "approach_wide", start: 10, end: 20, color: "#38bdf8", mode: "pair_fit", zoom: 0.24, ox: 0, timeScale: 1.0, shake: 0.0, glow: 0.18, beatPulse: false, note: "Wide silhouette of both Giants closing distance." },
+        { id: "buildup_anticipation", start: 20, end: 23, color: "#f59e0b", mode: "focus_t0", zoom: 0.44, ox: 120, timeScale: 0.65, shake: 0.12, glow: 0.45, beatPulse: false, note: "Pre-drop slow-mo tension on Human Giant (T0)." },
+        { id: "drop_impact", start: 23, end: 28, color: "#fb7185", mode: "pair_fit", zoom: 0.34, ox: 0, timeScale: 1.0, shake: 0.85, glow: 0.9, beatPulse: true, note: "Primary drop at 23s: broadside exchange + beat shake." },
+        { id: "drop_alien_counter", start: 28, end: 36, color: "#f43f5e", mode: "focus_t1", zoom: 0.42, ox: -120, timeScale: 1.0, shake: 0.65, glow: 0.78, beatPulse: true, note: "Sustained drop: nose-on pressure view of Alien Giant (T1)." },
+        { id: "drop_finale_pullback", start: 36, end: 44, color: "#a78bfa", mode: "pair_fit", zoom: 0.27, ox: 0, timeScale: 0.9, shake: 0.45, glow: 0.65, beatPulse: true, note: "Smooth pull-back framing the full salvo exchange." }
+      ]
+    };
+
+    const canvas = document.getElementById("view");
+    const ctx = canvas.getContext("2d");
+    const playBtn = document.getElementById("playBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const audioSelect = document.getElementById("audioSelect");
+    const audioInput = document.getElementById("audioInput");
+    const audioName = document.getElementById("audioName");
+    const audioEl = document.getElementById("audioEl");
+    const scrubber = document.getElementById("scrubber");
+    const clockTxt = document.getElementById("clockTxt");
+    const cueName = document.getElementById("cueName");
+    const cueStats = document.getElementById("cueStats");
+    const cueNote = document.getElementById("cueNote");
+    const cuesBar = document.getElementById("cuesBar");
+
+    let hasAudio = false;
+    let playing = false;
+    let localTime = 0; // 0..34
+    let lastTs = 0;
+    let cam = { x: 0, y: 0, zoom: 0.24 };
+
+    function applyAudioSrc(src, label) {
+      if (!src) {
+        audioEl.pause();
+        audioEl.removeAttribute("src");
+        hasAudio = false;
+        audioName.textContent = "Visual clock only";
+        return;
+      }
+      audioEl.src = src;
+      audioEl.currentTime = localTime;
+      hasAudio = true;
+      audioName.textContent = label || src.split("/").pop();
+    }
+
+    audioSelect.onchange = () => {
+      const val = audioSelect.value;
+      applyAudioSrc(val, val ? audioSelect.options[audioSelect.selectedIndex].text : "");
+      if (playing && hasAudio) audioEl.play().catch(() => {});
+    };
+    applyAudioSrc(audioSelect.value, audioSelect.options[audioSelect.selectedIndex].text);
+
+    // Build clickable cue segments
+    DEMO.cues.forEach((c) => {
+      const el = document.createElement("div");
+      el.className = "cue-seg";
+      el.style.flex = String(c.end - c.start);
+      el.style.background = c.color;
+      el.textContent = c.id.replace(/_/g, " ");
+      el.title = `${c.start}s–${c.end}s: ${c.note}`;
+      el.onclick = () => seek(c.start - DEMO.windowStart);
+      cuesBar.appendChild(el);
+    });
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const r = canvas.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.floor(r.width * dpr));
+      canvas.height = Math.max(1, Math.floor(r.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function seek(sec) {
+      localTime = Math.max(0, Math.min(DEMO.duration, sec));
+      scrubber.value = localTime.toFixed(2);
+      if (hasAudio) audioEl.currentTime = localTime;
+    }
+
+    playBtn.onclick = () => {
+      playing = !playing;
+      playBtn.textContent = playing ? "Pause" : "Play";
+      if (hasAudio) {
+        if (playing) audioEl.play().catch(() => {});
+        else audioEl.pause();
+      }
+      lastTs = performance.now();
+    };
+    resetBtn.onclick = () => {
+      playing = false;
+      playBtn.textContent = "Play";
+      if (hasAudio) audioEl.pause();
+      seek(0);
+    };
+    scrubber.oninput = () => seek(parseFloat(scrubber.value));
+    audioInput.onchange = () => {
+      const file = audioInput.files && audioInput.files[0];
+      if (!file) return;
+      audioEl.src = URL.createObjectURL(file);
+      audioEl.currentTime = localTime;
+      hasAudio = true;
+      audioName.textContent = file.name;
+    };
+    audioEl.onended = () => {
+      playing = false;
+      playBtn.textContent = "Play";
+      seek(0);
+    };
+
+    function getCue(trackSec) {
+      for (const c of DEMO.cues) {
+        if (trackSec >= c.start && trackSec < c.end) return c;
+      }
+      return DEMO.cues[DEMO.cues.length - 1];
+    }
+
+    function drawGiant(x, y, heading, color, isAlien, glow) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(heading);
+
+      // Shield dome
+      const sr = 260;
+      const sg = ctx.createRadialGradient(0, 0, sr * 0.55, 0, 0, sr);
+      sg.addColorStop(0, "rgba(0,0,0,0)");
+      sg.addColorStop(1, isAlien ? `rgba(251,113,133,${0.18 + glow * 0.35})` : `rgba(56,189,248,${0.18 + glow * 0.35})`);
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(0, 0, sr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isAlien ? `rgba(251,113,133,${0.4 + glow * 0.45})` : `rgba(56,189,248,${0.4 + glow * 0.45})`;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Hull silhouette
+      ctx.fillStyle = isAlien ? "#1f2937" : "#334155";
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      if (isAlien) {
+        ctx.moveTo(210, 0);
+        ctx.lineTo(40, -100);
+        ctx.lineTo(-190, -120);
+        ctx.lineTo(-150, 0);
+        ctx.lineTo(-190, 120);
+        ctx.lineTo(40, 100);
+      } else {
+        ctx.moveTo(190, -55);
+        ctx.lineTo(220, 0);
+        ctx.lineTo(190, 55);
+        ctx.lineTo(-180, 95);
+        ctx.lineTo(-210, 45);
+        ctx.lineTo(-210, -45);
+        ctx.lineTo(-180, -95);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Engine glow
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.45 + glow * 0.5;
+      ctx.beginPath();
+      ctx.ellipse(-225, 0, 26 + glow * 45, 36, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawFrame(ts) {
+      const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0;
+      lastTs = ts;
+
+      if (playing) {
+        if (hasAudio && !audioEl.paused) {
+          localTime = Math.min(DEMO.duration, audioEl.currentTime);
+        } else {
+          localTime += dt;
+          if (localTime >= DEMO.duration) {
+            localTime = DEMO.duration;
+            playing = false;
+            playBtn.textContent = "Play";
+          }
+        }
+        scrubber.value = localTime.toFixed(2);
+      }
+
+      const trackSec = DEMO.windowStart + localTime;
+      const cue = getCue(trackSec);
+      const beatSec = 60 / DEMO.bpm;
+      const beatPhase = (trackSec % beatSec) / beatSec;
+      const beatFlash = Math.pow(Math.max(0, 1 - beatPhase * 2.4), 2);
+      const glow = cue.glow + (cue.beatPulse ? beatFlash * 0.45 : 0);
+
+      // Update positions (simple closing 1v1 choreography)
+      const progress = localTime / DEMO.duration;
+      const sep = 2100 - progress * 750;
+      const t0x = -sep * 0.5;
+      const t1x = sep * 0.5;
+
+      // Smooth cinematic camera easing (slower, gentler damping)
+      let tx = 0;
+      if (cue.mode === "focus_t0") tx = t0x + cue.ox;
+      else if (cue.mode === "focus_t1") tx = t1x + cue.ox;
+      const damp = 1 - Math.exp(-dt * 2.2);
+      cam.x += (tx - cam.x) * damp;
+      cam.zoom += (cue.zoom - cam.zoom) * damp;
+
+      const w = canvas.getBoundingClientRect().width;
+      const h = canvas.getBoundingClientRect().height;
+      ctx.fillStyle = "#05080f";
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle drop flash vignette
+      const dropDist = Math.abs(trackSec - DEMO.dropSec);
+      if (dropDist < 0.35) {
+        const a = (1 - dropDist / 0.35) * 0.14;
+        ctx.fillStyle = `rgba(251,113,133,${a})`;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // Gentle damped sinusoidal shake (instead of harsh random jitter)
+      const shakeAmp = 6.5 * cue.shake * beatFlash;
+      const sx = Math.sin(trackSec * 31) * shakeAmp;
+      const sy = Math.cos(trackSec * 27) * shakeAmp * 0.7;
+
+      ctx.save();
+      ctx.translate(w / 2 + sx, h / 2 + sy);
+      ctx.scale(cam.zoom, cam.zoom);
+      ctx.translate(-cam.x, -cam.y);
+
+      // Subtle tactical grid
+      ctx.strokeStyle = "rgba(30,41,59,0.45)";
+      ctx.lineWidth = 4;
+      for (let gx = -3000; gx <= 3000; gx += 500) {
+        ctx.beginPath(); ctx.moveTo(gx, -2000); ctx.lineTo(gx, 2000); ctx.stroke();
+      }
+      for (let gy = -2000; gy <= 2000; gy += 500) {
+        ctx.beginPath(); ctx.moveTo(-3000, gy); ctx.lineTo(3000, gy); ctx.stroke();
+      }
+
+      // Stylized salvo tracers after 20s
+      if (trackSec >= 20) {
+        const shots = trackSec >= DEMO.dropSec ? 7 : 2;
+        for (let i = 0; i < shots; i++) {
+          const p = ((localTime * (cue.timeScale) * (1.2 + i * 0.13)) % 1);
+          const x0 = t0x + 220 + (t1x - t0x - 440) * p;
+          const y0 = (i - (shots - 1) / 2) * 32;
+          ctx.strokeStyle = `rgba(56,189,248,${0.4 + beatFlash * 0.5})`;
+          ctx.lineWidth = 7;
+          ctx.beginPath(); ctx.moveTo(x0 - 90, y0); ctx.lineTo(x0, y0); ctx.stroke();
+
+          if (trackSec >= DEMO.dropSec) {
+            const x1 = t1x - 220 - (t1x - t0x - 440) * ((p + 0.4) % 1);
+            ctx.strokeStyle = `rgba(251,113,133,${0.4 + beatFlash * 0.5})`;
+            ctx.lineWidth = 9;
+            ctx.beginPath(); ctx.moveTo(x1 + 110, y0 * 0.7); ctx.lineTo(x1, y0 * 0.7); ctx.stroke();
+          }
+        }
+      }
+
+      drawGiant(t0x, 0, 0, "#38bdf8", false, glow);
+      drawGiant(t1x, 0, Math.PI, "#fb7185", true, glow);
+      ctx.restore();
+
+      // HUD
+      clockTxt.textContent = `${trackSec.toFixed(2)}s / ${DEMO.windowEnd.toFixed(2)}s`;
+      cueName.textContent = cue.id;
+      cueStats.textContent = `zoom ${cam.zoom.toFixed(2)} · timeScale ${cue.timeScale.toFixed(2)}x · shake ${cue.shake.toFixed(2)} · glow ${Math.min(1, glow).toFixed(2)}`;
+      cueNote.textContent = cue.note;
+
+      requestAnimationFrame(drawFrame);
+    }
+
+    requestAnimationFrame(drawFrame);
+  </script>
+</body>
+</html>

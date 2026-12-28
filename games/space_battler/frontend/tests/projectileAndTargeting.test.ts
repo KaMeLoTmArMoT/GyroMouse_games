@@ -8,10 +8,16 @@ import { FLEET_PRESETS } from "../src/engine/fleetPresets";
 import { capitalIntent } from "../src/engine/flightControl";
 import { normalizeAngle } from "../src/engine/math2d";
 import { prepareNavigationContext } from "../src/engine/navigationContext";
+import { ProjectileEngine } from "../src/engine/projectileEngine";
 import { SCENARIOS } from "../src/engine/scenarios";
 import { findNavigationTarget } from "../src/engine/shipNavigationSystem";
 import { HULL_PROFILES, projectileMaxHp } from "../src/engine/shipProfiles";
+import { PROJECTILE_SOFT_CAP } from "../src/engine/shipWeaponSystem";
 import { ClientCombatSimulation } from "../src/engine/simulation";
+import {
+  createSimulationSnapshotBuffer,
+  packSimulationSnapshot,
+} from "../src/engine/simulationWorkerProtocol";
 import type { GroupOrder, HullClass, ProjectileState, ShipState, Vector2 } from "../src/types/combat";
 
 
@@ -476,7 +482,7 @@ describe("expanded fleet doctrine", () => {
       0,
       [missile],
     );
-    expect(intent.rangePhase).toBe("approach");
+    expect(intent.rangePhase).toBe("engage");
     expect(intent.evadingOrdnance).toBe(true);
     expect(Math.hypot(...intent.velocity)).toBeCloseTo(owner.maxSpeed);
     expect(
@@ -772,13 +778,14 @@ describe("defensive target priority matrix", () => {
     expect(acquire()?.target).toBe(fighter);
   });
 
-  it("makes rotary prioritize a capital-bound torpedo strictly inside 300u, then ingress, then light missiles", () => {
+  it("makes rotary prioritize a capital-bound torpedo strictly inside defended.size + 300u, then ingress, then light missiles", () => {
     const rotary = defense("rotary");
     const capital = pdShip("battleship");
     rotary.flagshipId = capital.id;
     const fighter = pdShip("strike_craft", 1, [150, 50]);
     fighter.velocity = [-100, 0];
-    const heavy = pdMissile("heavy", [299, 0]);
+    const urgentBoundary = capital.size + 300;
+    const heavy = pdMissile("heavy", [urgentBoundary - 1, 0]);
     const light = pdMissile("light", [100, 0], false);
     const mount = rotary.turrets[0];
     mount.currentTargetId = fighter.id;
@@ -786,7 +793,7 @@ describe("defensive target priority matrix", () => {
     const acquire = () =>
       acquireMountTarget(rotary, mount, fighter, [rotary, capital, fighter], [heavy, light]);
     expect(acquire()?.target).toBe(heavy);
-    heavy.pos = [300, 0];
+    heavy.pos = [urgentBoundary, 0];
     expect(acquire()?.target).toBe(fighter);
     fighter.velocity = [100, 0];
     expect(acquire()?.target).toBe(light);
@@ -1011,5 +1018,172 @@ describe("opportunistic mount side targets", () => {
     );
     expect(turret.sideTargetId).toBe(side.id);
     expect(findNavigationTarget(ship, priorityOrder, [ship, primary, side], primary.id)).toBe(primary);
+  });
+});
+
+describe("missile spatial grid", () => {
+  it("preserves ascending index tie-breaking for rotary PD and catches flak splashes across cell boundaries", () => {
+    const intercepted: string[] = [];
+    const engine = new ProjectileEngine({
+      applyShipDamage: () => {},
+      onMissileIntercept: (projectile) => intercepted.push(projectile.id),
+      onDetonate: () => {},
+      onFlakAudio: () => {},
+    });
+    const makeMissile = (id: string, pos: Vector2): ProjectileState => ({
+      id,
+      weaponType: "missile",
+      weapon: {
+        id: "m",
+        name: "Missile",
+        weaponType: "missile",
+        damage: 10,
+        range: 1000,
+        cooldown: 1,
+        projectileSpeed: 0,
+        projectileHp: 120,
+        hitRadius: 5,
+        shieldMultiplier: 1,
+        armorMultiplier: 1,
+        hullMultiplier: 1,
+        arc: Math.PI,
+      },
+      ownerId: "e1",
+      ownerTeam: 1,
+      targetId: null,
+      pos,
+      velocity: [0, 0],
+      lifetime: 5,
+      hp: 15,
+      maxHp: 120,
+      damage: 10,
+    });
+    const first = makeMissile("m_first", [510, 0]);
+    const second = makeMissile("m_second", [510, 0]);
+    const acrossCell = makeMissile("m_across", [518, 100]);
+    const rotaryPd: ProjectileState = {
+      id: "pd",
+      weaponType: "point_defense",
+      weapon: {
+        id: "pd_w",
+        name: "Rotary PD",
+        weaponType: "point_defense",
+        damage: 5,
+        range: 300,
+        cooldown: 0.1,
+        projectileSpeed: 600,
+        shieldMultiplier: 1,
+        armorMultiplier: 1,
+        hullMultiplier: 1,
+        arc: Math.PI,
+      },
+      ownerId: "b1",
+      ownerTeam: 0,
+      targetId: null,
+      pos: [510, 0],
+      velocity: [0, 0],
+      lifetime: 1,
+      hp: 1,
+      maxHp: 1,
+      damage: 5,
+    };
+    const flakBurst: ProjectileState = {
+      id: "flak",
+      weaponType: "point_defense",
+      weapon: {
+        id: "flak_w",
+        name: "Flak",
+        weaponType: "point_defense",
+        damage: 5,
+        range: 300,
+        cooldown: 0.5,
+        projectileSpeed: 0,
+        shieldMultiplier: 1,
+        armorMultiplier: 1,
+        hullMultiplier: 1,
+        arc: Math.PI,
+        flak: { triggerRadius: 15, blastRadius: 30, missileDamage: 20 },
+      },
+      ownerId: "b2",
+      ownerTeam: 0,
+      targetId: null,
+      pos: [508, 100],
+      velocity: [0, 0],
+      lifetime: 0.01,
+      hp: 1,
+      maxHp: 1,
+      damage: 5,
+    };
+    engine.projectiles = [first, second, acrossCell, rotaryPd, flakBurst];
+    engine.updateProjectiles(1 / 60, [], new Map());
+    expect(intercepted).toEqual(["m_first", "m_across"]);
+    expect(second.hp).toBe(15);
+  });
+});
+
+describe("projectile soft cap", () => {
+  it("recycles oldest non-missile projectile at PROJECTILE_SOFT_CAP and never overflows snapshot pack", () => {
+    const sim = new ClientCombatSimulation("empty_void");
+    const attacker = buildFleetFromSlots([{ id: "atk", hullClass: "corvette", groupId: 1 }], 0, 0, 0)[0];
+    attacker.id = "atk";
+    attacker.pos = [0, 0];
+    attacker.heading = 0;
+    const target = buildFleetFromSlots([{ id: "tgt", hullClass: "cruiser", groupId: 1 }], 1, 0, 0)[0];
+    target.id = "tgt";
+    target.pos = [400, 0];
+    target.turrets = [];
+    sim.addShip(attacker);
+    sim.addShip(target);
+
+    const turret = attacker.turrets.find((t) => t.weapon.projectileSpeed > 0);
+    if (!turret) throw new Error("Expected a projectile turret on corvette");
+    turret.offset = [0, 0];
+    turret.baseArc = [-Math.PI, Math.PI];
+    turret.currentLocalAngle = 0;
+    turret.cooldownTimer = 0;
+
+    // Seed PROJECTILE_SOFT_CAP projectiles: oldest is a missile, second-oldest is a plasma bolt.
+    const missileSeed: ProjectileState = {
+      id: "seed_missile_0",
+      weaponType: "missile",
+      weapon: { ...turret.weapon, weaponType: "missile" },
+      damage: 10,
+      ownerId: attacker.id,
+      ownerTeam: 0,
+      pos: [100, 100],
+      velocity: [10, 0],
+      lifetime: 5,
+      targetId: target.id,
+      hp: 25,
+      maxHp: 25,
+    };
+    sim.projectiles.push(missileSeed);
+    for (let i = 1; i < PROJECTILE_SOFT_CAP; i++) {
+      sim.projectiles.push({
+        id: `seed_bolt_${i}`,
+        weaponType: "plasma",
+        weapon: turret.weapon,
+        damage: 5,
+        ownerId: attacker.id,
+        ownerTeam: 0,
+        pos: [100, 200],
+        velocity: [10, 0],
+        lifetime: 5,
+        targetId: target.id,
+        hp: 1,
+        maxHp: 1,
+      });
+    }
+    expect(sim.projectiles).toHaveLength(PROJECTILE_SOFT_CAP);
+
+    // Firing one more should recycle seed_bolt_1 (oldest non-missile), preserving seed_missile_0.
+    sim.update(1 / 60);
+    expect(sim.projectiles.length).toBeLessThanOrEqual(PROJECTILE_SOFT_CAP);
+    expect(sim.projectiles.some((p) => p.id === "seed_missile_0")).toBe(true);
+    expect(sim.projectiles.some((p) => p.id === "seed_bolt_1")).toBe(false);
+
+    // Snapshot packing must never throw RangeError.
+    const buffer = createSimulationSnapshotBuffer();
+    expect(() => packSimulationSnapshot(sim, buffer)).not.toThrow();
   });
 });

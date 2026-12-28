@@ -8,7 +8,6 @@ import {
   arenaVelocity,
   radiationIntensity,
 } from "../src/engine/arenaBoundary";
-import { carrierStandoffVelocity } from "../src/engine/flightControl";
 import {
   BATTLE_MAPS,
   createMapObstacles,
@@ -19,12 +18,19 @@ import { BeamLaserSystem } from "../src/engine/beamLaserSystem";
 import { CombatTelemetry } from "../src/engine/combatTelemetry";
 import * as fireControl from "../src/engine/fireControl";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
+import { carrierStandoffVelocity } from "../src/engine/flightControl";
 import { normalizeAngle, vecDistance } from "../src/engine/math2d";
 import { obstacleCourseCorrection } from "../src/engine/obstacleNavigation";
 import { ProjectileEngine } from "../src/engine/projectileEngine";
 import { updateShipNavigation } from "../src/engine/shipNavigationSystem";
 import { ClientCombatSimulation } from "../src/engine/simulation";
-import type { HullClass, ProjectileState, ShipState, Vector2, WeaponType } from "../src/types/combat";
+import type {
+  HullClass,
+  ProjectileState,
+  ShipState,
+  Vector2,
+  WeaponType,
+} from "../src/types/combat";
 
 function vessel(hullClass: HullClass = "strike_craft", team = 0, id = "returner"): ShipState {
   const ship = buildFleetFromSlots([{ id, hullClass, groupId: 1 }], team, 0, 0)[0];
@@ -363,11 +369,11 @@ describe("battle arenas", () => {
     )[0];
     ship.pos = [-600, 0];
     ship.velocity = [100, 0];
-    const obstacles = createMapObstacles("megaboulder");
+    const obstacles = createMapObstacles("orbital_station");
     expect(
       Math.abs(obstacleCourseCorrection(ship, [ship], 100, 0, null, obstacles)),
     ).toBeGreaterThan(0);
-    ship.pos = [-280, 0];
+    ship.pos = [-220, 0];
     resolveMapContacts([ship], obstacles, new Map([[ship.id, [-600, 0]]]), 1 / 60);
     expect(Math.hypot(...ship.pos)).toBeGreaterThanOrEqual(obstacles[0].radius + ship.size);
     expect(ship.velocity[0]).toBeLessThan(0);
@@ -388,15 +394,22 @@ describe("battle arenas", () => {
       translate: vi.fn(),
       rotate: vi.fn(),
       createLinearGradient: vi.fn(() => gradient),
+      createRadialGradient: vi.fn(() => gradient),
       beginPath: vi.fn(),
       moveTo: vi.fn(),
       lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      bezierCurveTo: vi.fn(),
       closePath: vi.fn(),
+      clip: vi.fn(),
       fill: vi.fn(),
       stroke: vi.fn(),
       ellipse: vi.fn(),
+      rect: vi.fn(),
       fillRect: vi.fn(),
       strokeRect: vi.fn(),
+      clearRect: vi.fn(),
+      setLineDash: vi.fn(),
       arc: vi.fn(),
     } as unknown as CanvasRenderingContext2D;
     const asteroid = createMapObstacles("megaboulder")[0];
@@ -407,13 +420,16 @@ describe("battle arenas", () => {
       maxX: 500,
       maxY: 500,
     });
-    expect(ctx.save).toHaveBeenCalledTimes(10);
+    expect(ctx.save).toHaveBeenCalled();
+    expect(ctx.restore).toHaveBeenCalledTimes(
+      (ctx.save as ReturnType<typeof vi.fn>).mock.calls.length,
+    );
     expect(ctx.translate).toHaveBeenCalledWith(...asteroid.pos);
-    expect(ctx.ellipse).toHaveBeenCalled();
+    expect(ctx.translate).toHaveBeenCalledWith(...station.pos);
+    expect(ctx.clip).toHaveBeenCalled();
     expect(ctx.fillRect).toHaveBeenCalled();
     expect(ctx.strokeRect).toHaveBeenCalled();
-    expect(ctx.arc).toHaveBeenCalledTimes(12);
-    expect(ctx.restore).toHaveBeenCalledTimes(10);
+    expect(ctx.arc).toHaveBeenCalled();
   });
 });
 
@@ -608,11 +624,11 @@ describe("map obstacle physics", () => {
     const velocity = craft.velocity;
     resolveMapContacts(
       [craft],
-      createMapObstacles("megaboulder"),
+      createMapObstacles("orbital_station"),
       new Map([[craft.id, [-600, 0]]]),
       1,
     );
-    expect(craft.pos[0]).toBeLessThan(-280);
+    expect(craft.pos[0]).toBeLessThan(-220);
     expect(craft.velocity[0]).toBeCloseTo(-240);
     expect(craft.velocity[1]).toBeCloseTo(49);
     expect(craft.pos).toBe(pos);

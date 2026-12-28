@@ -10,20 +10,38 @@ export function isActiveWreck(ship: ShipState): boolean {
   return Boolean(ship.isAlive && ship.isDebris);
 }
 
+const EMPTY_FLAK: ShipState[] = [];
+
 export function hostileFlakThreats(ship: ShipState, ships: ShipState[]): ShipState[] {
-  const threats: ShipState[] = [];
+  let threats: ShipState[] | undefined;
   const context = navigationContext(ships);
-  const corvettes = context ? context.corvettes : ships;
-  for (const enemy of corvettes) {
+  const corvettes = context
+    ? !context.hasExtraTeamCorvettes && (ship.team === 0 || ship.team === 1)
+      ? context.corvettesByTeam[ship.team === 0 ? 1 : 0]
+      : context.corvettes
+    : ships;
+  const sx = ship.pos[0];
+  const sy = ship.pos[1];
+  for (let i = 0; i < corvettes.length; i++) {
+    const enemy = corvettes[i];
     if (enemy.hullClass !== "corvette" || !isCombatAlive(enemy) || enemy.team === ship.team)
       continue;
-    const radius = flakThreatRadius(enemy);
-    if (radius <= 0) continue;
-    const dx = enemy.pos[0] - ship.pos[0];
-    const dy = enemy.pos[1] - ship.pos[1];
-    if (dx * dx + dy * dy <= radius * radius) threats.push(enemy);
+    let radiusSq: number;
+    if (context) {
+      radiusSq = context.flakRadiusSq.get(enemy) ?? 0;
+    } else {
+      const radius = flakThreatRadius(enemy);
+      radiusSq = radius > 0 ? radius * radius : 0;
+    }
+    if (radiusSq <= 0) continue;
+    const dx = enemy.pos[0] - sx;
+    const dy = enemy.pos[1] - sy;
+    if (dx * dx + dy * dy <= radiusSq) {
+      if (!threats) threats = [];
+      threats.push(enemy);
+    }
   }
-  return threats;
+  return threats ?? EMPTY_FLAK;
 }
 
 /** Only committed, healthy attackers lend courage; recovery craft do not count. */

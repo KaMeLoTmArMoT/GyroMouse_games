@@ -36,6 +36,10 @@ export interface HullProfile {
   armorMax: number;
   armorRating: number;
   hullMax: number;
+  maxLateralG?: number;
+  armorSectorCount?: 1 | 8;
+  noseThreshold?: number;
+  sternThreshold?: number;
   turrets: TurretMountTemplate[];
 }
 

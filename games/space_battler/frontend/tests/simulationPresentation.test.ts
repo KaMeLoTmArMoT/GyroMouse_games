@@ -342,6 +342,7 @@ describe("dual-mode simulation presenter", () => {
 
   it("cancels queued playback on pause and allows manual stepping before resuming", async () => {
     vi.useFakeTimers();
+    vi.stubGlobal("MessageChannel", undefined);
     vi.stubGlobal("Worker", PresentationWorker);
     const client = new SimulationWorkerClient(config);
     await client.ready;
@@ -375,6 +376,7 @@ describe("dual-mode simulation presenter", () => {
 
   it("discards a fast playback backlog when switching to a slower speed", async () => {
     vi.useFakeTimers();
+    vi.stubGlobal("MessageChannel", undefined);
     vi.stubGlobal("Worker", PresentationWorker);
     const client = new SimulationWorkerClient(config);
     await client.ready;

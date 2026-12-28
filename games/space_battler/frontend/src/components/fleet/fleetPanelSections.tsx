@@ -1,17 +1,13 @@
-import { ChevronDown, ChevronUp, Plus, Swords, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Shield, Swords, Trash2 } from "lucide-react";
 import type React from "react";
 import { BATTLE_MAPS, type BattleMapId } from "../../engine/battleMaps";
 import { type FleetSlot, fleetSlotCost } from "../../engine/fleetBuilder";
-import { FLEET_PRESETS } from "../../engine/fleetPresets";
-import { SCENARIOS } from "../../engine/scenarios";
+import { REWORK_PRESETS } from "../../engine/reworkPresets";
 import { HULL_PROFILES } from "../../engine/shipProfiles";
 import type { HullClass } from "../../types/combat";
 import { ShipPreview } from "../FleetPreviews";
-import {
-  calculateMaxAffordable,
-  GROUP_THEMES,
-  HULL_SPECS,
-} from "./fleetBuilderHelpers";
+import { calculateMaxAffordable, GROUP_THEMES, HULL_SPECS } from "./fleetBuilderHelpers";
+import { ReworkPresetDropdown } from "./ReworkPresetDropdown";
 import { RosterCountInput } from "./RosterCountInput";
 import { ShipSilhouette } from "./ShipSilhouette";
 
@@ -76,13 +72,20 @@ export function renderHullCatalogCard({
           title={`${spec.desc} Size: ${HULL_PROFILES[hull].size}u`}
           className={`w-24 sm:w-28 self-stretch rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0 cursor-pointer ${redTeam ? "text-red-400" : "text-cyan-400"}`}
         >
-          <ShipSilhouette hullClass={hull} team={previewTeam} className="w-16 h-16 sm:w-20 sm:h-20" />
+          <ShipSilhouette
+            hullClass={hull}
+            team={previewTeam}
+            className="w-16 h-16 sm:w-20 sm:h-20"
+          />
         </button>
 
         <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="font-semibold text-sm text-zinc-100 select-all truncate" title={spec.name}>
+              <div
+                className="font-semibold text-sm text-zinc-100 select-all truncate"
+                title={spec.name}
+              >
                 {spec.name}
               </div>
               <span
@@ -458,6 +461,130 @@ export function renderCarrierConfig({
   );
 }
 
+const REWORK_SHIP_SUMMARIES = [
+  {
+    name: "Commonwealth Broadside Giant",
+    team: "Blue · Obereg Hull",
+    accent: "text-cyan-300 border-cyan-500/30 bg-cyan-950/20",
+    badge: "text-cyan-400",
+    role: "Broadside Capital",
+    desc: "32 heavy railguns (16 port / 16 stbd) + 32 perimeter flak PD turrets. 8-sector directional armor.",
+    shield: "24,000",
+    armor: "48,000",
+    hull: "64,000",
+    speed: "42 u/s",
+    turrets: "64",
+    size: "400u",
+  },
+  {
+    name: "Alien Monolith Nose Sniper",
+    team: "Red · Monolith Hull",
+    accent: "text-red-300 border-red-900/50 bg-red-950/20",
+    badge: "text-red-400",
+    role: "Spinal Sniper Capital",
+    desc: "8 bow spinal lance lasers + 16 secondary plasma batteries + 24 laser PD. Reinforced nose armor (37.5%).",
+    shield: "26,000",
+    armor: "48,000",
+    hull: "58,000",
+    speed: "24 u/s",
+    turrets: "48",
+    size: "400u",
+  },
+  {
+    name: "Mosquito Interceptor / Drone",
+    team: "Swarm Craft",
+    accent: "text-amber-300 border-zinc-800 bg-zinc-900/60",
+    badge: "text-amber-400",
+    role: "Swarm Striker",
+    desc: "High-speed needle fighter armed with a light pulse blaster. Piloted (lateral G limit) or drone variants.",
+    shield: "30",
+    armor: "20",
+    hull: "35",
+    speed: "420 u/s",
+    turrets: "1",
+    size: "5u",
+  },
+  {
+    name: "Torpedo Bomber",
+    team: "Strike Craft",
+    accent: "text-orange-300 border-zinc-800 bg-zinc-900/60",
+    badge: "text-orange-400",
+    role: "Anti-Capital Strike",
+    desc: "Twin-pod strike craft firing heavy siege torpedoes (850 dmg, 2600u range, 260 HP warhead).",
+    shield: "55",
+    armor: "45",
+    hull: "75",
+    speed: "290 u/s",
+    turrets: "1",
+    size: "11u",
+  },
+] as const;
+
+export function renderReworkShipsSummary() {
+  return (
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col items-center justify-center overflow-y-auto px-2 py-4">
+      <div className="w-full max-w-4xl space-y-4">
+        <div className="flex items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+          <div className="space-y-0.5">
+            <h2 className="text-lg font-semibold tracking-wide flex items-center gap-2 text-zinc-100">
+              <Shield className="w-5 h-5 text-cyan-400" /> Phase 1 Rework Ships
+            </h2>
+            <p className="text-xs text-zinc-400">
+              Legacy hull classes are hidden during Phase 1 testing. Pick a preset matchup below to
+              launch.
+            </p>
+          </div>
+          <span className="text-[11px] font-mono uppercase tracking-wider px-2 py-1 rounded-md border border-cyan-500/30 bg-cyan-950/30 text-cyan-300 shrink-0">
+            4 Active Archetypes
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {REWORK_SHIP_SUMMARIES.map((ship) => (
+            <div
+              key={ship.name}
+              className={`p-3.5 rounded-xl border ${ship.accent} flex flex-col gap-2.5`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-semibold text-sm text-zinc-100">{ship.name}</div>
+                  <div className={`text-[11px] font-mono uppercase ${ship.badge}`}>
+                    {ship.role} · {ship.team}
+                  </div>
+                </div>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-zinc-800 bg-zinc-950/70 text-zinc-400 shrink-0">
+                  {ship.size} · {ship.turrets} {ship.turrets === "1" ? "mount" : "mounts"}
+                </span>
+              </div>
+
+              <p className="text-xs text-zinc-400 leading-relaxed">{ship.desc}</p>
+
+              <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-zinc-800/80 text-[10px] font-mono">
+                <div className="bg-zinc-950/60 px-2 py-1 rounded border border-zinc-800/60 text-center">
+                  <span className="text-zinc-500 block">SHIELD</span>
+                  <span className="text-cyan-400 font-semibold">{ship.shield}</span>
+                </div>
+                <div className="bg-zinc-950/60 px-2 py-1 rounded border border-zinc-800/60 text-center">
+                  <span className="text-zinc-500 block">ARMOR</span>
+                  <span className="text-amber-400 font-semibold">{ship.armor}</span>
+                </div>
+                <div className="bg-zinc-950/60 px-2 py-1 rounded border border-zinc-800/60 text-center">
+                  <span className="text-zinc-500 block">HULL</span>
+                  <span className="text-emerald-400 font-semibold">{ship.hull}</span>
+                </div>
+                <div className="bg-zinc-950/60 px-2 py-1 rounded border border-zinc-800/60 text-center">
+                  <span className="text-zinc-500 block">SPEED</span>
+                  <span className="text-zinc-200 font-semibold">{ship.speed}</span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function renderFleetBuilderFooter({
   activeTeam,
   blueSlotsCount,
@@ -481,43 +608,18 @@ export function renderFleetBuilderFooter({
   onSelectMap: (map: BattleMapId) => void;
   onStartBattle: () => void;
 }) {
-  const selectedScenario = SCENARIOS.find((s) => `scenario:${s.id}` === enemyPresetId);
-  const selectedPreset = FLEET_PRESETS.find((p) => p.id === enemyPresetId);
-  const canStart = blueSlotsCount > 0 && redSlotsCount > 0 && !isOverBudget;
+  const selectedRework = REWORK_PRESETS.find((id) => `rework:${id}` === enemyPresetId);
+  const activeMapLabel = BATTLE_MAPS.find((map) => map.id === selectedMap)?.label ?? "Empty Void";
+  const canStart =
+    Boolean(selectedRework) || (blueSlotsCount > 0 && redSlotsCount > 0 && !isOverBudget);
 
   return (
     <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 shrink-0 select-text">
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
-        <label className="block min-w-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Opposing Fleet Presets
-          <select
-            value={selectedPreset ? enemyPresetId : "custom"}
-            onChange={(e) => onSelectEnemyPreset(e.target.value)}
-            className="mt-1 w-full min-w-0 max-w-full bg-zinc-950 border border-zinc-800 rounded-lg p-1.5 text-xs text-zinc-200 font-mono focus:border-cyan-500 focus:outline-none"
-          >
-            <option value="custom">{selectedScenario ? "Select a preset" : "Custom Fleet"}</option>
-            {FLEET_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.budget} CR)
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block min-w-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Tactical Scenarios
-          <select
-            value={selectedScenario ? enemyPresetId : "custom"}
-            onChange={(e) => onSelectEnemyPreset(e.target.value)}
-            className="mt-1 w-full min-w-0 max-w-full bg-zinc-950 border border-zinc-800 rounded-lg p-1.5 text-xs text-zinc-200 font-mono focus:border-cyan-500 focus:outline-none"
-          >
-            <option value="custom">{selectedPreset ? "Select a scenario" : "Custom Fleet"}</option>
-            {SCENARIOS.map((scenario) => (
-              <option key={scenario.id} value={`scenario:${scenario.id}`}>
-                {scenario.label.replace(/\bSC\b/g, "Fighters")}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
+        <ReworkPresetDropdown
+          value={selectedRework ? enemyPresetId : `rework:${REWORK_PRESETS[0]}`}
+          onChange={onSelectEnemyPreset}
+        />
         <label className="block min-w-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           Battle Arena
           <select
@@ -554,10 +656,9 @@ export function renderFleetBuilderFooter({
         </button>
       </div>
       <p className="text-[11px] text-zinc-500 italic mt-1 select-text">
-        {selectedPreset?.description ??
-          (selectedScenario
-            ? "Loads the suggested Blue and Red fleets for this matchup."
-            : "Edit either fleet in the hangar to build your own matchup.")}
+        {selectedRework
+          ? `Loads the selected Rework Phase 1 matchup on ${activeMapLabel}.`
+          : "Edit either fleet in the hangar to build your own matchup."}
       </p>
     </div>
   );

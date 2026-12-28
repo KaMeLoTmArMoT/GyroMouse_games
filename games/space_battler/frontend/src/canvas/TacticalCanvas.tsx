@@ -7,6 +7,7 @@ import type { ClientCombatSimulation } from "../engine/simulation";
 import type { SimulationWorkerClient } from "../engine/simulationWorkerClient";
 import type { IntelView } from "../types/combat";
 import { VisualEffectsManager } from "./effects";
+import type { RangeLegendKey } from "./shipRenderer";
 import { SimulationPresenter } from "./simulationPresenter";
 import {
   clampCameraPitch,
@@ -29,6 +30,15 @@ import {
 import { dispatchWorkerPresentationEvents } from "./workerPresentationEvents";
 
 export { clampCameraPitch, pitchVerticalScale, screenToWorldPoint };
+
+const RANGE_LEGEND_ITEMS: ReadonlyArray<{ key: RangeLegendKey; label: string; color: string }> = [
+  { key: "pd", label: "PD", color: "#f59e0b" },
+  { key: "rail", label: "Rail", color: "#38bdf8" },
+  { key: "beam", label: "Beam", color: "#e879f9" },
+  { key: "plasma", label: "Plasma", color: "#34d399" },
+  { key: "torp", label: "Torp", color: "#fb7185" },
+  { key: "shield", label: "Shield", color: "#67e8f9" },
+];
 
 interface TacticalCanvasProps {
   sim: ClientCombatSimulation;
@@ -65,6 +75,8 @@ export function TacticalCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapDraggingRef = useRef(false);
+  const [hoveredLegendKey, setHoveredLegendKey] = useState<RangeLegendKey | null>(null);
+  const hoveredLegendKeyRef = useRef<RangeLegendKey | null>(null);
   const intelViewRef = useRef(intelView);
   const fogOfWarRef = useRef(fogOfWarEnabled);
   const selectedShipIdRef = useRef(selectedShipId);
@@ -144,7 +156,7 @@ export function TacticalCanvas({
 
     let animId: number;
     let lastTime: number | null = null;
-    let skipPerfFrames = 0;
+    let skipPerfFrames = 6;
     let focused = document.hasFocus();
     const handleBlur = () => {
       focused = false;
@@ -282,6 +294,7 @@ export function TacticalCanvas({
           selectedProjectileId,
           intelView,
           fogOfWarEnabled,
+          hoveredLegendKeyRef.current,
         );
         const minimapCanvas = minimapCanvasRef.current;
         if (minimapCanvas) {
@@ -522,6 +535,47 @@ export function TacticalCanvas({
         onDoubleClick={(e) => e.stopPropagation()}
         className="absolute bottom-3 left-3 w-[176px] h-[176px] rounded-lg border border-zinc-800/90 bg-zinc-950/85 backdrop-blur-sm shadow-lg touch-none cursor-crosshair"
       />
+      <div
+        aria-label="Weapon range legend"
+        onMouseDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onMouseLeave={() => {
+          hoveredLegendKeyRef.current = null;
+          setHoveredLegendKey(null);
+        }}
+        className="absolute bottom-3 right-3 flex flex-col gap-1 rounded-lg border border-zinc-800/90 bg-zinc-950/85 backdrop-blur-sm shadow-lg px-2 py-2 text-[15px] leading-tight font-mono text-zinc-300 pointer-events-auto"
+      >
+        {RANGE_LEGEND_ITEMS.map((item) => {
+          const isHovered = hoveredLegendKey === item.key;
+          const isDimmed = hoveredLegendKey !== null && !isHovered;
+          return (
+            <span
+              key={item.key}
+              onMouseEnter={() => {
+                hoveredLegendKeyRef.current = item.key;
+                setHoveredLegendKey(item.key);
+              }}
+              onMouseLeave={() => {
+                hoveredLegendKeyRef.current = null;
+                setHoveredLegendKey(null);
+              }}
+              className={`inline-flex items-center gap-2 whitespace-nowrap cursor-pointer rounded px-1.5 py-0.5 transition-colors ${
+                isHovered
+                  ? "bg-zinc-800/85 text-white"
+                  : isDimmed
+                    ? "opacity-50"
+                    : "hover:bg-zinc-800/60"
+              }`}
+            >
+              <span
+                className="h-2.5 w-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: item.color }}
+              />
+              {item.label}
+            </span>
+          );
+        })}
+      </div>
       {pitchDeg < 89.5 && (
         <button
           type="button"

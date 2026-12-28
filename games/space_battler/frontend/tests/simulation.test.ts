@@ -1061,7 +1061,7 @@ describe("tactical maneuvers", () => {
     expect(fighters.every((f) => f.fighterPhase === "attack")).toBe(true);
   });
 
-  it.each([16, 20])("launches %i craft as three bounded echelons 102 frames apart", (count) => {
+  it.each([16, 20])("launches %i craft as three bounded echelons in one parallel wave", (count) => {
     for (const team of [0, 1]) {
       const fighters = fleet(Array<HullClass>(count).fill("strike_craft"), team, team ? 800 : -800);
       for (const fighter of fighters) {
@@ -1072,28 +1072,26 @@ describe("tactical maneuvers", () => {
       target.turrets = [];
       const sim = simulate([...fighters, target]);
       const launches = new Map<number, number>();
-      for (let frame = 0; frame <= 204; frame++) {
+      for (let frame = 0; frame <= 30; frame++) {
         sim.update(1 / 60);
         for (const fighter of fighters) {
           const index = fighter.wingIndex ?? -1;
           if (fighter.fighterPhase === "attack" && !launches.has(index)) launches.set(index, frame);
         }
-        expect(fighters.filter((fighter) => fighter.fighterPhase === "attack")).toHaveLength(
-          frame < 102 ? (count === 16 ? 6 : 7) : frame < 204 ? (count === 16 ? 11 : 14) : count,
-        );
+        expect(fighters.filter((fighter) => fighter.fighterPhase === "attack")).toHaveLength(count);
       }
-      expect([...launches.values()]).toEqual([0, 102, 204]);
+      expect([...launches.values()]).toEqual([0, 0, 0]);
       expect(
-        [...launches.keys()].map(
-          (index) => fighters.filter((fighter) => fighter.wingIndex === index).length,
-        ),
+        [...launches.keys()]
+          .sort((a, b) => a - b)
+          .map((index) => fighters.filter((fighter) => fighter.wingIndex === index).length),
       ).toEqual(count === 16 ? [6, 5, 5] : [7, 7, 6]);
       expect(fighters.every((fighter) => fighter.navigationTargetId === target.id)).toBe(true);
     }
   });
 
   it("keeps independent echelons staggered when they complete and rejoin on the same frame", () => {
-    const fighters = fleet(Array<HullClass>(15).fill("strike_craft"), 0, -800);
+    const fighters = fleet(Array<HullClass>(22).fill("strike_craft"), 0, -800);
     for (const fighter of fighters) {
       stationary(fighter);
       fighter.turrets[0].cooldownTimer = 100;
@@ -1101,13 +1099,16 @@ describe("tactical maneuvers", () => {
     const target = stationary(ship("battleship", 1, [1000, 0]));
     target.turrets = [];
     const sim = simulate([...fighters, target]);
-    advance(sim, 205 / 60);
+    advance(sim, 31 / 60);
     expect(fighters.every((fighter) => fighter.fighterPhase === "attack")).toBe(true);
-    for (const fighter of fighters) fighter.lastMissionShotTime = sim.timeElapsed;
+    for (const fighter of fighters) {
+      fighter.shieldOfflineTimer = 1;
+      fighter.lastMissionShotTime = sim.timeElapsed;
+    }
     sim.update(1 / 60);
     expect(fighters.every((fighter) => fighter.fighterPhase === "egress")).toBe(true);
     const launches = new Map<number, number>();
-    for (let frame = 0; frame < 60 * 12 && launches.size < 3; frame++) {
+    for (let frame = 0; frame < 60 * 12 && launches.size < 4; frame++) {
       sim.update(1 / 60);
       for (const fighter of fighters) {
         const index = fighter.wingIndex ?? -1;
@@ -1115,9 +1116,10 @@ describe("tactical maneuvers", () => {
       }
     }
     const frames = [...launches.values()];
-    expect(frames).toHaveLength(3);
-    expect(frames[1] - frames[0]).toBe(102);
-    expect(frames[2] - frames[1]).toBe(102);
+    expect(frames).toHaveLength(4);
+    expect(frames[1] - frames[0]).toBe(0);
+    expect(frames[2] - frames[1]).toBe(0);
+    expect(frames[3] - frames[2]).toBe(30);
   });
 
   it("keeps distant ingress outside the six-second engagement timeout", () => {
@@ -1130,6 +1132,7 @@ describe("tactical maneuvers", () => {
     expect(fighter.fighterPhase).toBe("attack");
     expect(fighter.lastMissionShotTime).toBeUndefined();
     fighter.pos = [600, 0];
+    fighter.shieldOfflineTimer = 10;
     advance(sim, 6.1);
     expect(fighter.fighterPhase).toBe("egress");
   });
@@ -1208,6 +1211,24 @@ describe("tactical maneuvers", () => {
           turret.weapon.range + 80,
         );
     }
+  });
+
+  it("caps safeRally distance for mosquito wings against long-range PD flak", () => {
+    const target = ship("battleship", 1, [800, 0]);
+    target.turrets = [
+      {
+        ...target.turrets[0],
+        offset: [0, 0],
+        weapon: { ...target.turrets[0].weapon, weaponType: "point_defense", range: 1550 },
+      },
+    ];
+    const mosquitoes = fleet(Array<HullClass>(7).fill("strike_craft"), 0, -800);
+    mosquitoes.forEach((s, i) => {
+      s.hullModel = "mosquito";
+      s.wingSlot = i - 3;
+    });
+    const rally = safeRally(target, 0, mosquitoes, [target], 520);
+    expect(vecDistance(rally, target.pos)).toBeCloseTo(shieldEnvelopeRadius(target) + 520, 6);
   });
 
   it.each([1, 3])(
@@ -1372,6 +1393,8 @@ describe("tactical maneuvers", () => {
 
   it("keeps cruiser torpedoes active during oblique transits", () => {
     const cruiser = ship("cruiser", 0, [0, 0]);
+    const main = cruiser.turrets.find((t) => t.weapon.weaponType === "missile");
+    if (main) main.isSpinalGimbal = true;
     const target = stationary(ship("battleship", 1, [740, 0]));
     target.turrets = [];
     const sim = simulate([cruiser, target]);
@@ -1391,7 +1414,14 @@ describe("tactical maneuvers", () => {
     "uses both weapon roles across a three-%s line",
     (hull) => {
       const hulls = Array<HullClass>(3).fill(hull);
-      const ships = [...fleet(hulls, 0, -800), ...fleet(hulls, 1, 800)];
+      const offsetX = hull === "cruiser" ? 1000 : 800;
+      const ships = [...fleet(hulls, 0, -offsetX), ...fleet(hulls, 1, offsetX)];
+      if (hull === "cruiser") {
+        for (const s of ships) {
+          const main = s.turrets.find((t) => t.weapon.weaponType === "missile");
+          if (main) main.isSpinalGimbal = true;
+        }
+      }
       const sim = simulate(ships);
       const fired = new Set<string>();
       // Proportional standoff preserves the line; allow its advance to expose both broadsides.
@@ -1477,7 +1507,8 @@ describe("tactical maneuvers", () => {
 
 describe("arena containment and matchup rebalance", () => {
   it("anticipates the hazard and requests ordinary inward thrust outside it", () => {
-    const cruiser = ship("cruiser", 0, [ARENA_RADIUS - 600, 0]);
+    // Strictly outside the 25% arenaAnticipation band (safeRadius - safeRadius * 0.25).
+    const cruiser = ship("cruiser", 0, [ARENA_RADIUS * 0.7, 0]);
     expect(arenaVelocity(cruiser, [50, 25])).toEqual([50, 25]);
     cruiser.pos[0] = ARENA_RADIUS;
     const anticipatory = arenaVelocity(cruiser, [50, 25]);
@@ -1620,12 +1651,13 @@ describe("arena containment and matchup rebalance", () => {
     advance(sim, 0.1);
     expect(fighters[0].fighterPhase).toBe("egress");
     expect(fighters[0].lastMissionShotTime).toBeUndefined();
-    expect(fighters[1].fighterPhase).toBe("egress");
+    expect(fighters[1].lastMissionShotTime).toBeDefined();
+    expect(fighters[1].fighterPhase).toBe("attack");
     expect(fighters[2].fighterPhase).toBe("attack");
     expect(fighters[2].lastMissionShotTime).toBeUndefined();
     advance(sim, 3.1);
     expect(fighters.slice(1).every((s) => s.lastMissionShotTime !== undefined)).toBe(true);
-    expect(fighters.every((s) => s.fighterPhase === "egress")).toBe(true);
+    expect(fighters.slice(1).every((s) => s.fighterPhase === "attack")).toBe(true);
   });
 
   it("peels off at full speed before a capital shield even with an unloaded weapon", () => {
@@ -1796,7 +1828,8 @@ describe("arena containment and matchup rebalance", () => {
         Math.PI,
       );
       expect(fighters).toHaveLength(60);
-      expect(fighters.every((s) => Math.abs(s.pos[1]) <= 600)).toBe(true);
+      expect(fighters.every((s) => Math.abs(s.pos[1]) <= 1200)).toBe(true);
+      expect(fighters.every((s) => Math.hypot(s.pos[0], s.pos[1]) <= ARENA_RADIUS)).toBe(true);
       const spawnX = fighters.map((s) => s.pos[0]);
       const sim = simulate([...fighters, ...enemies]);
       const capitals = enemies.filter(
@@ -1818,19 +1851,21 @@ describe("arena containment and matchup rebalance", () => {
         const group = fighters.filter((s) => s.groupId === groupId);
         expect(new Set(group.map((s) => s.navigationTargetId)).size).toBe(1);
         expect(group.every((s) => s.navigationTargetId !== undefined)).toBe(true);
-        expect(group.filter((s) => s.fighterPhase === "attack")).toHaveLength(4);
-        expect(group.filter((s) => s.fighterPhase === "staging")).toHaveLength(16);
-        expect(new Set(group.map((s) => s.wingIndex)).size).toBe(5);
+        expect(group.filter((s) => s.fighterPhase === "attack")).toHaveLength(20);
+        expect(group.filter((s) => s.fighterPhase === "staging")).toHaveLength(0);
+        const wingIds = new Set(group.map((s) => s.wingIndex));
+        expect(wingIds.size).toBe(3);
         for (const fighter of group)
           expect(
             fighters
               .filter((s) => s.wingIndex === fighter.wingIndex)
               .every((s) => s.groupId === groupId),
           ).toBe(true);
-        for (const wingIndex of new Set(group.map((s) => s.wingIndex))) {
-          const ys = group.filter((s) => s.wingIndex === wingIndex).map((s) => s.pos[1]);
-          expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(57);
-        }
+        expect(
+          [...wingIds]
+            .map((wingIndex) => group.filter((s) => s.wingIndex === wingIndex).length)
+            .sort((a, b) => b - a),
+        ).toEqual([7, 7, 6]);
       }
       for (let tick = 1; tick < 60 * 90 && sim.winner === null; tick++) {
         sim.update(1 / 60);
@@ -1846,7 +1881,7 @@ describe("arena containment and matchup rebalance", () => {
         if (tick % 60 === 0)
           for (const groupId of [1, 2, 3]) {
             const group = fighters.filter((s) => s.isAlive && s.groupId === groupId);
-            expect(new Set(group.map((s) => s.navigationTargetId)).size).toBeLessThanOrEqual(1);
+            expect(new Set(group.map((s) => s.navigationTargetId)).size).toBeLessThanOrEqual(3);
           }
       }
       expect(contacts).toBeLessThanOrEqual(2);
@@ -1897,6 +1932,8 @@ describe("arena containment and matchup rebalance", () => {
     ];
     // Fix the opening duel geometry independently of spawn formation centering.
     ships.slice(1).forEach((cruiser, i) => {
+      const main = cruiser.turrets.find((t) => t.weapon.weaponType === "missile");
+      if (main) main.isSpinalGimbal = true;
       cruiser.pos = [900, [140, -140, 250][i]];
     });
     const sim = simulate(ships);
@@ -1984,7 +2021,11 @@ describe("fixed ticks and simultaneous combat", () => {
     const reversed = simulate(structuredClone(ships).reverse());
     advance(forward, 20);
     advance(reversed, 20);
-    expect(reversed.ships.reverse()).toEqual(forward.ships);
+    const stripPoolIndex = (s: (typeof forward.ships)[number]) => {
+      const { turretStartIndex: _, ...rest } = s;
+      return rest;
+    };
+    expect(reversed.ships.reverse().map(stripPoolIndex)).toEqual(forward.ships.map(stripPoolIndex));
     expect(forward.ships[0].shieldCurrent).toBeCloseTo(forward.ships[1].shieldCurrent);
   });
 

@@ -27,6 +27,7 @@ export class SimulationWorkerClient {
   previousSnapshot: RenderInterpolationState | null = null;
   readonly shipDefinitions = new Map<string, ShipState>();
   readonly projectileDefinitions = new Map<string, ProjectileState>();
+  private readonly liveProjectileIds = new Set<string>();
   private worker: Worker | null = null;
   private localHost: SimulationWorkerHost | null = null;
   private buffers: ArrayBuffer[] = [];
@@ -188,12 +189,17 @@ export class SimulationWorkerClient {
           const recycled = this.previousSnapshot?.views?.buffer;
           this.previousSnapshot = this.latestSnapshot;
           this.latestSnapshot = state;
-          const projectileIds = new Set([
-            ...(this.previousSnapshot?.presentation?.projectileIds ?? []),
-            ...(state.presentation?.projectileIds ?? []),
-          ]);
+          this.liveProjectileIds.clear();
+          const prevIds = this.previousSnapshot?.presentation?.projectileIds;
+          if (prevIds) {
+            for (let i = 0; i < prevIds.length; i++) this.liveProjectileIds.add(prevIds[i]);
+          }
+          const currIds = state.presentation?.projectileIds;
+          if (currIds) {
+            for (let i = 0; i < currIds.length; i++) this.liveProjectileIds.add(currIds[i]);
+          }
           for (const id of this.projectileDefinitions.keys()) {
-            if (!projectileIds.has(id)) this.projectileDefinitions.delete(id);
+            if (!this.liveProjectileIds.has(id)) this.projectileDefinitions.delete(id);
           }
           if (recycled) this.buffers.push(recycled);
           while (this.buffers.length > 0) {

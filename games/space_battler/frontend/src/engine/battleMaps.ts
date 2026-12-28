@@ -1,5 +1,13 @@
+import {
+  circleAsteroidPenetrationLocal,
+  getAsteroidVariant,
+  segmentAsteroidHitFractionLocal,
+  selectAsteroidVariantIndex,
+} from "../canvas/asteroidModels";
 import type { ShipState, Vector2 } from "../types/combat";
 import { limitVelocity } from "./flightBehaviors";
+
+const _localNormal: [number, number] = [1, 0];
 
 export const BATTLE_MAPS = [
   { id: "empty_void", label: "Empty Void", description: "Open Space" },
@@ -18,6 +26,7 @@ export interface MapObstacle {
   previousPos: Vector2;
   velocity: Vector2;
   radius: number;
+  variantIndex?: number;
   rotation: number;
   orbitRadius: number;
   orbitPhase: number;
@@ -35,10 +44,12 @@ export function createMapObstacles(map: BattleMapId): MapObstacle[] {
     orbitSpeed = 0,
     rotationSpeed = 0,
   ) => {
+    const id = `${map}_${obstacles.length}`;
     obstacles.push({
-      id: `${map}_${obstacles.length}`,
+      id,
       kind,
       radius,
+      variantIndex: kind === "asteroid" ? selectAsteroidVariantIndex(id, radius) : undefined,
       pos: [orbitRadius * Math.cos(orbitPhase), orbitRadius * Math.sin(orbitPhase)],
       previousPos: [orbitRadius * Math.cos(orbitPhase), orbitRadius * Math.sin(orbitPhase)],
       velocity: [
@@ -118,18 +129,31 @@ export function mapObstacleHitFraction(
   from: Vector2,
   to: Vector2,
 ): number {
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
   let first = Infinity;
-  for (const obstacle of obstacles)
-    first = Math.min(
-      first,
-      circleContactFraction(
-        from[0] - obstacle.pos[0],
-        from[1] - obstacle.pos[1],
-        to[0] - from[0],
-        to[1] - from[1],
-        obstacle.radius,
-      ),
-    );
+  for (const obstacle of obstacles) {
+    const ox = from[0] - obstacle.pos[0];
+    const oy = from[1] - obstacle.pos[1];
+    const tBroad = circleContactFraction(ox, oy, dx, dy, obstacle.radius);
+    if (!Number.isFinite(tBroad) || tBroad >= first) continue;
+    if (obstacle.kind !== "asteroid") {
+      first = tBroad;
+      continue;
+    }
+    const variant = getAsteroidVariant(obstacle.variantIndex, obstacle.id, obstacle.radius);
+    const invR = 1 / obstacle.radius;
+    const cos = Math.cos(-obstacle.rotation);
+    const sin = Math.sin(-obstacle.rotation);
+    const lx1 = (ox * cos - oy * sin) * invR;
+    const ly1 = (ox * sin + oy * cos) * invR;
+    const tx = to[0] - obstacle.pos[0];
+    const ty = to[1] - obstacle.pos[1];
+    const lx2 = (tx * cos - ty * sin) * invR;
+    const ly2 = (tx * sin + ty * cos) * invR;
+    const tPoly = segmentAsteroidHitFractionLocal(variant.hull, lx1, ly1, lx2, ly2);
+    if (tPoly < first) first = tPoly;
+  }
   return first;
 }
 
@@ -145,26 +169,88 @@ export function resolveMapContacts(
     const start = previousPositions.get(ship.id) ?? ship.pos;
     for (const obstacle of obstacles) {
       const clearance = ship.size + obstacle.radius;
-      const t = circleContactFraction(
+      const tBroad = circleContactFraction(
         start[0] - obstacle.previousPos[0],
         start[1] - obstacle.previousPos[1],
         ship.pos[0] - start[0] - (obstacle.pos[0] - obstacle.previousPos[0]),
         ship.pos[1] - start[1] - (obstacle.pos[1] - obstacle.previousPos[1]),
         clearance,
       );
-      if (!Number.isFinite(t)) continue;
+      if (!Number.isFinite(tBroad)) continue;
+
+      let t = tBroad;
+      let nx = 1;
+      let ny = 0;
+      let targetDist = clearance + 0.01;
+
+      if (obstacle.kind === "asteroid") {
+        const variant = getAsteroidVariant(obstacle.variantIndex, obstacle.id, obstacle.radius);
+        const invR = 1 / obstacle.radius;
+        const pad = ship.size * invR;
+        const relMove = Math.hypot(
+          ship.pos[0] - start[0] - (obstacle.pos[0] - obstacle.previousPos[0]),
+          ship.pos[1] - start[1] - (obstacle.pos[1] - obstacle.previousPos[1]),
+        );
+        const steps = Math.max(
+          1,
+          Math.min(8, Math.ceil((relMove * (1 - tBroad)) / Math.max(1, ship.size * 0.5))),
+        );
+        const prevRot = obstacle.rotation - obstacle.rotationSpeed * dt;
+        let hitPen = -1;
+        let hitT = Infinity;
+        for (let s = 0; s <= steps; s++) {
+          const sampleT = tBroad + ((1 - tBroad) * s) / steps;
+          const sx = start[0] + (ship.pos[0] - start[0]) * sampleT;
+          const sy = start[1] + (ship.pos[1] - start[1]) * sampleT;
+          const obx =
+            obstacle.previousPos[0] + (obstacle.pos[0] - obstacle.previousPos[0]) * sampleT;
+          const oby =
+            obstacle.previousPos[1] + (obstacle.pos[1] - obstacle.previousPos[1]) * sampleT;
+          const rot = prevRot + (obstacle.rotation - prevRot) * sampleT;
+          const cosNeg = Math.cos(-rot);
+          const sinNeg = Math.sin(-rot);
+          const dxLocal = sx - obx;
+          const dyLocal = sy - oby;
+          const lx = (dxLocal * cosNeg - dyLocal * sinNeg) * invR;
+          const ly = (dxLocal * sinNeg + dyLocal * cosNeg) * invR;
+          const pen = circleAsteroidPenetrationLocal(variant.hull, lx, ly, pad, _localNormal);
+          if (pen >= 0) {
+            hitPen = pen;
+            hitT = sampleT;
+            const cosPos = Math.cos(rot);
+            const sinPos = Math.sin(rot);
+            nx = _localNormal[0] * cosPos - _localNormal[1] * sinPos;
+            ny = _localNormal[0] * sinPos + _localNormal[1] * cosPos;
+            break;
+          }
+        }
+        if (hitPen < 0) continue;
+        t = hitT;
+        const contactDist =
+          (start[0] +
+            (ship.pos[0] - start[0]) * t -
+            (obstacle.previousPos[0] + (obstacle.pos[0] - obstacle.previousPos[0]) * t)) *
+            nx +
+          (start[1] +
+            (ship.pos[1] - start[1]) * t -
+            (obstacle.previousPos[1] + (obstacle.pos[1] - obstacle.previousPos[1]) * t)) *
+            ny;
+        targetDist = contactDist + hitPen * obstacle.radius + 0.01;
+      } else {
+        const dx =
+          start[0] +
+          (ship.pos[0] - start[0]) * t -
+          (obstacle.previousPos[0] + (obstacle.pos[0] - obstacle.previousPos[0]) * t);
+        const dy =
+          start[1] +
+          (ship.pos[1] - start[1]) * t -
+          (obstacle.previousPos[1] + (obstacle.pos[1] - obstacle.previousPos[1]) * t);
+        const distance = Math.hypot(dx, dy);
+        nx = distance > 1e-6 ? dx / distance : 1;
+        ny = distance > 1e-6 ? dy / distance : 0;
+      }
+
       onContact?.(ship);
-      const dx =
-        start[0] +
-        (ship.pos[0] - start[0]) * t -
-        (obstacle.previousPos[0] + (obstacle.pos[0] - obstacle.previousPos[0]) * t);
-      const dy =
-        start[1] +
-        (ship.pos[1] - start[1]) * t -
-        (obstacle.previousPos[1] + (obstacle.pos[1] - obstacle.previousPos[1]) * t);
-      const distance = Math.hypot(dx, dy);
-      const nx = distance > 1e-6 ? dx / distance : 1;
-      const ny = distance > 1e-6 ? dy / distance : 0;
       const preSpeed = Math.hypot(ship.velocity[0], ship.velocity[1]);
       const vx = ship.velocity[0] - obstacle.velocity[0];
       const vy = ship.velocity[1] - obstacle.velocity[1];
@@ -181,14 +267,37 @@ export function resolveMapContacts(
         ship.velocity[0] = clamped[0];
         ship.velocity[1] = clamped[1];
       }
-      ship.pos[0] =
-        obstacle.pos[0] +
-        nx * (clearance + 0.01) +
-        (ship.velocity[0] - obstacle.velocity[0]) * dt * (1 - t);
-      ship.pos[1] =
-        obstacle.pos[1] +
-        ny * (clearance + 0.01) +
-        (ship.velocity[1] - obstacle.velocity[1]) * dt * (1 - t);
+      if (obstacle.kind === "asteroid") {
+        const pushX =
+          start[0] +
+          (ship.pos[0] - start[0]) * t -
+          (obstacle.previousPos[0] + (obstacle.pos[0] - obstacle.previousPos[0]) * t);
+        const pushY =
+          start[1] +
+          (ship.pos[1] - start[1]) * t -
+          (obstacle.previousPos[1] + (obstacle.pos[1] - obstacle.previousPos[1]) * t);
+        const currentProj = pushX * nx + pushY * ny;
+        const delta = Math.max(0, targetDist - currentProj);
+        ship.pos[0] =
+          obstacle.pos[0] +
+          pushX +
+          nx * delta +
+          (ship.velocity[0] - obstacle.velocity[0]) * dt * (1 - t);
+        ship.pos[1] =
+          obstacle.pos[1] +
+          pushY +
+          ny * delta +
+          (ship.velocity[1] - obstacle.velocity[1]) * dt * (1 - t);
+      } else {
+        ship.pos[0] =
+          obstacle.pos[0] +
+          nx * targetDist +
+          (ship.velocity[0] - obstacle.velocity[0]) * dt * (1 - t);
+        ship.pos[1] =
+          obstacle.pos[1] +
+          ny * targetDist +
+          (ship.velocity[1] - obstacle.velocity[1]) * dt * (1 - t);
+      }
     }
   }
 }

@@ -235,14 +235,18 @@ export function obstacleCourseCorrection(
     const shipY = ship.pos[1];
 
     if (context && grid && gridShips) {
-      const queryRadius =
-        810 + shipShield + grid.maxObstacleBound() + horizon * grid.maxSpeedBound();
-      grid.query(ship, queryRadius);
-      for (
-        let index = grid.nextIndex(0);
-        index < gridShips.length;
-        index = grid.nextIndex(index + 1)
-      ) {
+      const maxObstacleBound = grid.maxObstacleBound();
+      const maxObstacleSpeedBound = grid.maxObstacleSpeedBound();
+      const baseBound = shipShield + 60 + maxObstacleBound;
+      const maxBoundX = baseBound + horizon * (Math.abs(vx) + maxObstacleSpeedBound);
+      const maxBoundY = baseBound + horizon * (Math.abs(vy) + maxObstacleSpeedBound);
+      const largeObstacles = context.largeObstacles;
+      for (let i = 0; i < largeObstacles.length; i++) {
+        const obstacle = largeObstacles[i];
+        const rx = obstacle.pos[0] - shipX;
+        if (rx > maxBoundX || rx < -maxBoundX) continue;
+        const ry = obstacle.pos[1] - shipY;
+        if (ry > maxBoundY || ry < -maxBoundY) continue;
         evaluateShipObstacle(
           ship,
           shipX,
@@ -253,7 +257,7 @@ export function obstacleCourseCorrection(
           vy,
           horizon,
           attackTarget,
-          gridShips[index],
+          obstacle,
           state,
         );
       }

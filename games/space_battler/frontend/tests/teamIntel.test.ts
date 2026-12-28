@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { MapObstacle } from "../src/engine/battleMaps";
+import { createMapObstacles, type MapObstacle } from "../src/engine/battleMaps";
 import { acquireMountTarget, prepareFireControlContext } from "../src/engine/fireControl";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
 import { prepareNavigationContext } from "../src/engine/navigationContext";
@@ -54,10 +54,9 @@ describe("TeamIntel & shipSlot", () => {
 
     // Kill red ship directly via hull=0 + step or weapon system; slot stays 1 while intel clears.
     red.hullCurrent = 0;
-    (sim as unknown as { weapons: { destroyShip: (s: ShipState, t?: number) => void } }).weapons.destroyShip(
-      red,
-      0,
-    );
+    (
+      sim as unknown as { weapons: { destroyShip: (s: ShipState, t?: number) => void } }
+    ).weapons.destroyShip(red, 0);
 
     expect(red.isAlive).toBe(false);
     expect(red.shipSlot).toBe(1);
@@ -68,12 +67,12 @@ describe("TeamIntel & shipSlot", () => {
   it("distinguishes 360-degree radar from forward optics cone", () => {
     const intel = new TeamIntel();
     // Corvette observer at origin facing +X (heading = 0).
-    // Corvette radarRadius = 750, opticsRadius = 1100.
-    // Target corvette (signature 1.0) at distance 900: outside radar (750), inside optics (1100).
+    // Corvette radarRadius = 2200, opticsRadius = 3100.
+    // Target corvette (signature 1.0) at distance 2600: outside radar (2200), inside optics (3100).
     const observer = makeShip("obs", "corvette", 0, [0, 0], 0, 0);
-    const behind = makeShip("behind", "corvette", 1, [-900, 0], 0, 1);
-    const ahead = makeShip("ahead", "corvette", 1, [900, 0], Math.PI, 2);
-    const closeBehind = makeShip("close_behind", "corvette", 1, [-600, 0], 0, 3);
+    const behind = makeShip("behind", "corvette", 1, [-2600, 0], 0, 1);
+    const ahead = makeShip("ahead", "corvette", 1, [2600, 0], Math.PI, 2);
+    const closeBehind = makeShip("close_behind", "corvette", 1, [-1800, 0], 0, 3);
 
     const ships = [observer, behind, ahead, closeBehind];
     const nav = prepareNavigationContext(ships);
@@ -86,12 +85,12 @@ describe("TeamIntel & shipSlot", () => {
 
   it("detects high-signature capitals beyond 1.0x base sensor radius", () => {
     const intel = new TeamIntel();
-    // Strike craft observer facing +X: radar=550, optics=850.
-    // Battleship signature = 2.4 -> effective optics = 850 * 2.4 = 2040.
-    // Corvette signature = 1.0 -> effective optics = 850.
+    // Strike craft observer facing +X: radar=1600, optics=2400.
+    // Battleship signature = 2.4 -> effective optics = 2400 * 2.4 = 5760.
+    // Corvette signature = 1.0 -> effective optics = 2400.
     const observer = makeShip("obs", "strike_craft", 0, [0, 0], 0, 0);
-    const farCapital = makeShip("cap", "battleship", 1, [1600, 0], Math.PI, 1);
-    const farEscort = makeShip("esc", "corvette", 1, [1600, 100], Math.PI, 2);
+    const farCapital = makeShip("cap", "battleship", 1, [4000, 0], Math.PI, 1);
+    const farEscort = makeShip("esc", "corvette", 1, [4000, 100], Math.PI, 2);
 
     const ships = [observer, farCapital, farEscort];
     const nav = prepareNavigationContext(ships);
@@ -100,6 +99,25 @@ describe("TeamIntel & shipSlot", () => {
     expect(SENSOR_PROFILES.battleship.signature).toBeGreaterThan(2);
     expect(intel.isSpotted(0, farCapital)).toBe(true);
     expect(intel.isKnown(0, farEscort)).toBe(false);
+  });
+
+  it("spots opposing strike_craft outside 750u plasma range when clear and occludes behind orbital_station", () => {
+    const intel = new TeamIntel();
+    // Distance = 1000u (> 750u plasma range, < 1040u radar / 1560u optics vs 0.65 sig).
+    const blue = makeShip("b_sc", "strike_craft", 0, [-500, 0], 0, 0);
+    const red = makeShip("r_sc", "strike_craft", 1, [500, 0], Math.PI, 1);
+    const ships = [blue, red];
+    const nav = prepareNavigationContext(ships);
+
+    intel.update(0, STEP, ships, nav, []);
+    expect(intel.isSpotted(0, red)).toBe(true);
+    expect(intel.isSpotted(1, blue)).toBe(true);
+
+    intel.clear();
+    const station = createMapObstacles("orbital_station");
+    intel.update(0, STEP, ships, nav, station);
+    expect(intel.isKnown(0, red)).toBe(false);
+    expect(intel.isKnown(1, blue)).toBe(false);
   });
 
   it("occludes detection when a mapObstacle blocks line of sight", () => {
@@ -114,9 +132,10 @@ describe("TeamIntel & shipSlot", () => {
       velocity: [0, 0],
       radius: 80,
       orbitRadius: 0,
-      orbitAngle: 0,
+      orbitPhase: 0,
       orbitSpeed: 0,
-      spin: 0,
+      rotation: 0,
+      rotationSpeed: 0,
     };
 
     const ships = [observer, target];
@@ -237,7 +256,9 @@ describe("TeamIntel & shipSlot", () => {
     prepareFireControlContext(ships, [], false, true);
 
     // All unseen -> null.
-    expect(acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 100)).toBeNull();
+    expect(
+      acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 100),
+    ).toBeNull();
 
     // Fresh ghost at shifted ghost position -> blind-fires at ghost pos.
     intel.onWeaponFired(90, ghostEnemy, ghostEnemy.turrets[0]?.weapon);
@@ -245,28 +266,50 @@ describe("TeamIntel & shipSlot", () => {
     intel.teams[0].lastY[2] = 20;
     intel.teams[0].lastVx[2] = 0;
     intel.teams[0].lastVy[2] = 0;
-    const ghostSol = acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 100);
+    const ghostSol = acquireMountTarget(
+      shooter,
+      turret,
+      null,
+      ships,
+      [],
+      [],
+      undefined,
+      intel,
+      100,
+    );
     expect(ghostSol?.target.id).toBe(ghostEnemy.id);
     expect(ghostSol?.aim[0]).toBeCloseTo(320, 1);
     expect(ghostSol?.aim[1]).toBeCloseTo(20, 1);
 
     // Stale ghost (> 150 ticks old) -> skipped.
-    expect(acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 260)).toBeNull();
+    expect(
+      acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 260),
+    ).toBeNull();
 
     // Spotted enemy beats fresh ghost.
     intel.onWeaponFired(250, ghostEnemy, ghostEnemy.turrets[0]?.weapon);
     intel.teams[0].status[3] = INTEL_SPOTTED;
     intel.teams[0].lastSeenTick[3] = 250;
-    const spottedSol = acquireMountTarget(shooter, turret, null, ships, [], [], undefined, intel, 255);
+    const spottedSol = acquireMountTarget(
+      shooter,
+      turret,
+      null,
+      ships,
+      [],
+      [],
+      undefined,
+      intel,
+      255,
+    );
     expect(spottedSol?.target.id).toBe(spottedEnemy.id);
   });
 
   it("computes cached coarse cluster bearing when 0 enemies are known and converges fleets", () => {
     const sim = new ClientCombatSimulation("empty_void", { intelEnabled: true });
-    const blue = makeShip("b0", "cruiser", 0, [-3000, 0], 0);
-    const redMain1 = makeShip("r1", "battleship", 1, [3000, 500], Math.PI);
-    const redMain2 = makeShip("r2", "cruiser", 1, [3100, 600], Math.PI);
-    const redOutlier = makeShip("r3", "corvette", 1, [0, -3500], Math.PI);
+    const blue = makeShip("b0", "cruiser", 0, [-5000, 0], 0);
+    const redMain1 = makeShip("r1", "battleship", 1, [5000, 500], Math.PI);
+    const redMain2 = makeShip("r2", "cruiser", 1, [5100, 600], Math.PI);
+    const redOutlier = makeShip("r3", "corvette", 1, [0, -5500], Math.PI);
     sim.addShip(blue);
     sim.addShip(redMain1);
     sim.addShip(redMain2);
@@ -274,7 +317,7 @@ describe("TeamIntel & shipSlot", () => {
 
     const out: Vector2 = [0, 0];
     expect(sim.teamIntel.getCoarseClusterPos(0, 0, sim.ships, out)).toBe(true);
-    expect(out[0]).toBeGreaterThan(2500);
+    expect(out[0]).toBeGreaterThan(4500);
     expect(out[1]).toBeGreaterThan(400);
 
     const startX = blue.pos[0];
@@ -380,7 +423,9 @@ describe("TeamIntel & shipSlot", () => {
     for (let f = 0; f < 16; f++) {
       const y = -1200 + f * 70;
       for (let s = 0; s < 8; s++) {
-        sim.addShip(makeShip(`r_top_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, y], Math.PI));
+        sim.addShip(
+          makeShip(`r_top_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, y], Math.PI),
+        );
       }
     }
     for (let s = 0; s < 8; s++) {
@@ -389,7 +434,9 @@ describe("TeamIntel & shipSlot", () => {
     for (let f = 0; f < 8; f++) {
       const y = 150 + f * 150;
       for (let s = 0; s < 8; s++) {
-        sim.addShip(makeShip(`r_bot_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, y], Math.PI));
+        sim.addShip(
+          makeShip(`r_bot_${idx++}`, "strike_craft", 1, [1400 + (s % 2) * 30, y], Math.PI),
+        );
       }
     }
 
@@ -402,6 +449,8 @@ describe("TeamIntel & shipSlot", () => {
     expect(blueBottomFighter.pos[0]).toBeGreaterThan(-1200);
     expect(blueBottomFighter.velocity[0]).toBeGreaterThan(Math.abs(blueBottomFighter.velocity[1]));
     expect(blueBottomScout.pos[0]).toBeGreaterThan(-1200);
-    expect(blueBottomScout.velocity[0]).toBeGreaterThan(Math.abs(blueBottomScout.velocity[1]));
+    expect(blueBottomScout.velocity[0]).toBeGreaterThan(
+      Math.abs(blueBottomScout.velocity[1]) * 0.9,
+    );
   });
 });

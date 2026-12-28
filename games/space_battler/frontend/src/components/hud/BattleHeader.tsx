@@ -4,6 +4,7 @@ import {
   Compass,
   Eye,
   EyeOff,
+  Film,
   RotateCcw,
   SkipForward,
   Swords,
@@ -105,6 +106,13 @@ export function BattleHeader({
           >
             <Compass className="w-3.5 h-3.5" /> Tactical Grid
           </button>
+          <a
+            href="./cinematic.html"
+            title="Open Cinematic Beat-Sync Preview"
+            className="px-3 py-1 text-xs rounded font-medium flex items-center gap-1.5 transition-colors cursor-pointer text-zinc-400 hover:text-zinc-200"
+          >
+            <Film className="w-3.5 h-3.5" /> Cinematic
+          </a>
         </div>
       </div>
 

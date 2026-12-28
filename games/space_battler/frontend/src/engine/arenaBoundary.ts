@@ -1,4 +1,5 @@
 import type { ShipState, Vector2 } from "../types/combat";
+import { noteShieldCollapse } from "./damageModel";
 import { inMountArc } from "./fireControl";
 import { limitVelocity } from "./flightBehaviors";
 import { clamp, normalizeAngle, vecAdd, vecDot, vecScale, vecSub } from "./math2d";
@@ -6,10 +7,10 @@ import { type NavigationContext, navigationContext } from "./navigationContext";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { HULL_PROFILES } from "./shipProfiles";
 
-export const DEFAULT_ARENA_RADIUS = 1900;
+export const DEFAULT_ARENA_RADIUS = 7000;
 export let ARENA_RADIUS = DEFAULT_ARENA_RADIUS;
 // Legacy telemetry/configuration marker only: no force or speed clamp acts at this radius.
-export let ARENA_HARD_PULL_RADIUS = 2200;
+export let ARENA_HARD_PULL_RADIUS = DEFAULT_ARENA_RADIUS * (22 / 19);
 export const RADIATION_SHIELD_DECAY = 0.1;
 export const RADIATION_HULL_DPS = 30;
 export const BATTLE_ROYALE_SHRINK_DELAY_S = 75;
@@ -46,7 +47,9 @@ export function applyArenaRadiation(ship: ShipState, dt: number, safeRadius = AR
   if (intensity === 0) return;
   const shieldDps = ship.shieldMax * RADIATION_SHIELD_DECAY * intensity;
   const shieldedTime = shieldDps > 0 ? Math.min(dt, ship.shieldCurrent / shieldDps) : 0;
-  ship.shieldCurrent = Math.max(0, ship.shieldCurrent - shieldDps * dt);
+  const shieldBefore = ship.shieldCurrent;
+  ship.shieldCurrent = Math.max(0, shieldBefore - shieldDps * dt);
+  noteShieldCollapse(ship, shieldBefore);
   ship.hullCurrent = Math.max(
     0,
     ship.hullCurrent - RADIATION_HULL_DPS * intensity * (dt - shieldedTime),
@@ -99,12 +102,7 @@ interface TickThreatCache {
 
 const MAX_RETURN_THREATS = 16;
 
-const RETURN_HEADING_OFFSETS = [
-  Math.PI / 6,
-  -Math.PI / 6,
-  Math.PI / 3,
-  -Math.PI / 3,
-] as const;
+const RETURN_HEADING_OFFSETS = [Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3] as const;
 
 const tickThreatCaches = new WeakMap<NavigationContext, TickThreatCache>();
 const cachedThreatPool: CachedEnemyThreat[] = [];
@@ -113,7 +111,12 @@ const returnThreatsScratch: ReturnThreat[] = [];
 const legThreatsScratch: ReturnThreat[] = [];
 const legEndScratch: Vector2 = [0, 0];
 const pointScratch: Vector2 = [0, 0];
-const routeLegsScratch: Array<{ start: Vector2; velocity: Vector2; duration: number; speed: number }> = [
+const routeLegsScratch: Array<{
+  start: Vector2;
+  velocity: Vector2;
+  duration: number;
+  speed: number;
+}> = [
   { start: [0, 0], velocity: [0, 0], duration: 0, speed: 0 },
   { start: [0, 0], velocity: [0, 0], duration: 0, speed: 0 },
   { start: [0, 0], velocity: [0, 0], duration: 0, speed: 0 },
@@ -129,8 +132,7 @@ function buildCachedEnemyThreat(enemy: ShipState): CachedEnemyThreat {
     const turret = turrets[t];
     const ox = turret.offset[0];
     const oy = turret.offset[1];
-    const r =
-      Math.hypot(ox, oy) + turret.weapon.range + (turret.weapon.flak?.blastRadius ?? 0);
+    const r = Math.hypot(ox, oy) + turret.weapon.range + (turret.weapon.flak?.blastRadius ?? 0);
     if (r > maxTurretReach) maxTurretReach = r;
   }
   const speed = Math.hypot(enemy.velocity[0], enemy.velocity[1]);
@@ -210,7 +212,10 @@ function getTickThreatCache(navCtx: NavigationContext): TickThreatCache {
   return cache;
 }
 
-function getCachedThreat(enemy: ShipState, tickCache: TickThreatCache | undefined): CachedEnemyThreat {
+function getCachedThreat(
+  enemy: ShipState,
+  tickCache: TickThreatCache | undefined,
+): CachedEnemyThreat {
   if (!tickCache) return buildCachedEnemyThreat(enemy);
   let cached = tickCache.byShip.get(enemy);
   if (!cached) {
@@ -233,9 +238,7 @@ function considerReturnThreat(
   maxRouteTime: number,
 ): void {
   const clearance = cached.enemyEnvelope + shipRadius;
-  const reach = cached.capital
-    ? Math.max(clearance, cached.maxTurretReach)
-    : cached.maxTurretReach;
+  const reach = cached.capital ? Math.max(clearance, cached.maxTurretReach) : cached.maxTurretReach;
   const cullBound = maxRouteLength + reach + cached.speed * maxRouteTime + 1;
   const edx = cached.posX - px;
   const edy = cached.posY - py;
@@ -271,9 +274,7 @@ function considerReturnThreat(
     }
   }
   const better =
-    cached.capital !== worst.cached.capital
-      ? cached.capital
-      : pathDistSq < worst.pathDistSq;
+    cached.capital !== worst.cached.capital ? cached.capital : pathDistSq < worst.pathDistSq;
   if (better) {
     const slot = returnThreats[worstIdx];
     slot.cached = cached;
@@ -438,8 +439,7 @@ function returnRouteCost(
           const shieldDamage = turret.shieldDps * step;
           const absorbed = Math.min(shields, shieldDamage);
           shields -= absorbed;
-          damage +=
-            turret.hullDps * step * (shieldDamage > 0 ? 1 - absorbed / shieldDamage : 1);
+          damage += turret.hullDps * step * (shieldDamage > 0 ? 1 - absorbed / shieldDamage : 1);
         }
       }
       // Costs only increase. Rejected alternatives need no complete damage/radiation totals.
@@ -497,7 +497,8 @@ export function arenaVelocity(
     const side = stableEdgeSide(ship, tangent);
     const inwardPull = Math.max(0, inwardFloor + Math.min(0, radial));
     const outwardCancel = anticipation * (Math.max(0, radial) + outwardMotion * 0.5) + inwardPull;
-    const tangentialSlide = side * anticipation * Math.max(0, radial) * 0.5 * (1 - anticipation * 0.5);
+    const tangentialSlide =
+      side * anticipation * Math.max(0, radial) * 0.5 * (1 - anticipation * 0.5);
     return limitVelocity(
       vecAdd(vecSub(desired, vecScale(outward, outwardCancel)), vecScale(tangent, tangentialSlide)),
       ship.maxSpeed,

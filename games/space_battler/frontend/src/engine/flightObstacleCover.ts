@@ -72,7 +72,7 @@ export function missileObstacleCoverVelocity(
   if (missileRange <= 0) return null;
   const standoff =
     flight.kind === "skirmish"
-      ? flight.desiredDistance
+      ? Math.min(flight.desiredDistance, missileRange * 0.9)
       : Math.min(missileRange * 0.9, flight.optimalDistanceLimit);
   const cover = obstacleMissileCoverStation(ship, target, obstacles, standoff, missileRange);
   if (!cover) return null;

@@ -89,6 +89,7 @@ function fabricateCarrierWings(ships: ShipState[], time: number): void {
         shieldCurrent: profile.shieldMax,
         shieldRegen: profile.shieldRegen,
         shieldDelayTimer: 0,
+        shieldOfflineTimer: 0,
         shieldRechargeDelay: profile.shieldRechargeDelay,
         armorMax: profile.armorMax,
         armorCurrent: profile.armorMax,
@@ -98,7 +99,7 @@ function fabricateCarrierWings(ships: ShipState[], time: number): void {
         cost: profile.cost,
         isAlive: true,
         isDocked: true,
-        hangarLaunchAt: time + 1 + Math.floor(i / 8) * 2.5,
+        hangarLaunchAt: time + fighterLaunchDelay(carrier, i),
         turrets: instantiateTurrets(profile, id, state.serial),
       });
     }
@@ -115,11 +116,31 @@ export function sharesCarrierCorridor(a: ShipState, b: ShipState): boolean {
   return a.team === b.team && (guest(a, b) || guest(b, a));
 }
 
+function isReworkCarrier(ship: ShipState): boolean {
+  return (ship.hullModel as string | undefined) === "carrier";
+}
+
+function craftSlot(craft: ShipState): number {
+  return Number(craft.id.split("_").at(-1)) || 0;
+}
+
 function deckSide(craft: ShipState): number {
-  return (Number(craft.id.split("_").at(-1)) || 0) % 2 === 0 ? 1 : -1;
+  return craftSlot(craft) % 2 === 0 ? 1 : -1;
+}
+
+function fighterLaunchDelay(carrier: ShipState, index: number): number {
+  if (!isReworkCarrier(carrier)) return 1 + Math.floor(index / 8) * 2.5;
+  return carrier.team === 0 ? 1 + index * 0.28 : 1 + Math.floor(index / 2) * 0.55;
 }
 
 export function carrierRecoveryPoint(carrier: ShipState, craft: ShipState): Vector2 {
+  if (isReworkCarrier(carrier)) {
+    const local: Vector2 =
+      carrier.team === 0
+        ? [-carrier.size * 1.08, 0]
+        : [-carrier.size * 0.22, deckSide(craft) * carrier.size * 1.08];
+    return vecAdd(carrier.pos, rotatePoint(local, carrier.heading));
+  }
   return shieldHavenSlotPosition(carrier, deckSide(craft) > 0 ? "starboard-aft" : "port-aft");
 }
 
@@ -131,7 +152,7 @@ export function storeCarrierAuxiliaries(ships: ShipState[]): void {
       if (craft.hullClass !== "strike_craft" && craft.hullClass !== "corvette") continue;
       craft.isDocked = true;
       craft.hangarLaunchAt =
-        craft.hullClass === "corvette" ? 0.5 : 1 + Math.floor(fighter++ / 8) * 2.5;
+        craft.hullClass === "corvette" ? 0.5 : fighterLaunchDelay(carrier, fighter++);
       craft.hangarTurnaroundUntil = undefined;
       craft.carrierRecovering = false;
       tractors.delete(craft);
@@ -202,6 +223,7 @@ export function updateCarrierHangars(
       craft.shieldCurrent = craft.shieldMax;
       onShieldRestore?.(craft, restored);
       craft.shieldDelayTimer = 0;
+      craft.shieldOfflineTimer = 0;
       craft.armorCurrent = Math.min(craft.armorMax, craft.armorCurrent + craft.armorMax * 0.5);
       craft.hullCurrent = Math.min(craft.hullMax, craft.hullCurrent + craft.hullMax * 0.5);
     }
@@ -212,9 +234,19 @@ export function updateCarrierHangars(
     craft.recoveryStarted = undefined;
     craft.fighterPhase = "staging";
     const side = deckSide(craft);
-    craft.pos = shieldHavenSlotPosition(carrier, side > 0 ? "starboard-forward" : "port-forward");
-    craft.heading = carrier.heading;
-    craft.velocity = vecAdd(carrier.velocity, rotatePoint([LAUNCH_BOOST, 0], carrier.heading));
+    if (isReworkCarrier(carrier)) {
+      const local: Vector2 =
+        carrier.team === 0
+          ? [(0.25 + (craftSlot(craft) % 3) * 0.12) * carrier.size, 0]
+          : [0.12 * carrier.size, side * 0.72 * carrier.size];
+      craft.pos = vecAdd(carrier.pos, rotatePoint(local, carrier.heading));
+      craft.heading =
+        carrier.team === 0 ? carrier.heading : carrier.heading + side * (Math.PI * 0.32);
+    } else {
+      craft.pos = shieldHavenSlotPosition(carrier, side > 0 ? "starboard-forward" : "port-forward");
+      craft.heading = carrier.heading;
+    }
+    craft.velocity = vecAdd(carrier.velocity, rotatePoint([LAUNCH_BOOST, 0], craft.heading));
     launches.set(craft, { started: time, side });
   }
 }
@@ -244,7 +276,11 @@ export function moveCarrierRecovery(
   }
   if (tractor) {
     const progress = Math.min(1, (time + dt - tractor.started) / TRACTOR_DURATION);
-    const bay: Vector2 = [-carrier.size * 0.35, deckSide(craft) * carrier.size * 0.45];
+    const bay: Vector2 = isReworkCarrier(carrier)
+      ? carrier.team === 0
+        ? [-carrier.size * 0.48, 0]
+        : [-carrier.size * 0.12, deckSide(craft) * carrier.size * 0.52]
+      : [-carrier.size * 0.35, deckSide(craft) * carrier.size * 0.45];
     const local = vecAdd(vecScale(tractor.local, 1 - progress), vecScale(bay, progress));
     craft.pos = vecAdd(
       vecAdd(carrier.pos, vecScale(carrier.velocity, dt)),
@@ -281,7 +317,13 @@ export function moveCarrierLaunch(
     launches.delete(craft);
     return false;
   }
-  const fan = launch.side * 0.35 * Math.max(0, elapsed / CATAPULT_DURATION);
+  let fan = launch.side * 0.35 * Math.max(0, elapsed / CATAPULT_DURATION);
+  if (isReworkCarrier(carrier)) {
+    fan =
+      carrier.team === 0
+        ? 0
+        : launch.side * (Math.PI * 0.32 + 0.25 * Math.max(0, elapsed / CATAPULT_DURATION));
+  }
   craft.heading = carrier.heading + fan;
   craft.velocity = vecAdd(carrier.velocity, rotatePoint([LAUNCH_BOOST, 0], craft.heading));
   craft.pos = vecAdd(craft.pos, vecScale(craft.velocity, dt));

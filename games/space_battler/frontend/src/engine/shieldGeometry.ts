@@ -21,6 +21,45 @@ export function activeShieldRadius(ship: ShipState): number {
   return ship.shieldCurrent > 0 ? shieldEnvelopeRadius(ship) : ship.size;
 }
 
+/** Local-space semi-axes [rx, ry] for elongated giant hulls, matching reworkHullRenderer.ts. */
+export function hullEllipseAxes(
+  ship: Pick<ShipState, "hullModel" | "size">,
+): [number, number] | null {
+  if (ship.hullModel === "human_obereg_giant") return [ship.size * 0.82, ship.size * 0.42];
+  if (ship.hullModel === "alien_monolith_giant") return [ship.size * 0.88, ship.size * 0.31];
+  return null;
+}
+
+/** Distance from ship center to the visual hull boundary along direction (dirX, dirY). */
+export function directionalHullRadius(
+  ship: Pick<ShipState, "hullModel" | "size" | "heading">,
+  dirX: number,
+  dirY: number,
+): number {
+  const axes = hullEllipseAxes(ship);
+  if (!axes) return ship.size;
+  const len = Math.hypot(dirX, dirY);
+  if (len <= 1e-9) return axes[1];
+  const ux = dirX / len;
+  const uy = dirY / len;
+  const cos = Math.cos(ship.heading);
+  const sin = Math.sin(ship.heading);
+  const lx = ux * cos + uy * sin;
+  const ly = -ux * sin + uy * cos;
+  return 1 / Math.hypot(lx / axes[0], ly / axes[1]);
+}
+
+/** Distance from ship center to active shield bubble (if up) or visual hull surface (if down). */
+export function directionalSurfaceRadius(
+  ship: ShipState,
+  dirX: number,
+  dirY: number,
+): number {
+  return ship.shieldCurrent > 0
+    ? shieldEnvelopeRadius(ship)
+    : directionalHullRadius(ship, dirX, dirY);
+}
+
 /** Contact pressure grows with shield charge without changing the damage hitbox. */
 export function shieldRepulsorRadius(ship: ShipState): number {
   const charge = clamp(ship.shieldCurrent / Math.max(1, ship.shieldMax), 0, 1);

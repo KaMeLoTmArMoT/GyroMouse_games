@@ -15,16 +15,16 @@ import {
   loadInitialPerformanceHud,
   loadInitialRedSlots,
   loadInitialSelectedMap,
-  slotsFromComposition,
   STORAGE_KEYS,
+  slotsFromComposition,
   writeStorage,
 } from "./components/hud/storage";
 import { useBattleHotkeys } from "./components/hud/useBattleHotkeys";
 import { useWorkerSimulation } from "./components/hud/useWorkerSimulation";
 import { VictoryModal } from "./components/hud/VictoryModal";
 import { PerformanceHud, PerformanceSamples } from "./components/PerformanceHud";
-import { spaceAudio } from "./engine/audioEngine";
 import { configureArena, DEFAULT_ARENA_RADIUS } from "./engine/arenaBoundary";
+import { spaceAudio } from "./engine/audioEngine";
 import type { BattleMapId } from "./engine/battleMaps";
 import { FleetBreakdown } from "./engine/fleetBreakdown";
 import {
@@ -33,19 +33,48 @@ import {
   type FleetSlot,
 } from "./engine/fleetBuilder";
 import { FLEET_PRESETS } from "./engine/fleetPresets";
+import {
+  assembleReworkPreset,
+  getReworkPreset,
+  REWORK_PRESETS,
+  type ReworkPresetId,
+} from "./engine/reworkPresets";
 import { SCENARIOS } from "./engine/scenarios";
 import { isCapitalShip } from "./engine/shieldGeometry";
 import { ClientCombatSimulation } from "./engine/simulation";
 import { INTEL_UNSEEN, shipIntelStatus } from "./engine/teamIntel";
 import type { IntelView } from "./types/combat";
 
-function assembleSimulation(
+function parseReworkPresetId(id: string): ReworkPresetId | undefined {
+  if (!id.startsWith("rework:")) return undefined;
+  const candidate = id.slice("rework:".length);
+  return REWORK_PRESETS.find((preset) => preset === candidate);
+}
+
+export function assembleSimulation(
   blueSlots: FleetSlot[],
   redSlots: FleetSlot[],
   selectedMap: BattleMapId,
   crewVeterancy: Record<"blue" | "red", CrewVeterancy>,
   intelEnabled = false,
+  reworkPresetId?: ReworkPresetId,
 ): ClientCombatSimulation {
+  if (reworkPresetId) {
+    configureArena(DEFAULT_ARENA_RADIUS);
+    const s = new ClientCombatSimulation(selectedMap, { intelEnabled });
+    s.crewVeterancy = { 0: crewVeterancy.blue, 1: crewVeterancy.red };
+    const reinforcements = getReworkPreset(reworkPresetId).reinforcements;
+    if (reinforcements) {
+      const maxWaveTime = reinforcements.waves * reinforcements.intervalS;
+      s.hasPendingReinforcements = () => s.timeElapsed < maxWaveTime;
+    }
+    for (const ship of assembleReworkPreset(reworkPresetId)) {
+      s.addShip(ship);
+    }
+    s.observer = new FleetBreakdown(s);
+    return s;
+  }
+
   const arenaRadius = computeDynamicArenaRadius(blueSlots, redSlots);
   configureArena(arenaRadius);
   const baseX = Math.round(1100 * (arenaRadius / DEFAULT_ARENA_RADIUS));
@@ -89,9 +118,18 @@ export default function App() {
   const [redSlots, setRedSlots] = useState<FleetSlot[]>(() => loadInitialRedSlots(enemyPresetId));
 
   const [sim, setSim] = useState<ClientCombatSimulation>(() =>
-    assembleSimulation(blueSlots, redSlots, selectedMap, crewVeterancy, fogOfWar),
+    assembleSimulation(
+      blueSlots,
+      redSlots,
+      selectedMap,
+      crewVeterancy,
+      fogOfWar,
+      parseReworkPresetId(enemyPresetId),
+    ),
   );
-  const [selectedShipId, setSelectedShipId] = useState<string | null>("blue_bb_0");
+  const [selectedShipId, setSelectedShipId] = useState<string | null>(
+    () => sim.ships[0]?.id ?? null,
+  );
   const [selectedProjectileId, setSelectedProjectileId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -126,8 +164,14 @@ export default function App() {
   }, [speed]);
 
   useEffect(() => writeStorage(STORAGE_KEYS.activeTab, activeTab), [activeTab]);
-  useEffect(() => writeStorage(STORAGE_KEYS.builderActiveSide, builderActiveSide), [builderActiveSide]);
-  useEffect(() => writeStorage(STORAGE_KEYS.performanceHud, String(showPerformance)), [showPerformance]);
+  useEffect(
+    () => writeStorage(STORAGE_KEYS.builderActiveSide, builderActiveSide),
+    [builderActiveSide],
+  );
+  useEffect(
+    () => writeStorage(STORAGE_KEYS.performanceHud, String(showPerformance)),
+    [showPerformance],
+  );
   useEffect(() => writeStorage(STORAGE_KEYS.fogOfWar, String(fogOfWar)), [fogOfWar]);
   useEffect(() => writeStorage(STORAGE_KEYS.intelView, intelView), [intelView]);
   useEffect(() => writeStorage(STORAGE_KEYS.userSlots, JSON.stringify(blueSlots)), [blueSlots]);
@@ -151,6 +195,7 @@ export default function App() {
     performanceSamples,
     () => setTick((tick) => (tick + 1) % 10000),
     fogOfWar,
+    parseReworkPresetId(enemyPresetId),
   );
 
   useEffect(() => {
@@ -172,6 +217,23 @@ export default function App() {
   });
 
   const selectEnemyPreset = (id: string) => {
+    const reworkPresetId = parseReworkPresetId(id);
+    if (reworkPresetId) {
+      const s = assembleSimulation(
+        blueSlots,
+        redSlots,
+        selectedMap,
+        crewVeterancy,
+        fogOfWar,
+        reworkPresetId,
+      );
+      setSim(s);
+      setSelectedShipId(s.ships[0]?.id ?? null);
+      setSelectedProjectileId(null);
+      setShowVictoryModal(true);
+      setEnemyPresetId(id);
+      return;
+    }
     const scenario = SCENARIOS.find((s) => `scenario:${s.id}` === id);
     const preset = FLEET_PRESETS.find((p) => p.id === id);
     if (scenario) {
@@ -185,7 +247,9 @@ export default function App() {
 
   const updateBlueSlots = (slots: FleetSlot[]) => {
     setBlueSlots(slots);
-    if (enemyPresetId.startsWith("scenario:")) setEnemyPresetId("custom");
+    if (enemyPresetId.startsWith("scenario:") || enemyPresetId.startsWith("rework:")) {
+      setEnemyPresetId("custom");
+    }
   };
 
   const updateRedSlots = (slots: FleetSlot[]) => {
@@ -194,7 +258,14 @@ export default function App() {
   };
 
   const resetBattle = () => {
-    const s = assembleSimulation(blueSlots, redSlots, selectedMap, crewVeterancy, fogOfWar);
+    const s = assembleSimulation(
+      blueSlots,
+      redSlots,
+      selectedMap,
+      crewVeterancy,
+      fogOfWar,
+      parseReworkPresetId(enemyPresetId),
+    );
     setSim(s);
     setSelectedShipId(s.ships[0]?.id ?? null);
     setSelectedProjectileId(null);

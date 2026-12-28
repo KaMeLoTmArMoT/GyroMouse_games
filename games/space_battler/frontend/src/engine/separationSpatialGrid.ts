@@ -2,9 +2,7 @@ import type { ShipState } from "../types/combat";
 import { ARENA_RADIUS } from "./arenaBoundary";
 import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { flakThreatRadius } from "./shipProfiles";
-
-// Index geometry only; this does not change any physical clearance or arena bound.
-const CELL_SIZE = 256;
+import { SPATIAL_CELL_SIZE } from "./spatialGridConstants";
 
 export const GRID_FLAG_ALIVE = 1 << 0;
 export const GRID_FLAG_CAPITAL = 1 << 1;
@@ -31,16 +29,24 @@ export class SeparationSpatialGrid {
   readonly shipIndexByShip = new Map<ShipState, number>();
   aliveNonStrikeCraftCount = 0;
   hasExtraTeams = false;
+  strikeCount = 0;
+  nonStrikeCount = 0;
   private width = 0;
   private origin = 0;
-  private heads = new Int32Array(0);
+  private strikeHeads = new Int32Array(0);
+  private nonStrikeHeads = new Int32Array(0);
   private cellTeam0Count = new Uint16Array(0);
   private cellTeam1Count = new Uint16Array(0);
-  private cellEnvelope = new Float64Array(0);
-  private cellVelocityX = new Float64Array(0);
-  private cellVelocityY = new Float64Array(0);
-  private cellMinVelocityX = new Float64Array(0);
-  private cellMinVelocityY = new Float64Array(0);
+  private strikeCellEnvelope = new Float64Array(0);
+  private strikeCellVelocityX = new Float64Array(0);
+  private strikeCellVelocityY = new Float64Array(0);
+  private strikeCellMinVelocityX = new Float64Array(0);
+  private strikeCellMinVelocityY = new Float64Array(0);
+  private nonStrikeCellEnvelope = new Float64Array(0);
+  private nonStrikeCellVelocityX = new Float64Array(0);
+  private nonStrikeCellVelocityY = new Float64Array(0);
+  private nonStrikeCellMinVelocityX = new Float64Array(0);
+  private nonStrikeCellMinVelocityY = new Float64Array(0);
   private next = new Int32Array(256);
   private candidates = new Uint32Array(8);
   private wordCount = 0;
@@ -48,20 +54,36 @@ export class SeparationSpatialGrid {
   private maxEnvelope = 0;
   private maxVelocityX = 0;
   private maxVelocityY = 0;
+  private maxStrikeEnvelope = 0;
+  private maxStrikeVelocityX = 0;
+  private maxStrikeVelocityY = 0;
+  private maxNonStrikeSize = 0;
+  private maxNonStrikeEnvelope = 0;
+  private maxNonStrikeVelocityX = 0;
+  private maxNonStrikeVelocityY = 0;
+  private maxObstacleVelocityX = 0;
+  private maxObstacleVelocityY = 0;
 
   rebuild(ships: ShipState[]): void {
     this.ships = ships;
-    const width = Math.max(1, Math.ceil((2 * ARENA_RADIUS) / CELL_SIZE));
+    const width = Math.max(1, Math.ceil((2 * ARENA_RADIUS) / SPATIAL_CELL_SIZE));
     if (width !== this.width) {
       this.width = width;
-      this.heads = new Int32Array(width * width);
-      this.cellTeam0Count = new Uint16Array(width * width);
-      this.cellTeam1Count = new Uint16Array(width * width);
-      this.cellEnvelope = new Float64Array(width * width);
-      this.cellVelocityX = new Float64Array(width * width);
-      this.cellVelocityY = new Float64Array(width * width);
-      this.cellMinVelocityX = new Float64Array(width * width);
-      this.cellMinVelocityY = new Float64Array(width * width);
+      const cellCount = width * width;
+      this.strikeHeads = new Int32Array(cellCount);
+      this.nonStrikeHeads = new Int32Array(cellCount);
+      this.cellTeam0Count = new Uint16Array(cellCount);
+      this.cellTeam1Count = new Uint16Array(cellCount);
+      this.strikeCellEnvelope = new Float64Array(cellCount);
+      this.strikeCellVelocityX = new Float64Array(cellCount);
+      this.strikeCellVelocityY = new Float64Array(cellCount);
+      this.strikeCellMinVelocityX = new Float64Array(cellCount);
+      this.strikeCellMinVelocityY = new Float64Array(cellCount);
+      this.nonStrikeCellEnvelope = new Float64Array(cellCount);
+      this.nonStrikeCellVelocityX = new Float64Array(cellCount);
+      this.nonStrikeCellVelocityY = new Float64Array(cellCount);
+      this.nonStrikeCellMinVelocityX = new Float64Array(cellCount);
+      this.nonStrikeCellMinVelocityY = new Float64Array(cellCount);
     }
     this.origin = ARENA_RADIUS;
     if (ships.length > this.next.length) {
@@ -82,19 +104,36 @@ export class SeparationSpatialGrid {
     this.shipIndexByShip.clear();
     this.aliveNonStrikeCraftCount = 0;
     this.hasExtraTeams = false;
+    this.strikeCount = 0;
+    this.nonStrikeCount = 0;
     this.wordCount = Math.ceil(ships.length / 32);
-    this.heads.fill(-1);
+    this.strikeHeads.fill(-1);
+    this.nonStrikeHeads.fill(-1);
     this.cellTeam0Count.fill(0);
     this.cellTeam1Count.fill(0);
-    this.cellEnvelope.fill(0);
-    this.cellVelocityX.fill(-Infinity);
-    this.cellVelocityY.fill(-Infinity);
-    this.cellMinVelocityX.fill(Infinity);
-    this.cellMinVelocityY.fill(Infinity);
+    this.strikeCellEnvelope.fill(0);
+    this.strikeCellVelocityX.fill(-Infinity);
+    this.strikeCellVelocityY.fill(-Infinity);
+    this.strikeCellMinVelocityX.fill(Infinity);
+    this.strikeCellMinVelocityY.fill(Infinity);
+    this.nonStrikeCellEnvelope.fill(0);
+    this.nonStrikeCellVelocityX.fill(-Infinity);
+    this.nonStrikeCellVelocityY.fill(-Infinity);
+    this.nonStrikeCellMinVelocityX.fill(Infinity);
+    this.nonStrikeCellMinVelocityY.fill(Infinity);
     this.maxSize = 0;
     this.maxEnvelope = 0;
     this.maxVelocityX = 0;
     this.maxVelocityY = 0;
+    this.maxStrikeEnvelope = 0;
+    this.maxStrikeVelocityX = 0;
+    this.maxStrikeVelocityY = 0;
+    this.maxNonStrikeSize = 0;
+    this.maxNonStrikeEnvelope = 0;
+    this.maxNonStrikeVelocityX = 0;
+    this.maxNonStrikeVelocityY = 0;
+    this.maxObstacleVelocityX = 0;
+    this.maxObstacleVelocityY = 0;
     // Include docked, debris and dead entries: separation's eligibility remains live.
     for (let index = 0; index < ships.length; index++) {
       const ship = ships[index];
@@ -103,6 +142,8 @@ export class SeparationSpatialGrid {
       const py = ship.pos[1];
       const vx = ship.velocity[0];
       const vy = ship.velocity[1];
+      const absVx = Math.abs(vx);
+      const absVy = Math.abs(vy);
       const shieldRadius = shieldEnvelopeRadius(ship);
       const envelope = Math.max(ship.size, shieldRadius);
       const hull = ship.hullClass;
@@ -143,91 +184,252 @@ export class SeparationSpatialGrid {
         else if (ship.team === 1) this.cellTeam1Count[cell]++;
         else this.hasExtraTeams = true;
       }
-      this.next[index] = this.heads[cell];
-      this.heads[cell] = index;
-      this.cellEnvelope[cell] = Math.max(this.cellEnvelope[cell], envelope);
-      this.cellVelocityX[cell] = Math.max(this.cellVelocityX[cell], vx);
-      this.cellVelocityY[cell] = Math.max(this.cellVelocityY[cell], vy);
-      this.cellMinVelocityX[cell] = Math.min(this.cellMinVelocityX[cell], vx);
-      this.cellMinVelocityY[cell] = Math.min(this.cellMinVelocityY[cell], vy);
-      this.maxSize = Math.max(this.maxSize, ship.size);
-      this.maxEnvelope = Math.max(this.maxEnvelope, envelope);
-      this.maxVelocityX = Math.max(this.maxVelocityX, Math.abs(vx));
-      this.maxVelocityY = Math.max(this.maxVelocityY, Math.abs(vy));
+      if (isStrike) {
+        this.strikeCount++;
+        this.next[index] = this.strikeHeads[cell];
+        this.strikeHeads[cell] = index;
+        if (envelope > this.strikeCellEnvelope[cell]) this.strikeCellEnvelope[cell] = envelope;
+        if (vx > this.strikeCellVelocityX[cell]) this.strikeCellVelocityX[cell] = vx;
+        if (vy > this.strikeCellVelocityY[cell]) this.strikeCellVelocityY[cell] = vy;
+        if (vx < this.strikeCellMinVelocityX[cell]) this.strikeCellMinVelocityX[cell] = vx;
+        if (vy < this.strikeCellMinVelocityY[cell]) this.strikeCellMinVelocityY[cell] = vy;
+        if (envelope > this.maxStrikeEnvelope) this.maxStrikeEnvelope = envelope;
+        if (absVx > this.maxStrikeVelocityX) this.maxStrikeVelocityX = absVx;
+        if (absVy > this.maxStrikeVelocityY) this.maxStrikeVelocityY = absVy;
+      } else {
+        this.nonStrikeCount++;
+        this.next[index] = this.nonStrikeHeads[cell];
+        this.nonStrikeHeads[cell] = index;
+        if (envelope > this.nonStrikeCellEnvelope[cell]) {
+          this.nonStrikeCellEnvelope[cell] = envelope;
+        }
+        if (vx > this.nonStrikeCellVelocityX[cell]) this.nonStrikeCellVelocityX[cell] = vx;
+        if (vy > this.nonStrikeCellVelocityY[cell]) this.nonStrikeCellVelocityY[cell] = vy;
+        if (vx < this.nonStrikeCellMinVelocityX[cell]) this.nonStrikeCellMinVelocityX[cell] = vx;
+        if (vy < this.nonStrikeCellMinVelocityY[cell]) this.nonStrikeCellMinVelocityY[cell] = vy;
+        if (ship.size > this.maxNonStrikeSize) this.maxNonStrikeSize = ship.size;
+        if (envelope > this.maxNonStrikeEnvelope) this.maxNonStrikeEnvelope = envelope;
+        if (absVx > this.maxNonStrikeVelocityX) this.maxNonStrikeVelocityX = absVx;
+        if (absVy > this.maxNonStrikeVelocityY) this.maxNonStrikeVelocityY = absVy;
+      }
+      if (ship.size > this.maxSize) this.maxSize = ship.size;
+      if (envelope > this.maxEnvelope) this.maxEnvelope = envelope;
+      if (absVx > this.maxVelocityX) this.maxVelocityX = absVx;
+      if (absVy > this.maxVelocityY) this.maxVelocityY = absVy;
+      if (capital || ship.size >= 30) {
+        if (absVx > this.maxObstacleVelocityX) this.maxObstacleVelocityX = absVx;
+        if (absVy > this.maxObstacleVelocityY) this.maxObstacleVelocityY = absVy;
+      }
+    }
+  }
+
+  private markLayerSeparation(
+    posX: number,
+    posY: number,
+    velX: number,
+    velY: number,
+    envelope: number,
+    baseClearance: number,
+    pad: number,
+    maxLayerEnvelope: number,
+    maxLayerVelX: number,
+    maxLayerVelY: number,
+    heads: Int32Array,
+    cellEnvelope: Float64Array,
+    cellVelX: Float64Array,
+    cellVelY: Float64Array,
+    cellMinVelX: Float64Array,
+    cellMinVelY: Float64Array,
+  ): void {
+    const clearance = Math.max(baseClearance, envelope + maxLayerEnvelope + 30);
+    const closing = Math.abs(velX) + maxLayerVelX + Math.abs(velY) + maxLayerVelY;
+    const radius = clearance + (closing * closing) / 440 + closing * 0.15 + pad;
+    // Round outward so a cell-edge rounding difference cannot omit a narrowphase peer.
+    const padding = Math.max(1, radius) * Number.EPSILON * 8;
+    const minX = this.cell(posX - radius - padding);
+    const maxX = this.cell(posX + radius + padding);
+    const minY = this.cell(posY - radius - padding);
+    const maxY = this.cell(posY + radius + padding);
+    const width = this.width;
+    const origin = this.origin;
+    const next = this.next;
+    const candidates = this.candidates;
+    for (let y = minY; y <= maxY; y++) {
+      const row = y * width;
+      const dy = Math.max(
+        0,
+        y === 0 ? 0 : y * SPATIAL_CELL_SIZE - origin - posY,
+        y === width - 1 ? 0 : posY - ((y + 1) * SPATIAL_CELL_SIZE - origin),
+      );
+      const dySq = dy * dy;
+      for (let x = minX; x <= maxX; x++) {
+        const cell = row + x;
+        const head = heads[cell];
+        if (head === -1) continue;
+        const cellClosing =
+          Math.max(Math.abs(velX - cellMinVelX[cell]), Math.abs(velX - cellVelX[cell])) +
+          Math.max(Math.abs(velY - cellMinVelY[cell]), Math.abs(velY - cellVelY[cell]));
+        const cellClearance = Math.max(baseClearance, envelope + cellEnvelope[cell] + 30);
+        const cellRadius =
+          cellClearance + (cellClosing * cellClosing) / 440 + cellClosing * 0.15 + pad;
+        const paddedRadius = cellRadius + Math.max(1, cellRadius) * Number.EPSILON * 8;
+        // Edge buckets extend to infinity because insertion clamps arena overflow.
+        const dx = Math.max(
+          0,
+          x === 0 ? 0 : x * SPATIAL_CELL_SIZE - origin - posX,
+          x === width - 1 ? 0 : posX - ((x + 1) * SPATIAL_CELL_SIZE - origin),
+        );
+        if (dx * dx + dySq > paddedRadius * paddedRadius) continue;
+        for (let index = head; index !== -1; index = next[index]) {
+          candidates[index >>> 5] |= 1 << (index & 31);
+        }
+      }
+    }
+  }
+
+  private markLayerRadius(posX: number, posY: number, radius: number, heads: Int32Array): void {
+    const padding = Math.max(1, radius) * Number.EPSILON * 8;
+    const paddedRadius = radius + padding;
+    const paddedRadiusSq = paddedRadius * paddedRadius;
+    const minX = this.cell(posX - paddedRadius);
+    const maxX = this.cell(posX + paddedRadius);
+    const minY = this.cell(posY - paddedRadius);
+    const maxY = this.cell(posY + paddedRadius);
+    const width = this.width;
+    const origin = this.origin;
+    const next = this.next;
+    const candidates = this.candidates;
+    for (let y = minY; y <= maxY; y++) {
+      const row = y * width;
+      const dy = Math.max(
+        0,
+        y === 0 ? 0 : y * SPATIAL_CELL_SIZE - origin - posY,
+        y === width - 1 ? 0 : posY - ((y + 1) * SPATIAL_CELL_SIZE - origin),
+      );
+      const dySq = dy * dy;
+      for (let x = minX; x <= maxX; x++) {
+        const head = heads[row + x];
+        if (head === -1) continue;
+        const dx = Math.max(
+          0,
+          x === 0 ? 0 : x * SPATIAL_CELL_SIZE - origin - posX,
+          x === width - 1 ? 0 : posX - ((x + 1) * SPATIAL_CELL_SIZE - origin),
+        );
+        if (dx * dx + dySq > paddedRadiusSq) continue;
+        for (let index = head; index !== -1; index = next[index]) {
+          candidates[index >>> 5] |= 1 << (index & 31);
+        }
+      }
     }
   }
 
   query(ship: ShipState, neighborhoodRadius?: number): void {
-    const envelope = Math.max(ship.size, shieldEnvelopeRadius(ship));
-    // Upper bounds of the existing pairwise capital/escort/envelope clearance and
-    // L1 closing-speed early-out, including the escort's additional braking buffer.
-    const clearance =
-      neighborhoodRadius !== undefined
-        ? 0
-        : ship.hullClass === "strike_craft"
-          ? envelope + this.maxEnvelope + 30
-          : Math.max(
-              420,
-              220,
-              ship.size + this.maxSize + 90,
-              envelope + this.maxEnvelope + 30,
-            );
-    const closing =
-      Math.abs(ship.velocity[0]) +
-      this.maxVelocityX +
-      Math.abs(ship.velocity[1]) +
-      this.maxVelocityY;
-    const radius =
-      neighborhoodRadius ?? clearance + (closing * closing) / 440 + closing * 0.15 + 90;
-    // Round outward so a cell-edge rounding difference cannot omit a narrowphase peer.
-    const padding = Math.max(1, radius) * Number.EPSILON * 8;
-    const minX = this.cell(ship.pos[0] - radius - padding);
-    const maxX = this.cell(ship.pos[0] + radius + padding);
-    const minY = this.cell(ship.pos[1] - radius - padding);
-    const maxY = this.cell(ship.pos[1] + radius + padding);
     this.candidates.fill(0, 0, this.wordCount);
-    for (let y = minY; y <= maxY; y++) {
-      for (let x = minX; x <= maxX; x++) {
-        const cell = y * this.width + x;
-        if (this.heads[cell] === -1) continue;
-        if (neighborhoodRadius !== undefined || ship.hullClass === "strike_craft") {
-          // Fighters have neither capital-pair nor escort clearance. Bound their
-          // narrowphase with this cell's envelopes and momentum, not distant capitals.
-          const cellClosing =
-            Math.max(
-              Math.abs(ship.velocity[0] - this.cellMinVelocityX[cell]),
-              Math.abs(ship.velocity[0] - this.cellVelocityX[cell]),
-            ) +
-            Math.max(
-              Math.abs(ship.velocity[1] - this.cellMinVelocityY[cell]),
-              Math.abs(ship.velocity[1] - this.cellVelocityY[cell]),
-            );
-          const cellRadius =
-            neighborhoodRadius ??
-            envelope +
-              this.cellEnvelope[cell] +
-              30 +
-              (cellClosing * cellClosing) / 440 +
-              cellClosing * 0.15 +
-              90;
-          const paddedRadius = cellRadius + Math.max(1, cellRadius) * Number.EPSILON * 8;
-          // Edge buckets extend to infinity because insertion clamps arena overflow.
-          const dx = Math.max(
-            0,
-            x === 0 ? 0 : x * CELL_SIZE - this.origin - ship.pos[0],
-            x === this.width - 1 ? 0 : ship.pos[0] - ((x + 1) * CELL_SIZE - this.origin),
-          );
-          const dy = Math.max(
-            0,
-            y === 0 ? 0 : y * CELL_SIZE - this.origin - ship.pos[1],
-            y === this.width - 1 ? 0 : ship.pos[1] - ((y + 1) * CELL_SIZE - this.origin),
-          );
-          if (dx * dx + dy * dy > paddedRadius * paddedRadius) continue;
-        }
-        for (let index = this.heads[cell]; index !== -1; index = this.next[index]) {
-          this.candidates[index >>> 5] |= 1 << (index & 31);
-        }
+    const posX = ship.pos[0];
+    const posY = ship.pos[1];
+    if (neighborhoodRadius !== undefined) {
+      if (this.strikeCount > 0) {
+        this.markLayerRadius(posX, posY, neighborhoodRadius, this.strikeHeads);
       }
+      if (this.nonStrikeCount > 0) {
+        this.markLayerRadius(posX, posY, neighborhoodRadius, this.nonStrikeHeads);
+      }
+      return;
+    }
+    const envelope = Math.max(ship.size, shieldEnvelopeRadius(ship));
+    const velX = ship.velocity[0];
+    const velY = ship.velocity[1];
+    const isStrike = ship.hullClass === "strike_craft";
+    // Strike craft have neither capital-pair nor escort clearance against any hull.
+    if (this.strikeCount > 0) {
+      this.markLayerSeparation(
+        posX,
+        posY,
+        velX,
+        velY,
+        envelope,
+        0,
+        90,
+        this.maxStrikeEnvelope,
+        this.maxStrikeVelocityX,
+        this.maxStrikeVelocityY,
+        this.strikeHeads,
+        this.strikeCellEnvelope,
+        this.strikeCellVelocityX,
+        this.strikeCellVelocityY,
+        this.strikeCellMinVelocityX,
+        this.strikeCellMinVelocityY,
+      );
+    }
+    if (this.nonStrikeCount > 0) {
+      const nonStrikeBaseClearance = isStrike
+        ? 0
+        : Math.max(420, 220, ship.size + this.maxNonStrikeSize + 90);
+      const nonStrikePad = ship.hullClass === "corvette" ? 130 : 90;
+      this.markLayerSeparation(
+        posX,
+        posY,
+        velX,
+        velY,
+        envelope,
+        nonStrikeBaseClearance,
+        nonStrikePad,
+        this.maxNonStrikeEnvelope,
+        this.maxNonStrikeVelocityX,
+        this.maxNonStrikeVelocityY,
+        this.nonStrikeHeads,
+        this.nonStrikeCellEnvelope,
+        this.nonStrikeCellVelocityX,
+        this.nonStrikeCellVelocityY,
+        this.nonStrikeCellMinVelocityX,
+        this.nonStrikeCellMinVelocityY,
+      );
+    }
+  }
+
+  /** Query only non-strike craft using tight non-strike separation bounds (e.g. capitals with heavy peers). */
+  queryNonStrikeSeparation(ship: ShipState): void {
+    this.candidates.fill(0, 0, this.wordCount);
+    if (this.nonStrikeCount === 0) return;
+    const envelope = Math.max(ship.size, shieldEnvelopeRadius(ship));
+    const nonStrikeBaseClearance =
+      ship.hullClass === "strike_craft"
+        ? 0
+        : Math.max(420, 220, ship.size + this.maxNonStrikeSize + 90);
+    const nonStrikePad = ship.hullClass === "corvette" ? 130 : 90;
+    this.markLayerSeparation(
+      ship.pos[0],
+      ship.pos[1],
+      ship.velocity[0],
+      ship.velocity[1],
+      envelope,
+      nonStrikeBaseClearance,
+      nonStrikePad,
+      this.maxNonStrikeEnvelope,
+      this.maxNonStrikeVelocityX,
+      this.maxNonStrikeVelocityY,
+      this.nonStrikeHeads,
+      this.nonStrikeCellEnvelope,
+      this.nonStrikeCellVelocityX,
+      this.nonStrikeCellVelocityY,
+      this.nonStrikeCellMinVelocityX,
+      this.nonStrikeCellMinVelocityY,
+    );
+  }
+
+  /** Query only strike craft in cells overlapping the circle (posX, posY, radius). */
+  queryStrike(posX: number, posY: number, radius: number): void {
+    this.candidates.fill(0, 0, this.wordCount);
+    if (this.strikeCount > 0) {
+      this.markLayerRadius(posX, posY, radius, this.strikeHeads);
+    }
+  }
+
+  /** Query only non-strike craft in cells overlapping the circle (posX, posY, radius). */
+  queryNonStrike(posX: number, posY: number, radius: number): void {
+    this.candidates.fill(0, 0, this.wordCount);
+    if (this.nonStrikeCount > 0) {
+      this.markLayerRadius(posX, posY, radius, this.nonStrikeHeads);
     }
   }
 
@@ -239,11 +441,18 @@ export class SeparationSpatialGrid {
     const minY = this.cell(posY - radius - padding);
     const maxY = this.cell(posY + radius + padding);
     this.candidates.fill(0, 0, this.wordCount);
+    const width = this.width;
+    const next = this.next;
+    const candidates = this.candidates;
     for (let y = minY; y <= maxY; y++) {
+      const row = y * width;
       for (let x = minX; x <= maxX; x++) {
-        const cell = y * this.width + x;
-        for (let index = this.heads[cell]; index !== -1; index = this.next[index]) {
-          this.candidates[index >>> 5] |= 1 << (index & 31);
+        const cell = row + x;
+        for (let index = this.strikeHeads[cell]; index !== -1; index = next[index]) {
+          candidates[index >>> 5] |= 1 << (index & 31);
+        }
+        for (let index = this.nonStrikeHeads[cell]; index !== -1; index = next[index]) {
+          candidates[index >>> 5] |= 1 << (index & 31);
         }
       }
     }
@@ -266,6 +475,11 @@ export class SeparationSpatialGrid {
 
   maxSpeedBound(): number {
     return Math.hypot(this.maxVelocityX, this.maxVelocityY);
+  }
+
+  /** Speed bound for hulls eligible as ship-avoidance obstacles (capitals or size >= 30). */
+  maxObstacleSpeedBound(): number {
+    return Math.hypot(this.maxObstacleVelocityX, this.maxObstacleVelocityY);
   }
 
   /** O(1) 3x3 cell-neighborhood team counts for alive, undocked, non-debris hulls. */
@@ -293,6 +507,9 @@ export class SeparationSpatialGrid {
   private cell(position: number): number {
     // Clamping both insertion and query is monotonic, hence conservative even for
     // hulls far outside the arena: overflow shares the corresponding edge bucket.
-    return Math.max(0, Math.min(this.width - 1, Math.floor((position + this.origin) / CELL_SIZE)));
+    return Math.max(
+      0,
+      Math.min(this.width - 1, Math.floor((position + this.origin) / SPATIAL_CELL_SIZE)),
+    );
   }
 }

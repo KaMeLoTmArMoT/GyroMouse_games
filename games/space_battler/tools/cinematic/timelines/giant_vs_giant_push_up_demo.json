@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "id": "giant_vs_giant_push_up_demo",
+  "preset": "giant_vs_giant",
+  "seed": 42,
+  "beatMap": "../maps/push_up_techno.json",
+  "window": {
+    "startSec": 10,
+    "endSec": 44,
+    "startTick": 600,
+    "endTick": 2640
+  },
+  "defaults": {
+    "timeScale": 1.0,
+    "shakeGain": 0.0,
+    "glowPulse": 0.15,
+    "transitionMs": 450
+  },
+  "cues": [
+    {
+      "id": "approach_wide",
+      "kind": "camera",
+      "startSec": 10,
+      "endSec": 20,
+      "startTick": 600,
+      "endTick": 1200,
+      "camera": {
+        "mode": "pair_fit",
+        "zoom": 0.22,
+        "offsetX": 0,
+        "offsetY": 0
+      },
+      "fx": {
+        "timeScale": 1.0,
+        "shakeGain": 0.0,
+        "glowPulse": 0.18
+      },
+      "note": "Breakdown approach: clean wide silhouette of both Giants closing distance."
+    },
+    {
+      "id": "buildup_anticipation",
+      "kind": "buildup",
+      "startSec": 20,
+      "endSec": 23,
+      "startTick": 1200,
+      "endTick": 1380,
+      "camera": {
+        "mode": "focus_ship",
+        "target": "team0_flagship",
+        "zoom": 0.42,
+        "offsetX": 140,
+        "offsetY": 0
+      },
+      "fx": {
+        "timeScale": 0.65,
+        "shakeGain": 0.12,
+        "glowPulse": 0.45
+      },
+      "note": "Pre-drop slow-mo tension and tightening framing on Human Giant before impact."
+    },
+    {
+      "id": "drop_impact",
+      "kind": "drop",
+      "startSec": 23,
+      "endSec": 28,
+      "startTick": 1380,
+      "endTick": 1680,
+      "camera": {
+        "mode": "pair_fit",
+        "zoom": 0.34,
+        "offsetX": 0,
+        "offsetY": 0
+      },
+      "fx": {
+        "timeScale": 1.0,
+        "shakeGain": 0.85,
+        "glowPulse": 0.9,
+        "beatPulse": true,
+        "hitImpulse": 1.0
+      },
+      "note": "Primary drop at 23s (tick 1380): snap framing to exchange with beat shake and glow."
+    },
+    {
+      "id": "drop_alien_counter",
+      "kind": "drop",
+      "startSec": 28,
+      "endSec": 36,
+      "startTick": 1680,
+      "endTick": 2160,
+      "camera": {
+        "mode": "focus_ship",
+        "target": "team1_flagship",
+        "zoom": 0.4,
+        "offsetX": -120,
+        "offsetY": 0
+      },
+      "fx": {
+        "timeScale": 1.0,
+        "shakeGain": 0.65,
+        "glowPulse": 0.78,
+        "beatPulse": true
+      },
+      "note": "Sustained drop (avgEnergy 0.905): nose-on pressure view of Alien Giant."
+    },
+    {
+      "id": "drop_finale_pullback",
+      "kind": "camera",
+      "startSec": 36,
+      "endSec": 44,
+      "startTick": 2160,
+      "endTick": 2640,
+      "camera": {
+        "mode": "pair_fit",
+        "zoom": 0.26,
+        "offsetX": 0,
+        "offsetY": 0
+      },
+      "fx": {
+        "timeScale": 0.9,
+        "shakeGain": 0.45,
+        "glowPulse": 0.65,
+        "beatPulse": true
+      },
+      "note": "Smooth pull-back framing the full salvo exchange to close the 34s demo clip."
+    }
+  ]
+}

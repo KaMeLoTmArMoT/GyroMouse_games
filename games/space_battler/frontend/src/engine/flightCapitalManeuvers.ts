@@ -5,12 +5,7 @@ import type {
   TurretMountState,
   Vector2,
 } from "../types/combat";
-import {
-  activeArenaRadius,
-  ARENA_RADIUS,
-  arenaAnticipation,
-  arenaVelocity,
-} from "./arenaBoundary";
+import { ARENA_RADIUS, activeArenaRadius, arenaAnticipation, arenaVelocity } from "./arenaBoundary";
 import {
   closeToKillTarget,
   damagedTargetPriority,
@@ -43,15 +38,25 @@ import {
   vecScale,
   vecSub,
 } from "./math2d";
-import {
-  type NavigationContext,
-  navigationContext,
-  shipPhaseHash,
-} from "./navigationContext";
-import { isCapitalShip } from "./shieldGeometry";
+import { type NavigationContext, navigationContext, shipPhaseHash } from "./navigationContext";
+import { isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
 import { type CapitalFlightDoctrine, SHIP_DOCTRINES } from "./shipDoctrines";
 
 export const FIGHTER_DISPERSAL_RADIUS = 200;
+export const BROADSIDE_FLIP_COOLDOWN = 52; // 45-60 s spec range
+
+export function shouldFlipBroadside(
+  activeSideRatio: number,
+  oppositeSideRatio: number,
+  timeSinceLastFlip: number,
+  cooldownSeconds = BROADSIDE_FLIP_COOLDOWN,
+): boolean {
+  return (
+    activeSideRatio < 0.25 &&
+    oppositeSideRatio > activeSideRatio + 0.2 &&
+    timeSinceLastFlip >= cooldownSeconds
+  );
+}
 
 export function fighterIngressHeading(bearing: number, wingIndex: number): number {
   const flank = [0, 1, -1][wingIndex % 3];
@@ -145,7 +150,13 @@ function defensiveStandoff(
   let correctedX = velocity[0];
   let correctedY = velocity[1];
   let changed = false;
-  for (const enemy of navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships) {
+  const nav = navigationContext(ships);
+  const enemies =
+    (damaged
+      ? nav?.teamEnemies.get(ship.team)
+      : nav?.teamEnemyCapitals.get(ship.team)) ?? ships;
+  for (let i = 0; i < enemies.length; i++) {
+    const enemy = enemies[i];
     // Fighter runs already manage their own clearance; capitals must not chase their
     // rapidly changing bearings with full-speed defensive translation.
     if (
@@ -242,7 +253,21 @@ function updateBroadsideManeuver(
   const relativeY = target.velocity[1] - ship.velocity[1];
   const bearingRate = Math.abs(dx * relativeY - dy * relativeX) / Math.max(1, distance * distance);
   const slot = Number(ship.id.split("_").at(-1)) || 0;
-  const initialSide = ship.broadsideSide ?? (slot % 2 === 0 ? 1 : -1);
+  const fallbackSide = slot % 2 === 0 ? 1 : -1;
+  let initialSide = ship.broadsideSide;
+  if (initialSide === undefined) {
+    if (ship.hullModel === "human_obereg_giant") {
+      const starboardError = Math.abs(
+        normalizeAngle(aimBearing - doctrine.broadside.arcOffset - ship.heading),
+      );
+      const portError = Math.abs(
+        normalizeAngle(aimBearing + doctrine.broadside.arcOffset - ship.heading),
+      );
+      initialSide = portError < starboardError ? -1 : starboardError < portError ? 1 : fallbackSide;
+    } else {
+      initialSide = fallbackSide;
+    }
+  }
   // Import legacy capital state once, then expose reducer output to existing callers.
   const previous =
     ship.broadsideCycle ??
@@ -287,7 +312,7 @@ function standoffDistance(
   secondaryRange ||= primaryRange;
   const nominal =
     order.stance === "max_range"
-      ? Math.min(primaryRange * 0.85, 1500)
+      ? Math.min(primaryRange * 0.85, Math.max(1500, doctrine.optimalDistanceLimit ?? 1500))
       : order.stance === "brawl"
         ? doctrine.brawlDistance
         : Math.min(secondaryRange * 0.9, doctrine.optimalDistanceLimit);
@@ -336,11 +361,9 @@ export function carrierStandoffVelocity(
       anchor = enemyCenter;
       drift = [0, 0];
     }
-    enemies = context.teamEnemies.get(ship.team) ?? ships;
+    enemies = context.teamEnemyCapitals.get(ship.team) ?? ships;
   } else {
-    const filteredEnemies = ships.filter(
-      (peer) => isCombatAlive(peer) && peer.team !== ship.team,
-    );
+    const filteredEnemies = ships.filter((peer) => isCombatAlive(peer) && peer.team !== ship.team);
     if (!filteredEnemies.length) return [0, 0];
     const capitals = ships.filter(
       (peer) =>
@@ -363,7 +386,9 @@ export function carrierStandoffVelocity(
       : ([0, 0] as Vector2);
     enemies = filteredEnemies;
   }
-  const hasCapitals = context ? context.getTeamCentroid(ship.team).capitalCount > 0 : anchor !== enemyCenter;
+  const hasCapitals = context
+    ? context.getTeamCentroid(ship.team).capitalCount > 0
+    : anchor !== enemyCenter;
   const forward = vecNormalize(vecSub(enemyCenter, hasCapitals ? anchor : ship.pos));
   const direction: Vector2 =
     vecDistance([0, 0], forward) > 1e-6
@@ -504,7 +529,8 @@ export function capitalIntent(
         enemySumY += peer.pos[1];
         enemyCount++;
         hasHostileDreadnought ||= peer.hullClass === "dreadnought";
-        hasNonFighterEnemy ||= !peer.isDocked && !peer.isDebris && peer.hullClass !== "strike_craft";
+        hasNonFighterEnemy ||=
+          !peer.isDocked && !peer.isDebris && peer.hullClass !== "strike_craft";
         continue;
       }
       if (
@@ -661,21 +687,16 @@ export function capitalIntent(
       }
     }
     const sep = calculateSeparation(ship, ships);
-    const velocity = defensiveStandoff(
-      ship,
-      ships,
-      vecAdd(vecAdd(intent.velocity, skirmishSpacing(ship, ships)), sep),
-      effectiveStandoffRadius,
-    );
+    const rawVelocity = vecAdd(vecAdd(intent.velocity, skirmishSpacing(ship, ships)), sep);
     const evasiveVelocity = OrdnanceAvoidanceBlock(
       ship,
       projectiles,
       ships,
       time,
       "torpedo",
-      velocity,
+      rawVelocity,
     );
-    if (evasiveVelocity !== velocity) {
+    if (evasiveVelocity !== rawVelocity) {
       const combined = vecAdd(evasiveVelocity, sep);
       return {
         ...intent,
@@ -691,27 +712,36 @@ export function capitalIntent(
         evadingOrdnance: true,
       };
     }
+    const clampedVelocity =
+      ship.hullClass === "missile_frigate" || intent.rangePhase === "approach"
+        ? clampLateralVelocity(
+            { heading: intent.heading, maxSpeed: ship.maxSpeed },
+            rawVelocity,
+            doctrine.lateralSpeedRatio,
+            intent.rangePhase ?? "engage",
+          )
+        : rawVelocity;
+    const retreatVelocity = defensiveStandoff(
+      ship,
+      ships,
+      clampedVelocity,
+      effectiveStandoffRadius,
+    );
+    const finalVelocity = limitVelocity(retreatVelocity, ship.maxSpeed);
+    let heading = intent.heading;
+    if (retreatVelocity !== clampedVelocity) {
+      const speed = Math.hypot(finalVelocity[0], finalVelocity[1]);
+      if (speed > 1e-6) heading = Math.atan2(finalVelocity[1], finalVelocity[0]);
+    }
     return {
       ...intent,
-      velocity: limitVelocity(
-        defensiveStandoff(
-          ship,
-          ships,
-          intent.rangePhase === "approach"
-            ? clampLateralVelocity(
-                { heading: intent.heading, maxSpeed: ship.maxSpeed },
-                velocity,
-                doctrine.lateralSpeedRatio,
-                intent.rangePhase,
-              )
-            : velocity,
-          effectiveStandoffRadius,
-        ),
-        ship.maxSpeed,
-      ),
+      heading,
+      velocity: finalVelocity,
     };
   }
   updateBroadsideManeuver(ship, target, gun, aimBearing, doctrine, dx, dy, distance);
+  const noseSniperGiant = ship.hullModel === "alien_monolith_giant";
+  const broadsideGiant = ship.hullModel === "human_obereg_giant";
   const side = ship.broadsideCycle?.side ?? 1;
   let radius: number;
   let standoffThreshold: number;
@@ -719,13 +749,30 @@ export function capitalIntent(
     radius = cachedDecision!.radius;
     standoffThreshold = cachedDecision!.standoffThreshold;
   } else {
+    const maxOffensiveRange = broadsideGiant
+      ? ship.turrets.reduce(
+          (max, t) =>
+            t.weapon.weaponType === "point_defense" ? max : Math.max(max, t.weapon.range),
+          0,
+        )
+      : 0;
+    const sniperRange = noseSniperGiant ? (gun?.weapon.range ?? 0) : 0;
     radius = Math.max(
       standoffDistance(ship, target, gun, order, doctrine),
-      ship.hullClass === "battleship" && hasHostileDreadnought ? (gun?.weapon.range ?? 0) * 0.85 : 0,
+      ship.hullClass === "battleship" && hasHostileDreadnought
+        ? (gun?.weapon.range ?? 0) * 0.85
+        : 0,
+      broadsideGiant ? maxOffensiveRange * 0.9 : 0,
+      noseSniperGiant ? sniperRange * 0.95 : 0,
     );
     const threshold = doctrine.standoffThreshold;
-    standoffThreshold =
-      "distance" in threshold ? threshold.distance : radius + threshold.margin;
+    standoffThreshold = broadsideGiant
+      ? maxOffensiveRange
+      : noseSniperGiant
+        ? sniperRange
+        : "distance" in threshold
+          ? threshold.distance
+          : radius + threshold.margin;
     if (context?.persistentCache) {
       context.cache.capitalIntentDecisions.set(ship, {
         tick: context.tick,
@@ -744,26 +791,62 @@ export function capitalIntent(
   }
   const rangePhase = classifyRange(distance, standoffThreshold);
   const closing = rangePhase === "approach";
-  const boundary = clamp((vecDistance([0, 0], ship.pos) - (activeArenaRadius(time) - 200)) / 200, 0, 1);
+  const boundary = clamp(
+    (vecDistance([0, 0], ship.pos) - (activeArenaRadius(time) - 200)) / 200,
+    0,
+    1,
+  );
+  const lateralSpeedRatio = broadsideGiant ? 0.18 : doctrine.lateralSpeedRatio;
   const line = doctrine.formationWeave && !closing && formationWeaveCount > 0;
   const slot = Number(ship.id.split("_").at(-1)) || 0;
   const phase = time * 0.35 + slot * 2.1;
-  const lateralBias = closing
-    ? 0
-    : line
-      ? ship.maxSpeed * 0.25 * Math.cos(phase)
-      : boundary * ship.maxSpeed * 0.6 * side;
+  const rawLateralBias =
+    closing || noseSniperGiant
+      ? 0
+      : line
+        ? ship.maxSpeed * 0.25 * Math.cos(phase)
+        : boundary * ship.maxSpeed * 0.6 * side;
+  const lateralBias = broadsideGiant ? rawLateralBias * 0.5 : rawLateralBias;
+  const hasSpinalGimbal =
+    doctrine.primaryMount === "spinal" && ship.turrets.some((mount) => mount.isSpinalGimbal);
+  const reverseAlongHull = (noseSniperGiant || hasSpinalGimbal) && distance < radius;
+  const curvedFlank =
+    broadsideGiant &&
+    closing &&
+    distance > standoffThreshold * 0.9 &&
+    distance < standoffThreshold * 1.1;
+  let flankHeading: number | undefined;
+  let flankDir: Vector2 | undefined;
+  if (curvedFlank) {
+    const farOffset = 0;
+    const nearOffset = Math.min(doctrine.broadside.arcOffset, (60 * Math.PI) / 180);
+    const nearBlend = clamp(
+      (standoffThreshold * 1.1 - distance) / Math.max(1, standoffThreshold * 0.2),
+      0,
+      1,
+    );
+    const smoothBlend = nearBlend * nearBlend * (3 - 2 * nearBlend);
+    const approachArcOffset = farOffset + (nearOffset - farOffset) * smoothBlend;
+    flankHeading = normalizeAngle(Math.atan2(dy, dx) - side * approachArcOffset);
+    flankDir = [Math.cos(flankHeading), Math.sin(flankHeading)];
+  }
   const approach = StandoffApproachBlock(ship, target, radius, lateralBias, {
     ...doctrine.approach,
+    reverseSpeedRatio: noseSniperGiant ? 0.58 : doctrine.approach.reverseSpeedRatio,
     standoffThreshold,
     aimBearing,
     reverseScale: doctrine.boundaryRetreatDamping ? 1 - boundary : 1,
-    radialBias: line ? ship.maxSpeed * 0.2 * Math.sin(phase) : 0,
+    radialBias: line && !noseSniperGiant ? ship.maxSpeed * 0.2 * Math.sin(phase) : 0,
+    direction: reverseAlongHull
+      ? [Math.cos(ship.heading), Math.sin(ship.heading)]
+      : flankDir,
     dx,
     dy,
     distance,
   });
+  if (flankHeading !== undefined) approach.heading = flankHeading;
   const weaving =
+    !noseSniperGiant &&
     !approach.closing &&
     (doctrine.broadside.continuous || ship.broadsideCycle?.phase === "broadside_hold");
   const intent = weaving
@@ -781,14 +864,14 @@ export function capitalIntent(
     : approach;
   let velocity = vecAdd(intent.velocity, calculateSeparation(ship, ships));
   if (rangePhase === "engage")
-    velocity = clampLateralVelocity(ship, velocity, doctrine.lateralSpeedRatio);
+    velocity = clampLateralVelocity(ship, velocity, lateralSpeedRatio);
   if (doctrine.avoidTorpedoes)
     velocity = OrdnanceAvoidanceBlock(ship, projectiles, ships, time, "torpedo", velocity);
   if (rangePhase === "approach")
     velocity = clampLateralVelocity(
       { heading: intent.heading, maxSpeed: ship.maxSpeed },
       velocity,
-      doctrine.lateralSpeedRatio,
+      lateralSpeedRatio,
       rangePhase,
     );
   const retreatVelocity = defensiveStandoff(ship, ships, velocity, radius);
@@ -945,6 +1028,12 @@ export function safeRally(
         if (candidate > distance) distance = candidate;
       }
     }
+  }
+  const isMosquitoWing = members.length > 0 && members.every((m) => m.hullModel === "mosquito");
+  if (isMosquitoWing) {
+    // Keep mosquito wings cohesive instead of throwing staging/egress past long-range flak.
+    const maxDistance = Math.max(standoff, shieldEnvelopeRadius(target) + 520);
+    if (distance > maxDistance) distance = maxDistance;
   }
   return [targetX + bx * distance, targetY + by * distance];
 }

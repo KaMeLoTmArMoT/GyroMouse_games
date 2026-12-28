@@ -6,8 +6,8 @@ import type { ShipState, TurretMountState, Vector2 } from "../types/combat";
 import { traceHeavyHull } from "./capitalHullDepth";
 import { damageState, engineNozzles, engineSpeed, hasFighterHazard } from "./effects";
 import { drawRadialGlow, shieldGlowSprite } from "./glowSprites";
-import { type DetailHullKey, drawHullDetailsFromSpec } from "./hullDetailSpecs";
 import { drawHullArmor } from "./hullArmor";
+import { type DetailHullKey, drawHullDetailsFromSpec } from "./hullDetailSpecs";
 import { traceLightHull } from "./lightHullDepth";
 import { deckDetailCenter, drawPreviewDeckDetail, previewDeckDetails } from "./previewDeckDetails";
 import {
@@ -19,6 +19,7 @@ import {
   previewKeelHeight,
   previewTerraceHeight,
 } from "./previewDepth";
+import { drawReworkHull } from "./reworkHullRenderer";
 import { ShipSpriteCache } from "./shipSpriteCache";
 import { renderTurret } from "./turretRenderer";
 
@@ -28,6 +29,7 @@ const hullSprites = new Map<string, ShipSpriteCache>();
 
 interface HullKeyCache {
   hullClass: ShipState["hullClass"];
+  hullModel: ShipState["hullModel"];
   team: ShipState["team"];
   size: number;
   resolution: number;
@@ -82,6 +84,7 @@ function getHullCacheKey(ship: ShipState, resolution: number, cameraScale: numbe
   if (
     cached &&
     cached.hullClass === ship.hullClass &&
+    cached.hullModel === ship.hullModel &&
     cached.team === ship.team &&
     cached.size === ship.size &&
     cached.resolution === resolution &&
@@ -106,9 +109,10 @@ function getHullCacheKey(ship: ShipState, resolution: number, cameraScale: numbe
     turretSig += `${turret.offset[0]},${turret.offset[1]},${turret.baseRadius},${turret.weapon.weaponType};`;
   }
 
-  const key = `${ship.hullClass}|${ship.team}|${ship.size}|${resolution}|${carrierScale}|${turretSig}`;
+  const key = `${ship.hullClass}|${ship.hullModel ?? ""}|${ship.team}|${ship.size}|${resolution}|${carrierScale}|${turretSig}`;
   shipHullKeyCache.set(ship, {
     hullClass: ship.hullClass,
+    hullModel: ship.hullModel,
     team: ship.team,
     size: ship.size,
     resolution,
@@ -143,7 +147,7 @@ function drawCachedHull(
       offscreen.scale(resolution, resolution);
       const hullContext = offscreen as unknown as CanvasRenderingContext2D;
       drawFactionHull(hullContext, snapshot, team === 0, undefined, true, resolution / cameraScale);
-      drawHullArmor(hullContext, snapshot);
+      if (!snapshot.hullModel) drawHullArmor(hullContext, snapshot);
     });
     const oldest = hullSprites.keys().next().value;
     if (hullSprites.size >= 32 && oldest !== undefined) hullSprites.delete(oldest);
@@ -229,6 +233,7 @@ function drawTerranDetailPlume(ctx: CanvasRenderingContext2D, ship: ShipState, s
 }
 
 function drawAnimatedHullDetails(ctx: CanvasRenderingContext2D, ship: ShipState): void {
+  if (ship.hullModel) return;
   ctx.save();
   if (ship.team !== 0 && ship.hullClass === "battleship") drawAlienCommandEye(ctx, ship);
   if (ship.team === 0 && (ship.hullClass === "corvette" || ship.hullClass === "strike_craft")) {
@@ -287,6 +292,7 @@ export function renderShipPreview(
   if (lowDetail && battlefield) {
     ctx.save();
     ctx.rotate(ship.heading);
+    if (isWarpBoostActive(ship, time)) drawWarpBoostVfx(ctx, ship, time);
     if (drawCachedHull(ctx, ship, cameraScale, true)) {
       ctx.restore();
       return;
@@ -294,6 +300,19 @@ export function renderShipPreview(
     ctx.restore();
   }
   const isBlue = ship.team === 0;
+  if (ship.hullModel) {
+    ctx.save();
+    ctx.rotate(ship.heading);
+    if (isWarpBoostActive(ship, time)) drawWarpBoostVfx(ctx, ship, time);
+    if (!(battlefield && drawCachedHull(ctx, ship, cameraScale))) {
+      drawFactionHull(ctx, ship, isBlue, time);
+    }
+    ctx.restore();
+    for (const turret of ship.turrets) {
+      renderTurret(ctx, ship, turret, isBlue ? "#38bdf8" : "#f87171", undefined, time);
+    }
+    return;
+  }
   const depth = previewDepthFactor(elevation);
   const contextScale = battlefield ? (cameraScale ?? getContextZoom(ctx)) : 0;
   const projectedKeel = battlefield
@@ -302,6 +321,7 @@ export function renderShipPreview(
   ctx.save();
   ctx.rotate(ship.heading);
   drawEngineGlow(ctx, ship);
+  if (isWarpBoostActive(ship, time)) drawWarpBoostVfx(ctx, ship, time);
   drawPreviewKeel(
     ctx,
     ship,
@@ -309,8 +329,8 @@ export function renderShipPreview(
     battlefield ? Math.max(4, Math.min(24, Math.ceil(projectedKeel * 2))) : 24,
   );
   if (battlefield && drawCachedHull(ctx, ship, cameraScale)) {
-    if (ship.hullClass === "tender") drawTenderLight(ctx, ship, time);
-    if (ship.hullClass === "carrier") drawCarrierRecessLights(ctx, ship, time);
+    if (!ship.hullModel && ship.hullClass === "tender") drawTenderLight(ctx, ship, time);
+    if (!ship.hullModel && ship.hullClass === "carrier") drawCarrierRecessLights(ctx, ship, time);
   } else {
     drawFactionHull(ctx, ship, isBlue, time);
     drawHullArmor(ctx, ship);
@@ -351,7 +371,7 @@ export function renderShipPreview(
       ctx.restore();
       ctx.save();
       ctx.translate(0, -previewTerraceHeight(ship, element.turret) * depth);
-      renderTurret(ctx, ship, element.turret, isBlue ? "#38bdf8" : "#f87171", depth);
+      renderTurret(ctx, ship, element.turret, isBlue ? "#38bdf8" : "#f87171", depth, time);
       ctx.restore();
     } else if (element.detail) {
       ctx.save();
@@ -368,6 +388,143 @@ export function renderShipPreview(
   }
 }
 
+const TACTICAL_ICON_PX = 5.5;
+const ARMOR_ARC_PX = 90;
+const ARMOR_SECTOR_STEP = Math.PI / 4;
+const ARMOR_SECTOR_HALF_SPAN = Math.PI / 8 - 0.04;
+
+export type TacticalIconShape = "dart" | "delta" | "corvette" | "frigate" | "cruiser" | "arrow";
+
+/** Mosquito = narrow dart, torpedo bomber = wide delta with rear bar, corvette = twin-wing chevron, frigate = diamond-arrow, cruiser = heavy chevron/diamond, others = arrow. */
+export function tacticalIconShape(hullModel: ShipState["hullModel"]): TacticalIconShape {
+  if (hullModel === "mosquito") return "dart";
+  if (hullModel === "torpedo_bomber") return "delta";
+  if (hullModel === "corvette") return "corvette";
+  if (hullModel === "frigate") return "frigate";
+  if (hullModel === "cruiser") return "cruiser";
+  return "arrow";
+}
+
+function renderTacticalIcon(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  primaryColor: string,
+  cameraZoom: number,
+): void {
+  const safeZoom = Math.max(cameraZoom, 1e-4);
+  const shape = tacticalIconShape(ship.hullModel);
+  const minPx =
+    shape === "cruiser"
+      ? 15.5
+      : shape === "frigate"
+        ? 12.5
+        : shape === "corvette"
+          ? 9
+          : shape === "delta"
+            ? 7
+            : 5;
+  const r = Math.max(ship.size, minPx / safeZoom);
+  const speed = Math.hypot(ship.velocity[0], ship.velocity[1]);
+
+  ctx.save();
+  ctx.translate(ship.pos[0], ship.pos[1]);
+  ctx.rotate(ship.heading);
+
+  if (speed > Math.max(5, ship.maxSpeed * 0.1)) {
+    const trailLen = r * (0.75 + Math.min(1.6, 0.6 + speed / Math.max(ship.maxSpeed, 1)));
+    ctx.strokeStyle = primaryColor;
+    ctx.globalAlpha *= 0.55;
+    ctx.lineWidth = Math.max(1, 1.2 / safeZoom);
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.75, 0);
+    ctx.lineTo(-trailLen, 0);
+    ctx.stroke();
+    ctx.globalAlpha /= 0.55;
+  }
+
+  ctx.fillStyle = primaryColor;
+  ctx.beginPath();
+  if (shape === "dart") {
+    ctx.moveTo(r * 1.3, 0);
+    ctx.lineTo(-r * 0.8, -r * 0.28);
+    ctx.lineTo(-r * 0.4, 0);
+    ctx.lineTo(-r * 0.8, r * 0.28);
+  } else if (shape === "delta") {
+    ctx.moveTo(r * 1.1, 0);
+    ctx.lineTo(-r * 0.6, -r * 1.0);
+    ctx.lineTo(-r * 0.3, 0);
+    ctx.lineTo(-r * 0.6, r * 1.0);
+  } else if (shape === "corvette") {
+    ctx.moveTo(r * 1.15, 0);
+    ctx.lineTo(r * 0.25, -r * 0.72);
+    ctx.lineTo(-r * 0.65, -r * 0.82);
+    ctx.lineTo(-r * 0.9, -r * 0.35);
+    ctx.lineTo(-r * 0.55, 0);
+    ctx.lineTo(-r * 0.9, r * 0.35);
+    ctx.lineTo(-r * 0.65, r * 0.82);
+    ctx.lineTo(r * 0.25, r * 0.72);
+  } else if (shape === "frigate") {
+    ctx.moveTo(r * 1.28, 0);
+    ctx.lineTo(r * 0.12, -r * 0.74);
+    ctx.lineTo(-r * 0.42, -r * 0.52);
+    ctx.lineTo(-r * 0.88, -r * 0.66);
+    ctx.lineTo(-r * 0.66, 0);
+    ctx.lineTo(-r * 0.88, r * 0.66);
+    ctx.lineTo(-r * 0.42, r * 0.52);
+    ctx.lineTo(r * 0.12, r * 0.74);
+  } else if (shape === "cruiser") {
+    ctx.moveTo(r * 1.35, 0);
+    ctx.lineTo(r * 0.35, -r * 0.55);
+    ctx.lineTo(-r * 0.1, -r * 0.85);
+    ctx.lineTo(-r * 0.65, -r * 0.6);
+    ctx.lineTo(-r * 0.95, -r * 0.75);
+    ctx.lineTo(-r * 0.68, 0);
+    ctx.lineTo(-r * 0.95, r * 0.75);
+    ctx.lineTo(-r * 0.65, r * 0.6);
+    ctx.lineTo(-r * 0.1, r * 0.85);
+    ctx.lineTo(r * 0.35, r * 0.55);
+  } else {
+    ctx.moveTo(r * 1.2, 0);
+    ctx.lineTo(-r * 0.75, -r * 0.65);
+    ctx.lineTo(-r * 0.75, r * 0.65);
+  }
+  ctx.closePath();
+  ctx.fill();
+  if (shape === "delta") ctx.fillRect(-r * 0.95, -r * 0.7, r * 0.2, r * 1.4);
+  ctx.restore();
+}
+
+function armorSectorColor(ratio: number): string {
+  if (ratio <= 0) return "rgba(100, 116, 139, 0.45)";
+  if (ratio < 0.35) return "rgba(239, 68, 68, 0.85)";
+  if (ratio < 0.7) return "rgba(245, 158, 11, 0.85)";
+  return "rgba(16, 185, 129, 0.85)";
+}
+
+/** Draw 8 directional armor sectors (Nose, Port Fore/Mid/Aft, Stern, Starboard Aft/Mid/Fore). */
+export function renderArmorSectorArc(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  radius: number,
+  ratios: ArrayLike<number>,
+): void {
+  if (ratios.length !== 8) return;
+  ctx.save();
+  ctx.rotate(ship.heading);
+  ctx.lineWidth = 3;
+  ctx.lineCap = "butt";
+  for (let i = 0; i < 8; i++) {
+    const center = -i * ARMOR_SECTOR_STEP;
+    ctx.strokeStyle = armorSectorColor(ratios[i]);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, center - ARMOR_SECTOR_HALF_SPAN, center + ARMOR_SECTOR_HALF_SPAN);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export type RangeLegendKey = "pd" | "rail" | "beam" | "plasma" | "torp" | "shield";
+
 export function renderShip(
   ctx: CanvasRenderingContext2D,
   ship: ShipState,
@@ -378,6 +535,8 @@ export function renderShip(
   cameraScale?: number,
   cameraZoom?: number,
   ghost = false,
+  armorSectorRatios?: ArrayLike<number>,
+  hoveredLegendKey: RangeLegendKey | null = null,
 ): void {
   if (!ship.isAlive) return;
   if (ship.isDebris) {
@@ -411,6 +570,10 @@ export function renderShip(
   const [x, y] = ship.pos;
   const isBlue = ship.team === 0; // Blue = Terran (Battlestar style), Red = Alien/Cylon (sleek curves)
   const primaryColor = isBlue ? "#38bdf8" : "#f87171"; // Sky-400 vs Red-400
+  if (!selected && cameraZoom !== undefined && ship.size * cameraZoom < TACTICAL_ICON_PX) {
+    renderTacticalIcon(ctx, ship, primaryColor, cameraZoom);
+    return;
+  }
   const lowDetail = !selected && cameraZoom !== undefined && ship.size * cameraZoom < 12;
 
   ctx.save();
@@ -427,10 +590,8 @@ export function renderShip(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Draw Turret Firing Cones
-    for (const turret of ship.turrets) {
-      drawTurretArcCone(ctx, ship, turret, primaryColor, elevation);
-    }
+    // Draw deduplicated weapon-category range zones (max 1 per category)
+    drawGroupedTurretRangeZones(ctx, ship, elevation, hoveredLegendKey);
   }
 
   // Use the same detailed deck and turret painter at every camera elevation.
@@ -470,8 +631,39 @@ export function renderShip(
       );
     }
   }
+  if (selected && !ghost && hoveredLegendKey === "shield") {
+    const radius = shieldEnvelopeRadius(ship);
+    const verticalScale = Math.sin(elevation);
+    const projectedRadius = radius / verticalScale;
+    ctx.save();
+    ctx.beginPath();
+    if (verticalScale >= 0.999) {
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    } else {
+      ctx.ellipse(0, 0, radius, projectedRadius, 0, 0, Math.PI * 2);
+    }
+    ctx.fillStyle = "rgba(103, 232, 249, 0.14)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(103, 232, 249, 0.95)";
+    ctx.lineWidth = 3;
+    if (ship.shieldCurrent <= 0) ctx.setLineDash([8, 6]);
+    ctx.stroke();
+    ctx.restore();
+  }
 
-  // 5. Compact Status HUD Bar
+  // 5. Optional 8-Sector Armor Arc Overlay
+  const sectorRatios =
+    armorSectorRatios ?? (ship as { armorSectorRatios?: ArrayLike<number> }).armorSectorRatios;
+  if (
+    !ghost &&
+    sectorRatios &&
+    sectorRatios.length === 8 &&
+    (selected || (cameraZoom !== undefined && ship.size * cameraZoom >= ARMOR_ARC_PX))
+  ) {
+    renderArmorSectorArc(ctx, ship, Math.max(ship.size * 1.45, 28), sectorRatios);
+  }
+
+  // 6. Compact Status HUD Bar
   if (!ghost) {
     renderHealthHUD(ctx, ship, elevation, cameraScale, lowDetail);
   }
@@ -573,46 +765,71 @@ function drawHullDamage(ctx: CanvasRenderingContext2D, ship: ShipState, decals: 
   ctx.save();
   const baseAlpha = ctx.globalAlpha;
 
-  for (const [x, y] of decals) {
-    ctx.fillStyle = "rgba(12, 8, 8, 0.85)";
+  for (let i = 0; i < decals.length; i++) {
+    const [x, y] = decals[i];
+    const scale = 0.72 + ((i * 37) % 10) * 0.055;
+    const aspect = 0.55 + ((i * 23) % 7) * 0.05;
+    const angle = i * 1.15 + 0.4;
+    const rx = Math.min(12, Math.max(3, s * 0.032)) * scale;
+    const ry = rx * aspect;
+    ctx.fillStyle = "rgba(12, 14, 18, 0.14)";
     ctx.beginPath();
-    ctx.ellipse(x, y, Math.max(2, s * 0.12), Math.max(1.5, s * 0.07), 0.4, 0, Math.PI * 2);
+    ctx.ellipse(x, y, rx * 1.35, ry * 1.35, angle, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "#60382a";
-    ctx.lineWidth = Math.max(0.7, s * 0.015);
-    ctx.stroke();
-  }
-
-  if (scarred || burning) {
-    ctx.strokeStyle = "#030508";
-    ctx.lineWidth = Math.max(1.2, s * 0.045);
+    ctx.fillStyle = "rgba(8, 10, 14, 0.24)";
     ctx.beginPath();
-    for (const side of [-1, 1]) {
-      ctx.moveTo(s * 0.12, side * s * 0.12);
-      ctx.lineTo(s * 0.25, side * s * 0.19);
-      ctx.lineTo(s * 0.21, side * s * 0.25);
-      ctx.lineTo(s * 0.36, side * s * 0.3);
-    }
-    ctx.stroke();
+    ctx.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(4, 6, 9, 0.34)";
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx * 0.5, ry * 0.5, angle, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   if (burning) {
-    const flicker = 0.75 + 0.25 * Math.sin(time / 85 + ship.pos[0]);
-    ctx.globalAlpha *= flicker;
-    for (const side of [-1, 1]) {
-      drawRadialGlow(ctx, s * 0.25, side * s * 0.22, Math.max(3, s * 0.14), "#f97316");
-      ctx.fillStyle = "#ef4420";
+    const anchors: Vector2[] =
+      decals.length > 0
+        ? decals.length <= 2
+          ? decals
+          : [decals[decals.length - 1], decals[Math.floor(decals.length / 2)]]
+        : [
+            [s * 0.18, -s * 0.14],
+            [s * 0.22, s * 0.12],
+          ];
+    const glowR = Math.min(14, Math.max(3.5, s * 0.08));
+    for (let i = 0; i < anchors.length; i++) {
+      const [ax, ay] = anchors[i];
+      const phase = time / (90 + i * 25) + ship.pos[0] + i * 2.1;
+      const flicker = 0.65 + 0.35 * Math.sin(phase);
+      ctx.globalAlpha = baseAlpha * flicker;
+      drawRadialGlow(ctx, ax, ay, glowR * (0.85 + 0.2 * flicker), "#f97316");
+      ctx.fillStyle = "rgba(251, 146, 60, 0.5)";
       ctx.beginPath();
-      ctx.moveTo(s * 0.18, side * s * 0.18);
-      ctx.lineTo(s * 0.25, side * s * (0.34 + flicker * 0.08));
-      ctx.lineTo(s * 0.32, side * s * 0.2);
-      ctx.closePath();
+      ctx.arc(ax, ay, Math.max(0.9, glowR * 0.22 * flicker), 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "#fbbf24";
+      const speckR = Math.max(0.6, glowR * 0.1);
+      ctx.fillStyle = "#fde68a";
       ctx.beginPath();
-      ctx.arc(s * 0.25, side * s * 0.21, Math.max(1, s * 0.035), 0, Math.PI * 2);
+      ctx.arc(
+        ax + Math.cos(phase * 1.3) * glowR * 0.28,
+        ay + Math.sin(phase * 1.7) * glowR * 0.28,
+        speckR,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.fillStyle = "rgba(251, 191, 36, 0.85)";
+      ctx.beginPath();
+      ctx.arc(
+        ax + Math.cos(phase * 0.9 + 2.4) * glowR * 0.42,
+        ay + Math.sin(phase * 1.2 + 1.8) * glowR * 0.36,
+        speckR * 0.75,
+        0,
+        Math.PI * 2,
+      );
       ctx.fill();
     }
+    ctx.globalAlpha = baseAlpha;
   }
 
   if (critical) {
@@ -654,6 +871,66 @@ function drawHullDamage(ctx: CanvasRenderingContext2D, ship: ShipState, decals: 
       ctx.fill();
     }
   }
+  ctx.restore();
+}
+
+function isWarpBoostActive(ship: ShipState, time: number): boolean {
+  if (ship.warpBoostActive !== undefined) return ship.warpBoostActive;
+  return ship.warpBoostUntil !== undefined && time < ship.warpBoostUntil;
+}
+
+function drawWarpBoostVfx(ctx: CanvasRenderingContext2D, ship: ShipState, time: number): void {
+  const s = ship.size;
+  const flicker = 0.88 + 0.12 * Math.sin(time * 28 + ship.pos[0] * 0.13);
+  const isBlue = ship.team === 0;
+  const outerColor = isBlue ? "rgba(56, 189, 248, 0.58)" : "rgba(251, 146, 60, 0.58)";
+  const coreColor = isBlue ? "rgba(224, 242, 254, 0.92)" : "rgba(255, 237, 213, 0.92)";
+  const streakColor = isBlue ? "rgba(125, 211, 252, 0.45)" : "rgba(253, 186, 116, 0.45)";
+  const plumeLen = s * (1.2 + 0.25 * flicker);
+  const halfW = s * 0.085;
+  const coreLen = plumeLen * 0.62;
+  const coreW = halfW * 0.46;
+
+  ctx.save();
+  ctx.fillStyle = outerColor;
+  ctx.beginPath();
+  for (const [x, y] of engineNozzles(ship)) {
+    const nx = s * x;
+    const ny = s * y;
+    ctx.moveTo(nx, ny - halfW);
+    ctx.lineTo(nx - plumeLen, ny);
+    ctx.lineTo(nx, ny + halfW);
+    ctx.closePath();
+  }
+  ctx.fill();
+
+  ctx.fillStyle = coreColor;
+  ctx.beginPath();
+  for (const [x, y] of engineNozzles(ship)) {
+    const nx = s * x;
+    const ny = s * y;
+    ctx.moveTo(nx, ny - coreW);
+    ctx.lineTo(nx - coreLen, ny);
+    ctx.lineTo(nx, ny + coreW);
+    ctx.closePath();
+  }
+  ctx.fill();
+
+  // Twin slipstream streaks + trailing chevron wake for zoomed-out readability.
+  ctx.strokeStyle = streakColor;
+  ctx.lineWidth = Math.max(1.2, s * 0.04);
+  ctx.lineCap = "round";
+  const streakBack = -s * (1.75 + 0.35 * flicker);
+  const wakeTip = -s * (1.05 + 0.12 * flicker);
+  const wakeTail = -s * (1.55 + 0.22 * flicker);
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    ctx.moveTo(s * 0.2, side * s * 0.46);
+    ctx.lineTo(streakBack, side * s * 0.46);
+    ctx.moveTo(wakeTip, side * s * 0.52);
+    ctx.lineTo(wakeTail, side * s * 0.18);
+  }
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -991,6 +1268,11 @@ function drawFactionHull(
   const hullDarkColor = isBlue ? "#0f172a" : "#450a0a";
   const accentColor = isBlue ? "#0284c7" : "#dc2626";
 
+  if (ship.hullModel) {
+    drawReworkHull(ctx, ship, ship.hullModel, primaryColor, hullDarkColor, accentColor);
+    return;
+  }
+
   if (ship.hullClass === "tender") {
     drawTenderHull(ctx, ship, primaryColor, hullDarkColor, previewTime, staticOnly);
     return;
@@ -1253,70 +1535,162 @@ function drawNewHull(
   ctx.restore();
 }
 
-function drawTurretArcCone(
+const WEAPON_CATEGORY_META: Record<
+  TurretMountState["weapon"]["weaponType"],
+  {
+    legendKey: Exclude<RangeLegendKey, "shield">;
+    fill: string;
+    stroke: string;
+    highlightFill: string;
+    highlightStroke: string;
+    labelColor: string;
+    shortLabel: string;
+    labelAngle: number;
+  }
+> = {
+  point_defense: {
+    legendKey: "pd",
+    fill: "rgba(245, 158, 11, 0.022)",
+    stroke: "rgba(245, 158, 11, 0.36)",
+    highlightFill: "rgba(245, 158, 11, 0.14)",
+    highlightStroke: "rgba(245, 158, 11, 0.95)",
+    labelColor: "#f59e0b",
+    shortLabel: "PD",
+    labelAngle: -Math.PI * 0.25,
+  },
+  railgun: {
+    legendKey: "rail",
+    fill: "rgba(56, 189, 248, 0.024)",
+    stroke: "rgba(56, 189, 248, 0.36)",
+    highlightFill: "rgba(56, 189, 248, 0.14)",
+    highlightStroke: "rgba(56, 189, 248, 0.95)",
+    labelColor: "#38bdf8",
+    shortLabel: "RAIL",
+    labelAngle: -Math.PI * 0.4,
+  },
+  beam_laser: {
+    legendKey: "beam",
+    fill: "rgba(232, 121, 249, 0.026)",
+    stroke: "rgba(232, 121, 249, 0.38)",
+    highlightFill: "rgba(232, 121, 249, 0.15)",
+    highlightStroke: "rgba(232, 121, 249, 0.95)",
+    labelColor: "#e879f9",
+    shortLabel: "BEAM",
+    labelAngle: 0,
+  },
+  plasma: {
+    legendKey: "plasma",
+    fill: "rgba(52, 211, 153, 0.024)",
+    stroke: "rgba(52, 211, 153, 0.36)",
+    highlightFill: "rgba(52, 211, 153, 0.14)",
+    highlightStroke: "rgba(52, 211, 153, 0.95)",
+    labelColor: "#34d399",
+    shortLabel: "PLASMA",
+    labelAngle: Math.PI * 0.35,
+  },
+  missile: {
+    legendKey: "torp",
+    fill: "rgba(251, 113, 133, 0.028)",
+    stroke: "rgba(251, 113, 133, 0.4)",
+    highlightFill: "rgba(251, 113, 133, 0.15)",
+    highlightStroke: "rgba(251, 113, 133, 0.95)",
+    labelColor: "#fb7185",
+    shortLabel: "TORP",
+    labelAngle: -Math.PI * 0.65,
+  },
+};
+
+function drawGroupedTurretRangeZones(
   ctx: CanvasRenderingContext2D,
   ship: ShipState,
-  turret: TurretMountState,
-  _color: string,
   elevation: number,
+  hoveredLegendKey: RangeLegendKey | null = null,
 ): void {
-  const [tx, ty] = rotatePoint(turret.offset, ship.heading);
-  const [minArc, maxArc] = turret.baseArc;
-  const range = turret.weapon.range;
-  const isFullCircle = maxArc - minArc >= Math.PI * 1.98;
-  const isHeavy = turret.isSpinalGimbal || turret.weapon.weaponType === "missile";
-  const isPD = turret.weapon.weaponType === "point_defense";
+  const groups = new Map<
+    TurretMountState["weapon"]["weaponType"],
+    {
+      range: number;
+      minArc: number;
+      maxArc: number;
+      sameArc: boolean;
+      isFullCircle: boolean;
+      isHeavy: boolean;
+      anchorOffset: Vector2;
+      count: number;
+    }
+  >();
 
-  ctx.save();
-  ctx.translate(tx, ty);
-
-  const startAngle = ship.heading + minArc;
-  const endAngle = ship.heading + maxArc;
-
-  const fillRgba = isHeavy
-    ? "rgba(234, 179, 8, 0.055)"
-    : isPD
-      ? "rgba(251, 146, 60, 0.035)"
-      : "rgba(56, 189, 248, 0.04)";
-  const strokeRgba = isHeavy
-    ? "rgba(234, 179, 8, 0.45)"
-    : isPD
-      ? "rgba(251, 146, 60, 0.32)"
-      : "rgba(56, 189, 248, 0.35)";
-
-  ctx.fillStyle = fillRgba;
-  ctx.strokeStyle = strokeRgba;
-  ctx.lineWidth = 1.2;
-
-  ctx.beginPath();
-  if (isFullCircle) {
-    ctx.arc(0, 0, range, 0, Math.PI * 2);
-  } else {
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, range, startAngle, endAngle);
-    ctx.closePath();
+  for (const turret of ship.turrets) {
+    const type = turret.weapon.weaponType;
+    const [minArc, maxArc] = turret.baseArc;
+    const full = maxArc - minArc >= Math.PI * 1.98;
+    const existing = groups.get(type);
+    if (!existing) {
+      groups.set(type, {
+        range: turret.weapon.range,
+        minArc,
+        maxArc,
+        sameArc: true,
+        isFullCircle: full,
+        isHeavy: Boolean(turret.isSpinalGimbal) || type === "missile",
+        anchorOffset: turret.offset,
+        count: 1,
+      });
+    } else {
+      existing.range = Math.max(existing.range, turret.weapon.range);
+      existing.isFullCircle = existing.isFullCircle || full;
+      existing.isHeavy = existing.isHeavy || Boolean(turret.isSpinalGimbal);
+      if (Math.abs(minArc - existing.minArc) > 0.05 || Math.abs(maxArc - existing.maxArc) > 0.05) {
+        existing.sameArc = false;
+      }
+      existing.count += 1;
+    }
   }
-  ctx.fill();
 
-  ctx.setLineDash([6, 4]);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  const verticalScale = Math.sin(elevation);
+  for (const [type, group] of groups) {
+    const meta = WEAPON_CATEGORY_META[type];
+    const useSector = !group.isFullCircle && group.sameArc;
+    const [tx, ty] =
+      useSector && group.count === 1 ? rotatePoint(group.anchorOffset, ship.heading) : [0, 0];
+    const startAngle = ship.heading + group.minArc;
+    const endAngle = ship.heading + group.maxArc;
 
-  // Render actual max range label on the outer arc
-  const midAngle = isFullCircle ? ship.heading - Math.PI * 0.25 : (startAngle + endAngle) * 0.5;
-  const labelDist = Math.max(40, range - 18);
-  const lx = Math.cos(midAngle) * labelDist;
-  const ly = Math.sin(midAngle) * labelDist;
+    const isHighlighted = hoveredLegendKey !== null && meta.legendKey === hoveredLegendKey;
+    const isDimmed = hoveredLegendKey !== null && !isHighlighted;
 
-  ctx.fillStyle = isHeavy ? "#facc15" : isPD ? "#fb923c" : "#38bdf8";
-  ctx.font = "10px monospace";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.translate(lx, ly);
-  ctx.scale(1, 1 / Math.sin(elevation));
-  ctx.fillText(`${range}u`, 0, 0);
+    ctx.save();
+    ctx.translate(tx, ty);
+    if (isDimmed) ctx.globalAlpha *= 0.25;
+    ctx.fillStyle = isHighlighted ? meta.highlightFill : meta.fill;
+    ctx.strokeStyle = isHighlighted ? meta.highlightStroke : meta.stroke;
+    ctx.lineWidth = (group.isHeavy ? 1.3 : 1.05) * (isHighlighted ? 2.2 : 1);
 
-  ctx.restore();
+    ctx.beginPath();
+    if (useSector) {
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, group.range, startAngle, endAngle);
+      ctx.closePath();
+    } else {
+      ctx.arc(0, 0, group.range, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
+    ctx.setLineDash([8, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const midAngle = useSector ? (startAngle + endAngle) * 0.5 : ship.heading + meta.labelAngle;
+    const labelDist = Math.max(40, group.range - 22);
+    ctx.translate(Math.cos(midAngle) * labelDist, Math.sin(midAngle) * labelDist);
+    ctx.scale(1, 1 / verticalScale);
+    ctx.fillStyle = meta.labelColor;
+    ctx.font = isHighlighted ? "bold 11px monospace" : "10px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${meta.shortLabel} ${group.range}u`, 0, 0);
+    ctx.restore();
+  }
 }
 
 function renderHealthHUD(

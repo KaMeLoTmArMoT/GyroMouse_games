@@ -11,13 +11,22 @@ export function useWorkerSimulation(
   performanceSamples: React.RefObject<PerformanceSamples>,
   onTick: () => void,
   intelEnabled = false,
+  reworkPresetId?: string,
+  reworkSeed = 42,
 ) {
   const [workerClient, setWorkerClient] = useState<SimulationWorkerClient>();
   const workerPresenter = useRef<SimulationPresenter | null>(null);
   const onTickRef = useRef(onTick);
-  onTickRef.current = onTick;
   const intelEnabledRef = useRef(intelEnabled);
-  intelEnabledRef.current = intelEnabled;
+  const reworkPresetIdRef = useRef(reworkPresetId);
+  const reworkSeedRef = useRef(reworkSeed);
+
+  useLayoutEffect(() => {
+    onTickRef.current = onTick;
+    intelEnabledRef.current = intelEnabled;
+    reworkPresetIdRef.current = reworkPresetId;
+    reworkSeedRef.current = reworkSeed;
+  });
 
   useLayoutEffect(() => {
     const client = new SimulationWorkerClient({
@@ -28,6 +37,8 @@ export function useWorkerSimulation(
       ships: sim.ships,
       orders: [...sim.orders.values()],
       intelEnabled: intelEnabledRef.current,
+      reworkPresetId: reworkPresetIdRef.current,
+      reworkSeed: reworkSeedRef.current,
     });
     const presenter = new SimulationPresenter(sim, client);
     workerPresenter.current = presenter;

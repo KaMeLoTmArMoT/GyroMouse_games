@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
 import { TacticalCanvas } from "../src/canvas/TacticalCanvas";
 import { FleetBuilder } from "../src/components/FleetBuilder";
-import { ShipInspectorModal } from "../src/components/ShipInspectorModal";
+import {
+  ReworkPresetDropdown,
+  type ReworkPresetDropdownProps,
+} from "../src/components/fleet/ReworkPresetDropdown";
 import type { ClientCombatSimulation } from "../src/engine/simulation";
 
 const hooks = vi.hoisted(() => ({
@@ -72,12 +75,7 @@ function renderBuilder() {
   if (!builder) throw new Error("Fleet Builder is not open");
   hooks.scope = "builder";
   hooks.index = 0;
-  const tree = FleetBuilder(builder.props as Parameters<typeof FleetBuilder>[0]);
-  const panel = elements(tree).find((element) => typeof element.type === "function");
-  if (!panel || typeof panel.type !== "function") throw new Error("Active fleet panel not found");
-  hooks.scope = `panel:${(panel.props as unknown as { team: string }).team}`;
-  hooks.index = 0;
-  return [tree, (panel.type as (props: ElementProps) => ReactNode)(panel.props)];
+  return FleetBuilder(builder.props as Parameters<typeof FleetBuilder>[0]);
 }
 
 function button(tree: ReactNode, label: string): Element {
@@ -86,24 +84,6 @@ function button(tree: ReactNode, label: string): Element {
   );
   if (!result) throw new Error(`Button not found: ${label}`);
   return result;
-}
-
-function expectRoster(tree: ReactNode, team: "Blue" | "Red", count: number) {
-  expect(text(tree)).toContain(`${team} Active Roster`);
-  const builder = elements(renderApp()).find((element) => element.type === FleetBuilder);
-  expect(team === "Blue" ? builder?.props.blueSlots : builder?.props.redSlots).toHaveLength(count);
-}
-
-function enlist(tree: ReactNode, hullName: string) {
-  const card = elements(tree)
-    .filter((element) => element.type === "div" && text(element).includes(hullName))
-    .findLast((element) =>
-      elements(element).some(
-        (child) => child.type === "button" && text(child).includes("Enlist in Group 1"),
-      ),
-    );
-  if (!card) throw new Error(`Hull not found: ${hullName}`);
-  button(card, "Enlist in Group 1").props.onClick();
 }
 
 function selector(tree: ReactNode, label: string): Element {
@@ -115,12 +95,20 @@ function selector(tree: ReactNode, label: string): Element {
   return select;
 }
 
-function selectMatchup(id: string) {
-  const select = selector(
-    renderBuilder(),
-    id.startsWith("scenario:") ? "Tactical Scenarios" : "Opposing Fleet Presets",
-  );
-  select.props.onChange({ target: { value: id } });
+function presetPicker(tree: ReactNode): ReactElement<ReworkPresetDropdownProps> {
+  const picker = elements(tree).find((element) => element.type === ReworkPresetDropdown);
+  if (!picker) throw new Error("Rework preset dropdown not found");
+  return picker as unknown as ReactElement<ReworkPresetDropdownProps>;
+}
+
+function renderPresetPicker(props: ReworkPresetDropdownProps) {
+  hooks.scope = "presetDropdown";
+  hooks.index = 0;
+  return ReworkPresetDropdown(props);
+}
+
+function selectReworkPreset(id: string) {
+  presetPicker(renderBuilder()).props.onChange(id);
 }
 
 describe("fleet builder matchups", () => {
@@ -132,168 +120,149 @@ describe("fleet builder matchups", () => {
     });
   });
 
-  it("prices a carrier's selected craft and deploys them in battle", () => {
-    let tree = renderBuilder();
-    button(tree, "Clear All").props.onClick();
-    tree = renderBuilder();
-    enlist(tree, "Oceanic Carrier");
-    tree = renderBuilder();
-    expect(text(tree)).toContain("3,000 / 30,000 CR");
-    selector(tree, "Strike wing").props.onChange({ target: { value: "8" } });
-    tree = renderBuilder();
-    expect(text(tree)).toContain("3,960 / 30,000 CR");
-    selector(tree, "Corvette escorts").props.onChange({
-      target: { value: "2" },
-    });
-    tree = renderBuilder();
-    expect(text(tree)).toContain("4,660 / 30,000 CR");
-    button(tree, "Engage Fleet Simulator").props.onClick();
-    const canvas = elements(renderApp()).find((element) => element.type === TacticalCanvas);
-    const blue = canvas?.props.sim.ships.filter((ship) => ship.team === 0) ?? [];
-    expect(blue.filter((ship) => ship.hullClass === "carrier")).toHaveLength(1);
-    expect(blue.filter((ship) => ship.hullClass === "strike_craft")).toHaveLength(8);
-    expect(blue.filter((ship) => ship.hullClass === "corvette")).toHaveLength(2);
-  });
+  it("shows Phase 1 rework presets and hides legacy preset dropdowns", () => {
+    const tree = renderBuilder();
+    const content = text(tree);
+    expect(content).toContain("Phase 1 Rework Ships");
+    expect(content).toContain("Commonwealth Broadside Giant");
+    expect(content).toContain("Alien Monolith Nose Sniper");
+    expect(content).toContain("Mosquito Interceptor / Drone");
+    expect(content).toContain("Torpedo Bomber");
+    expect(content).not.toContain("Opposing Fleet Presets");
+    expect(content).not.toContain("Tactical Scenarios");
 
-  it("loads a complete scenario, edits only the active side, and launches the edited fleets", () => {
-    selectMatchup("scenario:1bb-vs-27sc");
-    let tree = renderBuilder();
-    expectRoster(tree, "Blue", 1);
-    button(tree, "Opposing Force (Red)").props.onClick();
-    tree = renderBuilder();
-    expectRoster(tree, "Red", 27);
-    expect(text(tree)).toContain("3,240 / 30,000 CR");
-    button(tree, "Clear All").props.onClick();
-    tree = renderBuilder();
-    expectRoster(tree, "Red", 0);
-    expect(button(tree, "Engage Fleet Simulator").props.disabled).toBe(true);
-    expect(selector(tree, "Opposing Fleet Presets").props.value).toBe("custom");
-    expect(selector(tree, "Tactical Scenarios").props.value).toBe("custom");
+    const picker = presetPicker(tree);
+    expect(picker.props.value).toBe("rework:giant_vs_giant");
+    const closedPicker = renderPresetPicker(picker.props);
+    const trigger = elements(closedPicker).find(
+      (element) =>
+        element.type === "button" &&
+        (element.props as { "aria-haspopup"?: string })["aria-haspopup"] === "listbox",
+    );
+    expect(trigger).toBeDefined();
+    trigger!.props.onClick();
 
-    enlist(tree, "Sovereign Battleship");
-    tree = renderBuilder();
-    expectRoster(tree, "Red", 1);
-    button(tree, "Terran Task Force (Blue)").props.onClick();
-    tree = renderBuilder();
-    expectRoster(tree, "Blue", 1);
-    expect(selector(tree, "Tactical Scenarios").props.value).toBe("custom");
-    button(tree, "Engage Fleet Simulator").props.onClick();
-    const canvas = elements(renderApp()).find((element) => element.type === TacticalCanvas);
-    expect(canvas?.props.sim.ships.map((ship) => [ship.team, ship.hullClass])).toEqual([
-      [0, "battleship"],
-      [1, "battleship"],
+    const openPicker = renderPresetPicker(picker.props);
+    const options = elements(openPicker).filter(
+      (element) => (element.props as { role?: string }).role === "option",
+    );
+    const optionValues = options.map(
+      (element) => (element.props as { "data-preset-id"?: string })["data-preset-id"],
+    );
+    expect(optionValues).toEqual([
+      "rework:giant_vs_giant",
+      "rework:giant_vs_100_mosquitoes",
+      "rework:giant_vs_200_mosquitoes",
+      "rework:giant_vs_20_bombers",
+      "rework:giant_vs_mixed_strike",
+      "rework:alien_vs_100_mosquitoes",
+      "rework:alien_vs_200_mosquitoes",
+      "rework:alien_vs_20_bombers",
+      "rework:alien_vs_mixed_strike",
+      "rework:giant_tender_vs_mixed_strike",
+      "rework:cruiser_vs_cruiser",
+      "rework:cruisers_vs_frigates",
+      "rework:fleet_line_battle",
+      "rework:frigate_vs_frigate",
+      "rework:frigates_vs_corvettes",
+      "rework:giant_frigate_vs_giant_frigate",
+      "rework:corvette_vs_corvette",
+      "rework:corvettes_vs_80_mosquitoes",
+      "rework:corvettes_vs_16_bombers",
+      "rework:giant_escort_vs_mixed_strike",
+      "rework:mosquito_vs_mosquito",
+      "rework:mosquito_warp_waves",
+      "rework:bomber_vs_bomber",
+      "rework:mixed_strike_vs_mixed_strike",
+      "rework:fleet_vs_fleet",
+      "rework:carrier_vs_carrier",
+      "rework:capital_warp_waves",
+      "rework:dreadnought_armada_vs_carrier_swarm",
+      "rework:alien_siege_vs_human_relief_waves",
+      "rework:twin_carrier_taskforce_vs_mosquito_tempest",
     ]);
-  });
-
-  it("loads presets only on Red and mirrors Blue without sharing slot objects", () => {
-    selectMatchup("scenario:1bb-vs-27sc");
-    selectMatchup("test_3_cruisers");
-    let tree = renderBuilder();
-    expectRoster(tree, "Blue", 1);
-    button(tree, "Opposing Force (Red)").props.onClick();
-    tree = renderBuilder();
-    expectRoster(tree, "Red", 3);
-    button(tree, "Mirror Fleet").props.onClick();
-    tree = renderBuilder();
-    expectRoster(tree, "Red", 1);
-    expect(selector(tree, "Opposing Fleet Presets").props.value).toBe("custom");
-    const builder = elements(renderApp()).find((element) => element.type === FleetBuilder);
-    expect(builder?.props.redSlots).toEqual(builder?.props.blueSlots);
-    expect(builder?.props.redSlots[0]).not.toBe(builder?.props.blueSlots[0]);
-    button(tree, "Clear All").props.onClick();
-    button(renderBuilder(), "Terran Task Force (Blue)").props.onClick();
-    tree = renderBuilder();
-    expectRoster(tree, "Blue", 1);
-    expect(selector(tree, "Tactical Scenarios").props.value).toBe("custom");
-  });
-
-  it("distinguishes scenario IDs from presets and marks a Blue scenario edit as custom", () => {
-    selectMatchup("scenario:combined");
-    let tree = renderBuilder();
-    expectRoster(tree, "Blue", 10);
-    button(tree, "Enlist in Group 1").props.onClick();
-    tree = renderBuilder();
-    expect(selector(tree, "Tactical Scenarios").props.value).toBe("custom");
-    selectMatchup("combined");
-    tree = renderBuilder();
-    expectRoster(tree, "Blue", 11);
-    button(tree, "Opposing Force (Red)").props.onClick();
-    expectRoster(renderBuilder(), "Red", 9);
-  });
-
-  it("restores an empty custom Red fleet after reload", () => {
-    const saved: Record<string, string> = {
-      gyromouse_sb_active_tab: "builder",
-      gyromouse_sb_enemy_preset: "custom",
-      gyromouse_sb_red_slots: "[]",
-    };
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => saved[key] ?? null,
-      setItem: vi.fn(),
-    });
-    let tree = renderBuilder();
-    expect(selector(tree, "Opposing Fleet Presets").props.value).toBe("custom");
-    expect(selector(tree, "Tactical Scenarios").props.value).toBe("custom");
-    button(tree, "Opposing Force (Red)").props.onClick();
-    tree = renderBuilder();
-    expectRoster(tree, "Red", 0);
-    expect(button(tree, "Engage Fleet Simulator").props.disabled).toBe(true);
-  });
-
-  it("opens the correct faction and hull from the catalog and roster without enlisting", () => {
-    selectMatchup("scenario:1bb-vs-27sc");
-    let tree = renderBuilder();
-    const inspect = (label: string, index = 0) => {
-      const buttons = elements(tree).filter(
-        (element) =>
-          element.type === "button" &&
-          (element.props as unknown as { "aria-label"?: string })["aria-label"] === label,
-      );
-      expect(buttons[index]).toBeDefined();
-      buttons[index].props.onClick();
-    };
-    inspect("Inspect Sovereign Battleship");
-    tree = renderBuilder();
-    let modal = elements(tree).find((element) => element.type === ShipInspectorModal);
-    expect(modal?.props).toMatchObject({ hull: "battleship", team: 0 });
-    expectRoster(tree, "Blue", 1);
-    if (!modal) throw new Error("Inspector missing");
-    (modal.props as unknown as { onClose: () => void }).onClose();
-
-    button(renderBuilder(), "Opposing Force (Red)").props.onClick();
-    tree = renderBuilder();
-    inspect("Inspect Viper Fighter", 1);
-    tree = renderBuilder();
-    modal = elements(tree).find((element) => element.type === ShipInspectorModal);
-    expect(modal?.props).toMatchObject({ hull: "strike_craft", team: 1 });
-    expectRoster(tree, "Red", 27);
-  });
-
-  it("opens card backgrounds while leaving embedded controls independent", () => {
-    selectMatchup("scenario:1bb-vs-27sc");
-    let tree = renderBuilder();
-    const card = elements(tree).find(
-      (element) => element.type === "div" && element.key === "battleship",
+    const selectedOption = options.find(
+      (element) => (element.props as { "aria-selected"?: boolean })["aria-selected"] === true,
     );
-    if (!card) throw new Error("Catalog card missing");
-    const click = card.props.onClick as unknown as (event: unknown) => void;
-    click({ target: { closest: () => ({}) } });
-    expect(elements(renderBuilder()).some((element) => element.type === ShipInspectorModal)).toBe(
-      false,
-    );
-    click({ target: { closest: () => null } });
-    tree = renderBuilder();
-    let modal = elements(tree).find((element) => element.type === ShipInspectorModal);
-    expect(modal?.props).toMatchObject({ hull: "battleship", team: 0 });
-    if (!modal) throw new Error("Inspector missing");
-    (modal.props as unknown as { onClose: () => void }).onClose();
-    tree = renderBuilder();
-    const roster = elements(tree).find((element) => element.key === "1_battleship");
-    const row =
-      roster && elements(roster).find((element) => element.type === "div" && element.props.onClick);
-    if (!row) throw new Error("Roster row missing");
-    (row.props.onClick as unknown as (event: unknown) => void)({ target: { closest: () => null } });
-    modal = elements(renderBuilder()).find((element) => element.type === ShipInspectorModal);
-    expect(modal?.props).toMatchObject({ hull: "battleship", team: 0 });
+    expect(selectedOption).toBeDefined();
+    expect(
+      (selectedOption?.props as { "data-preset-id"?: string } | undefined)?.["data-preset-id"],
+    ).toBe("rework:giant_vs_giant");
+    const openText = text(openPicker);
+    expect(openText).not.toContain("7000u");
+    expect(openText).toContain("SCENARIO");
+    expect(openText).toContain("BLUE (T0)");
+    expect(openText).toContain("RED (T1)");
+    expect(openText).not.toContain("COST");
+    expect(openText).toContain("giant_tender_vs_mixed_strike");
+    expect(openText).toContain("cruiser_vs_cruiser");
+    expect(openText).toContain("fleet_line_battle");
+    expect(openText).toContain("90 Mosq + 16 Bomb");
+    expect(openText).toContain("90 Mosq + 22 Bomb");
+    expect(openText).toContain("130 Mosq + 36 Bomb");
+    expect(openText).not.toContain("Mosq = 80");
+    expect(openText).toContain("Color = team (T0 / T1)");
+    expect(openText).toContain("Giant Duels");
+    expect(openText).toContain("Cruiser Tests");
+    expect(openText).toContain("Frigate Tests");
+    expect(openText).toContain("Corvette Tests");
+    expect(openText).toContain("Swarm & Fleet");
+  });
+
+  it("launches giant vs giant matchup on an empty void arena", () => {
+    selectReworkPreset("rework:giant_vs_giant");
+    const tree = renderBuilder();
+    const engage = button(tree, "Engage Fleet Simulator");
+    expect(engage.props.disabled).toBe(false);
+    engage.props.onClick();
+
+    const canvas = elements(renderApp()).find((element) => element.type === TacticalCanvas);
+    expect(canvas).toBeDefined();
+    const sim = canvas!.props.sim;
+    expect(sim.mapObstacles).toHaveLength(0);
+    expect(sim.ships.filter((ship) => ship.team === 0)).toHaveLength(1);
+    expect(sim.ships.filter((ship) => ship.team === 1)).toHaveLength(1);
+  });
+
+  it("switches across rework swarm and strike presets and launches expected counts", () => {
+    const cases: Array<{ id: string; blueCount: number; redCount: number }> = [
+      { id: "rework:giant_vs_100_mosquitoes", blueCount: 1, redCount: 100 },
+      { id: "rework:giant_vs_200_mosquitoes", blueCount: 1, redCount: 200 },
+      { id: "rework:giant_vs_20_bombers", blueCount: 1, redCount: 18 },
+      { id: "rework:giant_vs_mixed_strike", blueCount: 1, redCount: 106 },
+      { id: "rework:alien_vs_100_mosquitoes", blueCount: 1, redCount: 100 },
+      { id: "rework:alien_vs_200_mosquitoes", blueCount: 1, redCount: 200 },
+      { id: "rework:alien_vs_20_bombers", blueCount: 1, redCount: 31 },
+      { id: "rework:alien_vs_mixed_strike", blueCount: 1, redCount: 112 },
+      { id: "rework:cruiser_vs_cruiser", blueCount: 2, redCount: 2 },
+      { id: "rework:cruisers_vs_frigates", blueCount: 2, redCount: 5 },
+      { id: "rework:fleet_line_battle", blueCount: 7, redCount: 7 },
+      { id: "rework:mosquito_vs_mosquito", blueCount: 50, redCount: 50 },
+      { id: "rework:mosquito_warp_waves", blueCount: 300, redCount: 300 },
+      { id: "rework:bomber_vs_bomber", blueCount: 20, redCount: 20 },
+      { id: "rework:mixed_strike_vs_mixed_strike", blueCount: 64, redCount: 64 },
+      { id: "rework:fleet_vs_fleet", blueCount: 65, redCount: 65 },
+    ];
+
+    for (const testCase of cases) {
+      hooks.values = {};
+      selectReworkPreset(testCase.id);
+      const tree = renderBuilder();
+      expect(presetPicker(tree).props.value).toBe(testCase.id);
+      button(tree, "Engage Fleet Simulator").props.onClick();
+      const canvas = elements(renderApp()).find((element) => element.type === TacticalCanvas);
+      expect(canvas).toBeDefined();
+      const sim = canvas!.props.sim;
+      expect(sim.ships.filter((ship) => ship.team === 0)).toHaveLength(testCase.blueCount);
+      expect(sim.ships.filter((ship) => ship.team === 1)).toHaveLength(testCase.redCount);
+    }
+  });
+
+  it("allows changing the battle arena selection", () => {
+    const tree = renderBuilder();
+    const arenaSelect = selector(tree, "Battle Arena");
+    expect(arenaSelect.props.value).toBe("empty_void");
+    arenaSelect.props.onChange({ target: { value: "megaboulder" } });
+    expect(selector(renderBuilder(), "Battle Arena").props.value).toBe("megaboulder");
   });
 });

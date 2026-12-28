@@ -48,7 +48,6 @@ import {
   WORKER_WEAPON_TYPES,
 } from "../src/engine/simulationWorkerProtocol";
 
-
 const config: SimulationWorkerConfig = {
   fleets: [0, 1].map((team) => ({
     slots: (["cruiser", "corvette", "missile_frigate"] as const).map((hullClass, index) => ({
@@ -269,9 +268,10 @@ describe("simulation worker host and client", () => {
     expect(oldBuffer?.byteLength).toBe(0);
     expect(client.latestSnapshot?.timeElapsed).toBe(4 / 60);
     expect(client.previousSnapshot?.views?.buffer.byteLength).toBe(SIMULATION_SNAPSHOT_BYTE_LENGTH);
+    expect(client.previousSnapshot?.views?.header[SnapshotHeader.tick]).toBe(3);
     expect(client.latestSnapshot?.views?.header[SnapshotHeader.tick]).toBe(4);
     expect(client.latestSnapshot?.views?.header[SnapshotHeader.lastCommandSequence]).toBe(2);
-    expect(worker.snapshots).toBe(7);
+    expect(worker.snapshots).toBe(5);
     expect(worker.detachedSnapshots).toBe(worker.snapshots);
     await client.dispose();
     expect(client.status).toBe("disposed");
@@ -493,12 +493,12 @@ describe("transferable simulation snapshot protocol", () => {
     const buffer = createSimulationSnapshotBuffer();
     const views = prepareSimulationSnapshotBuffer(buffer);
     expect(MAX_WORKER_SHIPS).toBe(2048);
-    expect(MAX_WORKER_PROJECTILES).toBe(4096);
-    expect(MAX_WORKER_MOUNTS).toBe(16384);
+    expect(MAX_WORKER_PROJECTILES).toBe(6144);
+    expect(MAX_WORKER_MOUNTS).toBe(32768);
     expect(MAX_WORKER_EVENTS).toBe(1024);
-    expect(SIMULATION_SNAPSHOT_VERSION).toBe(2);
-    expect(SHIP_STRIDE).toBe(20);
-    expect(SIMULATION_SNAPSHOT_BYTE_LENGTH).toBe(622656);
+    expect(SIMULATION_SNAPSHOT_VERSION).toBe(3);
+    expect(SHIP_STRIDE).toBe(24);
+    expect(SIMULATION_SNAPSHOT_BYTE_LENGTH).toBe(983104);
     expect(SHIP_BYTE_OFFSET).toBe(HEADER_WORDS * 4);
     expect(MOUNT_BYTE_OFFSET).toBe(SHIP_BYTE_OFFSET + MAX_WORKER_SHIPS * SHIP_STRIDE * 4);
     expect(PROJECTILE_BYTE_OFFSET).toBe(MOUNT_BYTE_OFFSET + MAX_WORKER_MOUNTS * MOUNT_STRIDE * 4);

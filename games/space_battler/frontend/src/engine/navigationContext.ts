@@ -287,6 +287,53 @@ export function isInAlliedEwAura(ship: ShipState, navContext?: NavigationContext
   return false;
 }
 
+export interface SpinalOrBeamTurretEntry {
+  enemy: ShipState;
+  turret: TurretMountState;
+  isSpinal: boolean;
+  isBeam: boolean;
+  forwardX: number;
+  forwardY: number;
+  muzzleX: number;
+  muzzleY: number;
+  tanArc: number;
+  range: number;
+}
+
+interface CachedShipTurretProfile {
+  turretsRef: ShipState["turrets"];
+  turretCount: number;
+  hullClass: ShipState["hullClass"];
+  spinalOrBeamEntries: readonly SpinalOrBeamTurretEntry[];
+  hasPointDefense: boolean;
+  maxPdRange: number;
+}
+
+const EMPTY_SPINAL_OR_BEAM_ENTRIES: readonly SpinalOrBeamTurretEntry[] = [];
+const shipTurretProfileCache = new WeakMap<ShipState, CachedShipTurretProfile>();
+
+export function getShipMaxPdRange(ship: ShipState): number {
+  const turrets = ship.turrets;
+  const cached = shipTurretProfileCache.get(ship);
+  if (
+    cached &&
+    cached.turretsRef === turrets &&
+    cached.turretCount === turrets.length &&
+    cached.hullClass === ship.hullClass
+  ) {
+    return cached.maxPdRange;
+  }
+  let maxPdRange = 0;
+  for (let t = 0; t < turrets.length; t++) {
+    const turret = turrets[t];
+    if (turret.weapon.weaponType === "point_defense") {
+      const range = turret.weapon.range + 80;
+      if (range > maxPdRange) maxPdRange = range;
+    }
+  }
+  return maxPdRange;
+}
+
 export class NavigationContext {
   readonly ewByTeam: readonly [ShipState[], ShipState[]] = [[], []];
   ewCount = 0;
@@ -294,12 +341,20 @@ export class NavigationContext {
   readonly teams = new Map<number, ShipState[]>();
   readonly teamEnemies = new Map<number, ShipState[]>();
   readonly spinalOrBeamEnemiesByTeam = new Map<number, ShipState[]>();
+  readonly spinalOrBeamTurretsByTeam = new Map<number, SpinalOrBeamTurretEntry[]>();
   readonly pointDefenseEnemiesByTeam = new Map<number, ShipState[]>();
   readonly teamEnemyCapitals = new Map<number, ShipState[]>();
+  readonly enemyStrikeCountByTeam = new Map<number, number>();
+  readonly spatialScaleCache = new Map<ShipState, number>();
+  readonly pursuitLimitCache = new Map<ShipState, number>();
   readonly aliveCapitals: ShipState[] = [];
   readonly capitalsByTeam = new Map<number, ShipState[]>();
   readonly hulls = new Map<ShipState["hullClass"], ShipState[]>();
   readonly corvettes: ShipState[] = [];
+  readonly corvettesByTeam: readonly [ShipState[], ShipState[]] = [[], []];
+  hasExtraTeamCorvettes = false;
+  readonly flakRadiusSq = new Map<ShipState, number>();
+  readonly largeObstacles: ShipState[] = [];
   readonly anchors = new Map<ShipState, ShipState | undefined>();
   readonly anchorsByTeam = new Map<number, ShipState[]>();
   readonly havenOccupancyByTeam = new Map<number, Map<string, number>>();
@@ -328,6 +383,9 @@ export class NavigationContext {
   private readonly activeWrecksScratch: ShipState[] = [];
   private readonly activeShipsScratch: ShipState[] = [];
   private readonly spinalOrBeamScratch: ShipState[] = [];
+  private readonly spinalOrBeamTurretsScratch: SpinalOrBeamTurretEntry[] = [];
+  private readonly spinalOrBeamTurretArrayPool: SpinalOrBeamTurretEntry[][] = [];
+  private readonly strikeByTeamScratch = new Map<number, number>();
   private readonly pointDefenseScratch: ShipState[] = [];
   private readonly shipOrderScratch = new Map<ShipState, number>();
   private readonly capitalsScratch: ShipState[] = [];
@@ -386,6 +444,16 @@ export class NavigationContext {
     this.clearShipArrayMap(this.teams);
     this.clearShipArrayMap(this.teamEnemies);
     this.clearShipArrayMap(this.spinalOrBeamEnemiesByTeam);
+    for (const arr of this.spinalOrBeamTurretsByTeam.values()) {
+      arr.length = 0;
+      this.spinalOrBeamTurretArrayPool.push(arr);
+    }
+    this.spinalOrBeamTurretsByTeam.clear();
+    this.spinalOrBeamTurretsScratch.length = 0;
+    this.enemyStrikeCountByTeam.clear();
+    this.spatialScaleCache.clear();
+    this.pursuitLimitCache.clear();
+    this.strikeByTeamScratch.clear();
     this.clearShipArrayMap(this.pointDefenseEnemiesByTeam);
     this.clearShipArrayMap(this.teamEnemyCapitals);
     this.aliveCapitals.length = 0;
@@ -396,6 +464,11 @@ export class NavigationContext {
     this.clearShipArrayMap(this.hulls);
     for (const inner of this.flakFearByTeam.values()) inner.clear();
     this.corvettes.length = 0;
+    this.corvettesByTeam[0].length = 0;
+    this.corvettesByTeam[1].length = 0;
+    this.hasExtraTeamCorvettes = false;
+    this.flakRadiusSq.clear();
+    this.largeObstacles.length = 0;
     this.anchors.clear();
     this.clearShipArrayMap(this.anchorsByTeam);
     this.clearStringNumberMapMap(this.havenOccupancyByTeam);
@@ -443,12 +516,18 @@ export class NavigationContext {
     }
     const activeShips = this.activeShipsScratch;
     activeShips.length = 0;
+    let totalActiveStrikeCraft = 0;
+    const strikeByTeam = this.strikeByTeamScratch;
     for (const ship of ships) {
       this.byId.set(ship.id, ship);
       if (!ship.isDocked && (ship.isAlive || ship.isDebris)) {
-        if (isCapitalShip(ship)) this.hasCapitalObstacles = true;
+        const capObstacle = isCapitalShip(ship);
+        if (capObstacle) this.hasCapitalObstacles = true;
         else if (ship.size > this.maxNonCapitalObstacleSize) {
           this.maxNonCapitalObstacleSize = ship.size;
+        }
+        if (capObstacle || ship.size >= 30) {
+          this.largeObstacles.push(ship);
         }
       }
       if (!ship.isAlive) continue;
@@ -467,7 +546,16 @@ export class NavigationContext {
           this.ewByTeam[ship.team].push(ship);
           this.ewCount++;
         }
-        if (ship.hullClass === "corvette") this.corvettes.push(ship);
+        if (ship.hullClass === "corvette") {
+          this.corvettes.push(ship);
+          if (ship.team === 0 || ship.team === 1) {
+            this.corvettesByTeam[ship.team].push(ship);
+          } else {
+            this.hasExtraTeamCorvettes = true;
+          }
+          const radius = flakThreatRadius(ship);
+          this.flakRadiusSq.set(ship, radius > 0 ? radius * radius : 0);
+        }
         if (isCapitalShip(ship) || ship.hullClass === "corvette") {
           let anchors = this.anchorsByTeam.get(ship.team);
           if (!anchors) {
@@ -496,6 +584,10 @@ export class NavigationContext {
         teamCapitals.push(ship);
       }
       if (ship.hullClass !== "strike_craft") this.nonFighterTeams.add(ship.team);
+      else {
+        totalActiveStrikeCraft++;
+        strikeByTeam.set(ship.team, (strikeByTeam.get(ship.team) ?? 0) + 1);
+      }
       activeShips.push(ship);
       let team = this.teams.get(ship.team);
       if (!team) {
@@ -528,30 +620,81 @@ export class NavigationContext {
     }
     const spinalOrBeamShips = this.spinalOrBeamScratch;
     spinalOrBeamShips.length = 0;
+    const spinalOrBeamTurrets = this.spinalOrBeamTurretsScratch;
     const pointDefenseShips = this.pointDefenseScratch;
     pointDefenseShips.length = 0;
     for (let i = 0; i < ships.length; i++) {
       const ship = ships[i];
       if (!ship.isAlive) continue;
       const turrets = ship.turrets;
-      let hasSpinalOrBeam = false;
-      let hasPointDefense = false;
-      for (let t = 0; t < turrets.length; t++) {
-        const turret = turrets[t];
-        if (
-          !hasSpinalOrBeam &&
-          (turret.isSpinalGimbal ||
-            ((ship.hullClass === "cruiser" || ship.hullClass === "battleship") &&
-              turret.weapon.weaponType === "beam_laser"))
-        ) {
-          hasSpinalOrBeam = true;
-          spinalOrBeamShips.push(ship);
+      let profile = shipTurretProfileCache.get(ship);
+      if (
+        !profile ||
+        profile.turretsRef !== turrets ||
+        profile.turretCount !== turrets.length ||
+        profile.hullClass !== ship.hullClass
+      ) {
+        const isBeamHull = ship.hullClass === "cruiser" || ship.hullClass === "battleship";
+        let entries: SpinalOrBeamTurretEntry[] | null = null;
+        let hasPointDefense = false;
+        let maxPdRange = 0;
+        for (let t = 0; t < turrets.length; t++) {
+          const turret = turrets[t];
+          const isSpinal = Boolean(turret.isSpinalGimbal);
+          const isBeam = isBeamHull && turret.weapon.weaponType === "beam_laser";
+          if (isSpinal || isBeam) {
+            if (!entries) entries = [];
+            entries.push({
+              enemy: ship,
+              turret,
+              isSpinal,
+              isBeam,
+              forwardX: 1,
+              forwardY: 0,
+              muzzleX: 0,
+              muzzleY: 0,
+              tanArc: isSpinal
+                ? Math.tan(Math.max(Math.abs(turret.baseArc[0]), Math.abs(turret.baseArc[1])) + 0.05)
+                : 0,
+              range: turret.weapon.range,
+            });
+          }
+          if (turret.weapon.weaponType === "point_defense") {
+            hasPointDefense = true;
+            const range = turret.weapon.range + 80;
+            if (range > maxPdRange) maxPdRange = range;
+          }
         }
-        if (!hasPointDefense && turret.weapon.weaponType === "point_defense") {
-          hasPointDefense = true;
-          pointDefenseShips.push(ship);
+        profile = {
+          turretsRef: turrets,
+          turretCount: turrets.length,
+          hullClass: ship.hullClass,
+          spinalOrBeamEntries: entries ?? EMPTY_SPINAL_OR_BEAM_ENTRIES,
+          hasPointDefense,
+          maxPdRange,
+        };
+        shipTurretProfileCache.set(ship, profile);
+      }
+      const entries = profile.spinalOrBeamEntries;
+      if (entries.length > 0) {
+        spinalOrBeamShips.push(ship);
+        const forwardX = Math.cos(ship.heading);
+        const forwardY = Math.sin(ship.heading);
+        const sx = ship.pos[0];
+        const sy = ship.pos[1];
+        for (let e = 0; e < entries.length; e++) {
+          const entry = entries[e];
+          entry.forwardX = forwardX;
+          entry.forwardY = forwardY;
+          const ox = entry.turret.offset[0];
+          const oy = entry.turret.offset[1];
+          entry.muzzleX = sx + (ox * forwardX - oy * forwardY);
+          entry.muzzleY = sy + (ox * forwardY + oy * forwardX);
+          spinalOrBeamTurrets.push(entry);
         }
-        if (hasSpinalOrBeam && hasPointDefense) break;
+      }
+      if (profile.hasPointDefense) {
+        pointDefenseShips.push(ship);
       }
     }
     for (const team of this.teams.keys()) {
@@ -567,6 +710,13 @@ export class NavigationContext {
       }
       this.spinalOrBeamEnemiesByTeam.set(team, spinalOrBeamEnemies);
 
+      const spinalTurretsForTeam = this.spinalOrBeamTurretArrayPool.pop() ?? [];
+      for (let i = 0; i < spinalOrBeamTurrets.length; i++) {
+        if (spinalOrBeamTurrets[i].enemy.team !== team)
+          spinalTurretsForTeam.push(spinalOrBeamTurrets[i]);
+      }
+      this.spinalOrBeamTurretsByTeam.set(team, spinalTurretsForTeam);
+
       const pdEnemies = this.arrayPool.pop() ?? [];
       for (let i = 0; i < pointDefenseShips.length; i++) {
         if (pointDefenseShips[i].team !== team) pdEnemies.push(pointDefenseShips[i]);
@@ -579,6 +729,7 @@ export class NavigationContext {
         if (s.team !== team && isCapitalShip(s)) enemyCapitals.push(s);
       }
       this.teamEnemyCapitals.set(team, enemyCapitals);
+      this.enemyStrikeCountByTeam.set(team, totalActiveStrikeCraft - (strikeByTeam.get(team) ?? 0));
     }
     const capitals = this.capitalsScratch;
     const capitalSet = this.capitalSetScratch;
@@ -635,8 +786,8 @@ export class NavigationContext {
         this.anchors.set(ship, anchor);
         let threats = 0;
         for (const peer of flak) {
-          const radius = flakThreatRadius(peer);
-          if (radius > 0 && distanceSquared(ship, peer) <= radius ** 2 && ++threats >= 2) break;
+          const radiusSq = this.flakRadiusSq.get(peer) ?? 0;
+          if (radiusSq > 0 && distanceSquared(ship, peer) <= radiusSq && ++threats >= 2) break;
         }
         this.safe.set(ship, threats < 2);
         const density = countTacticalDensity(ship, ships, this.separationGrid);
@@ -872,29 +1023,66 @@ const SUPPORT_HORIZONS: Record<ShipState["hullClass"], number> = {
   tender: 600,
 };
 
-/** Blend physical coverage and weapon reach; either can change independently. */
-export function navigationSpatialScale(ship: ShipState): number {
-  const profile = HULL_PROFILES[ship.hullClass];
-  const envelopeScale =
-    shieldEnvelopeRadius(ship) /
-    shieldEnvelopeRadius({ hullClass: ship.hullClass, size: profile.size });
-  let stockRange = -Infinity;
-  for (const turret of profile.turrets) stockRange = Math.max(stockRange, turret.weapon.range);
-  let weaponRange = -Infinity;
-  for (const turret of ship.turrets) weaponRange = Math.max(weaponRange, turret.weapon.range);
-  const weaponScale = ship.turrets.length ? weaponRange / stockRange : envelopeScale;
-  return (envelopeScale + weaponScale) / 2;
+interface StockHullScale {
+  stockEnvelope: number;
+  stockRange: number;
 }
 
-export function tacticalSupportRadius(ship: ShipState): number {
-  return SUPPORT_HORIZONS[ship.hullClass] * navigationSpatialScale(ship);
+const STOCK_HULL_SCALES = new Map<ShipState["hullClass"], StockHullScale>();
+
+function getStockHullScale(hullClass: ShipState["hullClass"]): StockHullScale {
+  let entry = STOCK_HULL_SCALES.get(hullClass);
+  if (!entry) {
+    const profile = HULL_PROFILES[hullClass];
+    let stockRange = -Infinity;
+    for (let i = 0; i < profile.turrets.length; i++) {
+      const r = profile.turrets[i].weapon.range;
+      if (r > stockRange) stockRange = r;
+    }
+    entry = {
+      stockEnvelope: shieldEnvelopeRadius({ hullClass, size: profile.size }),
+      stockRange,
+    };
+    STOCK_HULL_SCALES.set(hullClass, entry);
+  }
+  return entry;
+}
+
+/** Blend physical coverage and weapon reach; either can change independently. */
+export function navigationSpatialScale(ship: ShipState, ctx?: NavigationContext): number {
+  if (ctx) {
+    const cached = ctx.spatialScaleCache.get(ship);
+    if (cached !== undefined) return cached;
+  }
+  const { stockEnvelope, stockRange } = getStockHullScale(ship.hullClass);
+  const envelopeScale = shieldEnvelopeRadius(ship) / stockEnvelope;
+  let weaponRange = -Infinity;
+  const turrets = ship.turrets;
+  for (let i = 0; i < turrets.length; i++) {
+    const r = turrets[i].weapon.range;
+    if (r > weaponRange) weaponRange = r;
+  }
+  const weaponScale = turrets.length ? weaponRange / stockRange : envelopeScale;
+  const scale = (envelopeScale + weaponScale) / 2;
+  if (ctx) ctx.spatialScaleCache.set(ship, scale);
+  return scale;
+}
+
+export function tacticalSupportRadius(ship: ShipState, ctx?: NavigationContext): number {
+  return SUPPORT_HORIZONS[ship.hullClass] * navigationSpatialScale(ship, ctx);
 }
 
 /** Preserve the stock theater while reserving more pursuit reach for faster hulls. */
-export function antiKitePursuitLimit(ship: ShipState): number {
+export function antiKitePursuitLimit(ship: ShipState, ctx?: NavigationContext): number {
+  if (ctx) {
+    const cached = ctx.pursuitLimitCache.get(ship);
+    if (cached !== undefined) return cached;
+  }
   const speedScale = ship.maxSpeed / HULL_PROFILES[ship.hullClass].speed;
   const baseLimit = ship.hullClass === "missile_frigate" ? 1450 : 900;
-  return baseLimit * (navigationSpatialScale(ship) * 0.75 + speedScale * 0.25);
+  const limit = baseLimit * (navigationSpatialScale(ship, ctx) * 0.75 + speedScale * 0.25);
+  if (ctx) ctx.pursuitLimitCache.set(ship, limit);
+  return limit;
 }
 
 /** Includes the vessel itself; inactive hulls provide neither support nor pressure. */

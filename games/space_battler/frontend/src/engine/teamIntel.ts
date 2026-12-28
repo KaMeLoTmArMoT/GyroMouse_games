@@ -9,7 +9,7 @@ export const INTEL_GHOST = 1 as const;
 export const INTEL_SPOTTED = 2 as const;
 export type IntelStatus = typeof INTEL_UNSEEN | typeof INTEL_GHOST | typeof INTEL_SPOTTED;
 
-const UNGUIDED_PROJECTILE_REVEAL_RADIUS_SQ = 900 * 900;
+const UNGUIDED_PROJECTILE_REVEAL_RADIUS_SQ = 1800 * 1800;
 
 export function shipIntelStatus(
   ship: Pick<ShipState, "team" | "intelBlueStatus" | "intelRedStatus">,
@@ -79,62 +79,62 @@ const COS_45_DEG = Math.SQRT1_2;
 
 export const SENSOR_PROFILES: Record<HullClass, SensorProfile> = {
   scout: {
-    radarRadius: 1150,
-    opticsRadius: 680,
+    radarRadius: 3000,
+    opticsRadius: 1800,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 0.65,
   },
   strike_craft: {
-    radarRadius: 550,
-    opticsRadius: 850,
+    radarRadius: 1600,
+    opticsRadius: 2400,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 0.65,
   },
   corvette: {
-    radarRadius: 750,
-    opticsRadius: 1100,
+    radarRadius: 2200,
+    opticsRadius: 3100,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 1.0,
   },
   missile_frigate: {
-    radarRadius: 850,
-    opticsRadius: 1250,
+    radarRadius: 2300,
+    opticsRadius: 3300,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 1.2,
   },
   ew_frigate: {
-    radarRadius: 900,
-    opticsRadius: 520,
+    radarRadius: 2400,
+    opticsRadius: 1400,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 1.0,
   },
   tender: {
-    radarRadius: 800,
-    opticsRadius: 1150,
+    radarRadius: 2200,
+    opticsRadius: 3100,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 1.3,
   },
   cruiser: {
-    radarRadius: 950,
-    opticsRadius: 1400,
+    radarRadius: 2500,
+    opticsRadius: 3600,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 1.7,
   },
   carrier: {
-    radarRadius: 1200,
-    opticsRadius: 1700,
+    radarRadius: 3200,
+    opticsRadius: 4500,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 2.2,
   },
   battleship: {
-    radarRadius: 1050,
-    opticsRadius: 1550,
+    radarRadius: 2800,
+    opticsRadius: 4200,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 2.4,
   },
   dreadnought: {
-    radarRadius: 1100,
-    opticsRadius: 1650,
+    radarRadius: 2800,
+    opticsRadius: 4000,
     opticsCosHalfAngle: COS_45_DEG,
     signature: 2.6,
   },
@@ -515,8 +515,9 @@ export class TeamIntel {
     if (isInAlliedEwAura(ship, this.lastNavContext)) {
       let h = ((slot + 1) * 2654435761) ^ (tick * 2246822519);
       h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
-      ghostX += (((h & 0xffff) / 0xffff) * 2 - 1) * EW_GHOST_OFFSET;
-      ghostY += ((((h >>> 16) & 0xffff) / 0xffff) * 2 - 1) * EW_GHOST_OFFSET;
+      const ghostOffset = Math.max(EW_GHOST_OFFSET, ship.size * 0.6);
+      ghostX += (((h & 0xffff) / 0xffff) * 2 - 1) * ghostOffset;
+      ghostY += ((((h >>> 16) & 0xffff) / 0xffff) * 2 - 1) * ghostOffset;
     }
     store.lastX[slot] = ghostX;
     store.lastY[slot] = ghostY;

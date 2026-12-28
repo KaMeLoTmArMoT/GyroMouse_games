@@ -2,6 +2,7 @@ import type { PerformanceSamples } from "../components/PerformanceHud";
 import { updateMapObstacles } from "../engine/battleMaps";
 import { carrierFabricationProgress } from "../engine/carrierHangar";
 import { FleetBreakdown } from "../engine/fleetBreakdown";
+import type { PendingWarpWave } from "../engine/reworkPresets";
 import type { ShieldHavenSystem } from "../engine/shieldHaven";
 import type { ClientCombatSimulation } from "../engine/simulation";
 import type { SimulationWorkerClient } from "../engine/simulationWorkerClient";
@@ -29,6 +30,7 @@ export type TacticalPresentationState = Pick<
 > & {
   shieldHaven: Pick<ShieldHavenSystem, "getLease">;
   getCarrierFabrication: (ship: ShipState) => ReturnType<typeof carrierFabricationProgress>;
+  pendingWarpWaves?: PendingWarpWave[];
 };
 
 // Add the velocity-dependent part of cubic Hermite interpolation to a linear
@@ -60,7 +62,7 @@ export class SimulationPresenter {
   private ships = new Map<string, ShipState>();
   private definitions = new Map<string, ShipState>();
   private projectiles = new Map<string, ProjectileState>();
-  private dynamicKeys = new Map<string, string[]>();
+  private readonly aliveProjectileIds = new Set<string>();
   private readonly simulation: ClientCombatSimulation;
   readonly client: SimulationWorkerClient | undefined;
 
@@ -255,7 +257,10 @@ export class SimulationPresenter {
     const metadata = snapshot.presentation;
     const client = this.client;
     if (!metadata || !client) return;
-    this.state.ships = metadata.shipIds.map((id, i) => {
+    let turretCursor = 0;
+    const nextShips = new Array<ShipState>(metadata.shipIds.length);
+    for (let i = 0; i < metadata.shipIds.length; i++) {
+      const id = metadata.shipIds[i];
       const definition = client.shipDefinitions.get(id);
       if (!definition) throw new Error(`Missing worker ship definition: ${id}`);
       let ship = this.ships.get(id);
@@ -263,18 +268,46 @@ export class SimulationPresenter {
         ship = structuredClone(definition);
         this.ships.set(id, ship);
         this.definitions.set(id, definition);
-        this.dynamicKeys.delete(id);
       }
       const dynamic = metadata.shipState[i];
-      for (const key of this.dynamicKeys.get(id) ?? []) Reflect.deleteProperty(ship, key);
-      Object.assign(ship, dynamic);
-      this.dynamicKeys.set(id, Object.keys(dynamic));
-      ship.turrets.forEach((turret, j) => {
-        Object.assign(turret, metadata.turretState[i][j]);
-      });
-      return ship;
-    });
-    this.state.projectiles = metadata.projectileIds.map((id, i) => {
+      ship.fighterPhase = dynamic.fighterPhase;
+      ship.havenState = dynamic.havenState;
+      ship.havenParentId = dynamic.havenParentId;
+      ship.havenSlotId = dynamic.havenSlotId;
+      ship.safeHavenId = dynamic.safeHavenId;
+      ship.navigationTargetId = dynamic.navigationTargetId;
+      ship.maneuverTargetId = dynamic.maneuverTargetId;
+      ship.dogfightTargetId = dynamic.dogfightTargetId;
+      ship.capitalManeuver = dynamic.capitalManeuver;
+      ship.escapeUntil = dynamic.escapeUntil;
+      ship.shieldDelayTimer = dynamic.shieldDelayTimer;
+      ship.shieldOfflineTimer = dynamic.shieldOfflineTimer;
+      ship.carrierRecovering = dynamic.carrierRecovering;
+      ship.hangarTurnaroundUntil = dynamic.hangarTurnaroundUntil;
+      ship.hangarLaunchAt = dynamic.hangarLaunchAt;
+      ship.debrisLifetime = dynamic.debrisLifetime;
+      ship.reactorDetonated = dynamic.reactorDetonated;
+      ship.flagshipId = dynamic.flagshipId;
+      ship.broadsideCycle = dynamic.broadsideCycle;
+      if (dynamic.armorSectors !== undefined) ship.armorSectors = dynamic.armorSectors;
+      if (dynamic.subsystems !== undefined) ship.subsystems = dynamic.subsystems;
+      const turrets = ship.turrets;
+      for (let j = 0; j < turrets.length; j++) {
+        const turret = turrets[j];
+        turret.currentTargetId = metadata.turretTargetIds[turretCursor];
+        const kind = metadata.turretTargetKinds[turretCursor];
+        turret.currentTargetKind = kind === 2 ? "missile" : kind === 1 ? "ship" : undefined;
+        turretCursor++;
+      }
+      nextShips[i] = ship;
+    }
+    this.state.ships = nextShips;
+
+    const nextProjectiles = new Array<ProjectileState>(metadata.projectileIds.length);
+    this.aliveProjectileIds.clear();
+    for (let i = 0; i < metadata.projectileIds.length; i++) {
+      const id = metadata.projectileIds[i];
+      this.aliveProjectileIds.add(id);
       let projectile = this.projectiles.get(id);
       if (!projectile) {
         const definition = client.projectileDefinitions.get(id);
@@ -282,16 +315,27 @@ export class SimulationPresenter {
         projectile = structuredClone(definition);
         this.projectiles.set(id, projectile);
       }
-      Object.assign(projectile, metadata.projectileState[i]);
-      return projectile;
-    });
-    const aliveIds = new Set(metadata.projectileIds);
-    for (const id of this.projectiles.keys()) if (!aliveIds.has(id)) this.projectiles.delete(id);
+      nextProjectiles[i] = projectile;
+    }
+    for (let i = 0; i < metadata.missileState.length; i++) {
+      const ms = metadata.missileState[i];
+      const projectile = nextProjectiles[ms.index];
+      if (projectile) {
+        projectile.targetId = ms.targetId;
+        projectile.hp = ms.hp;
+        projectile.maxHp = ms.maxHp;
+      }
+    }
+    this.state.projectiles = nextProjectiles;
+    for (const id of this.projectiles.keys()) {
+      if (!this.aliveProjectileIds.has(id)) this.projectiles.delete(id);
+    }
     this.state.activeBeams = metadata.activeBeams;
+    this.state.pendingWarpWaves = metadata.pendingWarpWaves;
     this.simulation.winner = metadata.winner;
     this.simulation.winnerDeclaredTime = metadata.winnerDeclaredTime;
-    this.simulation.stats = structuredClone(metadata.stats);
-    this.simulation.combatLog = structuredClone(metadata.combatLog);
+    this.simulation.stats = metadata.stats;
+    this.simulation.combatLog = metadata.combatLog;
     this.appliedSnapshot = snapshot;
   }
 }

@@ -74,7 +74,7 @@ export function tenderRescueTarget(ship: ShipState, ships: ShipState[]): ShipSta
           ((isCapitalShip(rt) && rt.shieldCurrent < rt.shieldMax) ||
             rt.shieldCurrent <= 0 ||
             rt.hullCurrent < rt.hullMax ||
-            (rt.shieldDelayTimer > 0 && rt.shieldCurrent < rt.shieldMax * 0.4))))
+            ((rt.shieldDelayTimer > 0 && rt.shieldCurrent < rt.shieldMax * 0.4) || (rt.shieldOfflineTimer ?? 0) > 0))))
     ) {
       return rt;
     }
@@ -93,7 +93,7 @@ export function tenderRescueTarget(ship: ShipState, ships: ShipState[]): ShipSta
         (isCapitalShip(peer) && peer.shieldCurrent < peer.shieldMax) ||
         peer.shieldCurrent <= 0 ||
         peer.hullCurrent < peer.hullMax ||
-        (peer.shieldDelayTimer > 0 && peer.shieldCurrent < peer.shieldMax * 0.4)
+        ((peer.shieldDelayTimer > 0 && peer.shieldCurrent < peer.shieldMax * 0.4) || (peer.shieldOfflineTimer ?? 0) > 0)
       )
     )
       continue;
@@ -900,7 +900,7 @@ export function escortVelocity(
   }
   const stationVelocity = formationVelocity(ship, anchor, station);
   const wolfpackAnchorLimit =
-    target?.hullClass === "strike_craft" ? Math.max(1200, antiKitePursuitLimit(anchor)) : 900;
+    target?.hullClass === "strike_craft" ? Math.max(1200, antiKitePursuitLimit(anchor, context)) : 900;
   if (target && pack.length >= 2 && vecDistance(ship.pos, anchor.pos) <= wolfpackAnchorLimit) {
     const radius = isCapitalShip(target)
       ? Math.max(300, escortCapitalStandoff(ship, target))
@@ -913,12 +913,18 @@ export function escortVelocity(
   let enemyStrikeCount = 0;
   let hasEnemyCapital = false;
   if (target?.hullClass === "strike_craft") {
-    for (let i = 0; i < enemies.length; i++) {
-      const enemy = enemies[i];
-      if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
-      if (enemy.hullClass === "strike_craft") enemyStrikeCount++;
-      else if (isCapitalShip(enemy)) hasEnemyCapital = true;
-      if (enemyStrikeCount >= 3 && hasEnemyCapital) break;
+    const cachedStrikeCount = context?.enemyStrikeCountByTeam.get(ship.team);
+    if (cachedStrikeCount !== undefined && context) {
+      enemyStrikeCount = cachedStrikeCount;
+      hasEnemyCapital = (context.teamEnemyCapitals.get(ship.team)?.length ?? 0) > 0;
+    } else {
+      for (let i = 0; i < enemies.length; i++) {
+        const enemy = enemies[i];
+        if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
+        if (enemy.hullClass === "strike_craft") enemyStrikeCount++;
+        else if (isCapitalShip(enemy)) hasEnemyCapital = true;
+        if (enemyStrikeCount >= 3 && hasEnemyCapital) break;
+      }
     }
   }
   const huntStrikeSwarm =
@@ -997,7 +1003,7 @@ export function withinPursuitTheater(
   }
   if (ship.hullClass !== "corvette") {
     // Only an all-fighter enemy remnant warrants leaving the tactical battle area.
-    const ctx = hasNonFighterEnemy === undefined ? navigationContext(ships) : undefined;
+    const ctx = navigationContext(ships);
     const otherHulls =
       hasNonFighterEnemy ??
       (ctx
@@ -1007,19 +1013,23 @@ export function withinPursuitTheater(
               isCombatAlive(enemy) && enemy.team !== ship.team && enemy.hullClass !== "strike_craft",
           ));
     if (!otherHulls) return true;
-    const limit = antiKitePursuitLimit(ship);
+    const limit = antiKitePursuitLimit(ship, ctx);
     return distanceSquared(ship, target) <= limit * limit;
   }
   const anchor = fleetDefenseAnchor(ship, ships);
   if (!anchor) return true;
-  const baseLimit = antiKitePursuitLimit(anchor);
-  const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
-  let enemyStrikeCount = 0;
-  for (let i = 0; i < enemies.length; i++) {
-    const enemy = enemies[i];
-    if (isCombatAlive(enemy) && enemy.team !== ship.team && enemy.hullClass === "strike_craft") {
-      enemyStrikeCount++;
-      if (enemyStrikeCount >= 3) break;
+  const ctx = navigationContext(ships);
+  const baseLimit = antiKitePursuitLimit(anchor, ctx);
+  let enemyStrikeCount = ctx?.enemyStrikeCountByTeam.get(ship.team);
+  if (enemyStrikeCount === undefined) {
+    const enemies = ctx?.teamEnemies.get(ship.team) ?? ships;
+    enemyStrikeCount = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      const enemy = enemies[i];
+      if (isCombatAlive(enemy) && enemy.team !== ship.team && enemy.hullClass === "strike_craft") {
+        enemyStrikeCount++;
+        if (enemyStrikeCount >= 3) break;
+      }
     }
   }
   const limit = enemyStrikeCount >= 3 ? Math.max(baseLimit, 1200) : baseLimit;

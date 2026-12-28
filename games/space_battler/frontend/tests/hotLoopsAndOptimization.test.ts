@@ -742,4 +742,64 @@ describe("swarm optimization invariants", () => {
     expect(calculateSeparation(capital, [capital, fighter, peer])).toEqual([0, 0]);
     expect(calculateSeparation(capital, [capital, fighter])[0]).toBeLessThan(0);
   });
+
+  it("matches brute-force tie-breaking for >32 ships in spatial-grid projectile hits", () => {
+    const ships: ShipState[] = [];
+    // Create 40 enemy ships (>32 threshold to exercise ensureGrid bitset path),
+    // with overlapping ships at indices 5, 18, and 35 sharing identical hit t=0.
+    for (let i = 0; i < 40; i++) {
+      const s = ship(`e_${i}`, "corvette", 2000 + i * 50, 1500, 1);
+      s.shieldCurrent = 0;
+      s.size = 20;
+      ships.push(s);
+    }
+    ships[5].pos = [2, 0];
+    ships[18].pos = [1, 0];
+    ships[35].pos = [2, 0];
+
+    const hits: string[] = [];
+    const engine = new ProjectileEngine({
+      applyShipDamage: (victim) => hits.push(victim.id),
+      onMissileIntercept: () => {},
+      onDetonate: () => {},
+      onFlakAudio: () => {},
+    });
+    const baseProj: ProjectileState = {
+      id: "p_tie",
+      weaponType: "plasma",
+      weapon: {
+        name: "Plasma",
+        weaponType: "plasma",
+        damage: 10,
+        range: 500,
+        cooldown: 1,
+        projectileSpeed: 600,
+        trackingSpeed: 3,
+        shieldMultiplier: 1,
+        armorMultiplier: 1,
+        hullMultiplier: 1,
+        cost: 10,
+      },
+      ownerId: "a_0",
+      ownerTeam: 0,
+      targetId: null,
+      pos: [0, 0],
+      velocity: [600, 0],
+      lifetime: 1,
+      hp: 1,
+      maxHp: 1,
+      damage: 10,
+    };
+
+    // No target lock -> closest ship (index 18 at x=1) wins at t=0.
+    engine.projectiles = [{ ...baseProj, id: "p1", targetId: null }];
+    engine.updateProjectiles(1 / 60, ships, new Map());
+    expect(hits).toEqual(["e_18"]);
+
+    // Target lock on index 35 -> target wins at t=0 over earlier closer index 18.
+    hits.length = 0;
+    engine.projectiles = [{ ...baseProj, id: "p2", targetId: "e_35" }];
+    engine.updateProjectiles(1 / 60, ships, new Map());
+    expect(hits).toEqual(["e_35"]);
+  });
 });

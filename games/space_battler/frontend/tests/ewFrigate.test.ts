@@ -41,33 +41,33 @@ describe("EW Frigate (ew_frigate)", () => {
   it("reduces enemy radar range by 45% (0.55x) inside 600u EW aura and does not stack", () => {
     const intel = new TeamIntel();
     // Blue corvette observer at origin facing +X (heading = 0).
-    // Corvette radarRadius = 750 -> jammed radarRadius = 750 * 0.55 = 412.5u.
-    // Target red corvette (sig = 1.0) placed behind observer (outside forward optics cone) at 500u.
+    // Corvette radarRadius = 2200 -> jammed radarRadius = 2200 * 0.55 = 1210u.
+    // Target red corvette (sig = 1.0) placed behind observer (outside forward optics cone) at 1500u.
     const observer = makeShip("obs", "corvette", 0, [0, 0], 0, 0);
-    const target = makeShip("tgt", "corvette", 1, [-500, 0], 0, 1);
+    const target = makeShip("tgt", "corvette", 1, [-1500, 0], 0, 1);
 
-    // Without EW frigate: 500u <= 750u -> spotted.
+    // Without EW frigate: 1500u <= 2200u -> spotted.
     const unjammedShips = [observer, target];
     intel.update(0, STEP, unjammedShips, prepareNavigationContext(unjammedShips), []);
     expect(intel.isSpotted(0, target)).toBe(true);
 
-    // With 1 enemy EW frigate within 600u of observer: 500u > 412.5u -> NOT spotted.
+    // With 1 enemy EW frigate within 600u of observer: 1500u > 1210u -> NOT spotted.
     intel.clear();
     const ew1 = makeShip("ew1", "ew_frigate", 1, [0, 400], Math.PI, 2);
     const jammedShips1 = [observer, target, ew1];
     intel.update(0, STEP, jammedShips1, prepareNavigationContext(jammedShips1), []);
     expect(intel.isSpotted(0, target)).toBe(false);
 
-    // Non-stacking check: with 2 overlapping enemy EW frigates, target at 350u (< 412.5u, > 226.875u)
+    // Non-stacking check: with 2 overlapping enemy EW frigates, target at 1000u (< 1210u, > 665.5u)
     // is still spotted because 0.55x is applied once, not 0.55^2.
     intel.clear();
-    const closeTarget = makeShip("close_tgt", "corvette", 1, [-350, 0], 0, 3);
+    const closeTarget = makeShip("close_tgt", "corvette", 1, [-1000, 0], 0, 3);
     const ew2 = makeShip("ew2", "ew_frigate", 1, [0, -400], Math.PI, 4);
     const jammedShips2 = [observer, closeTarget, ew1, ew2];
     intel.update(0, STEP, jammedShips2, prepareNavigationContext(jammedShips2), []);
     expect(intel.isSpotted(0, closeTarget)).toBe(true);
-    expect(SENSOR_PROFILES.ew_frigate.radarRadius).toBe(900);
-    expect(SENSOR_PROFILES.ew_frigate.opticsRadius).toBe(520);
+    expect(SENSOR_PROFILES.ew_frigate.radarRadius).toBe(2400);
+    expect(SENSOR_PROFILES.ew_frigate.opticsRadius).toBe(1400);
   });
 
   it("applies deterministic +-120u ghost offset for gunfire inside allied EW aura", () => {

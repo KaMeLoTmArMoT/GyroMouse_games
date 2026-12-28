@@ -1,19 +1,20 @@
 import type { HullClass, WeaponType } from "../types/combat";
+import { packShipRatios } from "./damageModel";
 import type { ClientCombatSimulation } from "./simulation";
 import type { SimulationPresentationMetadata } from "./simulationPresentationMetadata";
 import { INTEL_GHOST, INTEL_SPOTTED } from "./teamIntel";
 
 // Presentation-only, native-endian protocol for same-browser transfer. Never feed
 // Float32 render values back into the double-precision authoritative simulation.
-export const SIMULATION_SNAPSHOT_VERSION = 2;
+export const SIMULATION_SNAPSHOT_VERSION = 3;
 export const MAX_WORKER_SHIPS = 2048;
-export const MAX_WORKER_PROJECTILES = 4096;
+export const MAX_WORKER_PROJECTILES = 6144;
 export const MAX_WORKER_EVENTS = 1024;
-export const MAX_WORKER_MOUNTS = MAX_WORKER_SHIPS * 8;
+export const MAX_WORKER_MOUNTS = 32768;
 
 // Strides/field offsets are in 32-bit words. Float and integer views OVERLAP;
 // integer fields must only be read/written through the integer view.
-export const SHIP_STRIDE = 20;
+export const SHIP_STRIDE = 24;
 export const PROJECTILE_STRIDE = 8;
 export const MOUNT_STRIDE = 4;
 export const EVENT_STRIDE = 16;
@@ -57,9 +58,13 @@ export const ShipWord = {
   ghostX: 16,
   ghostY: 17,
   ghostHeading: 18,
+  sectorArmor0: 19,
+  sectorArmor1: 20,
+  subsystem0: 21,
+  subsystem1: 22,
 } as const;
 
-export const ShipFlags = { alive: 1, docked: 2, debris: 4 } as const;
+export const ShipFlags = { alive: 1, docked: 2, debris: 4, warpBoost: 1 << 7 } as const;
 export const SHIP_BLUE_INTEL_SHIFT = 3;
 export const SHIP_RED_INTEL_SHIFT = 5;
 export const SHIP_INTEL_MASK = 3;
@@ -151,6 +156,7 @@ export interface SimulationSnapshotViews {
   readonly time: Float64Array;
   readonly shipsFloat: Float32Array;
   readonly shipsInt: Int32Array;
+  readonly shipsUint32: Uint32Array;
   readonly mountsFloat: Float32Array;
   readonly mountsInt: Int32Array;
   readonly projectilesFloat: Float32Array;
@@ -178,6 +184,7 @@ export function prepareSimulationSnapshotBuffer(buffer: ArrayBuffer): Simulation
     time: new Float64Array(buffer, (HEADER_WORDS - 2) * 4, 1),
     shipsFloat: new Float32Array(buffer, SHIP_BYTE_OFFSET, MAX_WORKER_SHIPS * SHIP_STRIDE),
     shipsInt: new Int32Array(buffer, SHIP_BYTE_OFFSET, MAX_WORKER_SHIPS * SHIP_STRIDE),
+    shipsUint32: new Uint32Array(buffer, SHIP_BYTE_OFFSET, MAX_WORKER_SHIPS * SHIP_STRIDE),
     mountsFloat: new Float32Array(buffer, MOUNT_BYTE_OFFSET, MAX_WORKER_MOUNTS * MOUNT_STRIDE),
     mountsInt: new Int32Array(buffer, MOUNT_BYTE_OFFSET, MAX_WORKER_MOUNTS * MOUNT_STRIDE),
     projectilesFloat: new Float32Array(
@@ -269,10 +276,14 @@ export function packSimulationSnapshot(
         }
       }
     }
+    const warpBoosting =
+      (ship.warpBoostUntil !== undefined && sim.timeElapsed < ship.warpBoostUntil) ||
+      (ship.egressBoostUntil !== undefined && sim.timeElapsed < ship.egressBoostUntil);
     si[row + ShipWord.flags] =
       (ship.isAlive ? ShipFlags.alive : 0) |
       (ship.isDocked ? ShipFlags.docked : 0) |
       (ship.isDebris ? ShipFlags.debris : 0) |
+      (warpBoosting ? ShipFlags.warpBoost : 0) |
       ((blueIntel & SHIP_INTEL_MASK) << SHIP_BLUE_INTEL_SHIFT) |
       ((redIntel & SHIP_INTEL_MASK) << SHIP_RED_INTEL_SHIFT);
     si[row + ShipWord.mountStart] = mountIndex;
@@ -280,6 +291,7 @@ export function packSimulationSnapshot(
     sf[row + ShipWord.ghostX] = ghostX;
     sf[row + ShipWord.ghostY] = ghostY;
     sf[row + ShipWord.ghostHeading] = ghostHeading;
+    packShipRatios(ship, views.shipsUint32, row + ShipWord.sectorArmor0);
     for (let j = 0; j < ship.turrets.length; j++, mountIndex++) {
       const mount = ship.turrets[j];
       const offset = mountIndex * MOUNT_STRIDE;

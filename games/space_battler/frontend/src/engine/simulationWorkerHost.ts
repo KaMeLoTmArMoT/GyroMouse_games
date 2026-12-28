@@ -1,6 +1,13 @@
 import { configureArena, DEFAULT_ARENA_RADIUS } from "./arenaBoundary";
 import { FleetBreakdown } from "./fleetBreakdown";
 import { buildFleetFromSlots } from "./fleetBuilder";
+import {
+  getPendingReinforcementWaves,
+  getReworkPreset,
+  REWORK_PRESETS,
+  type ReworkPreset,
+  reinforcementsDue,
+} from "./reworkPresets";
 import { ClientCombatSimulation } from "./simulation";
 import { SimulationPresentationMetadataPacker } from "./simulationPresentationMetadata";
 import type {
@@ -26,14 +33,19 @@ export class SimulationWorkerHost {
   private snapshotSequence = 0;
   private commandSequence = 0;
   private eventSequence = 0;
-  private readonly presentation = new SimulationPresentationMetadataPacker();
+  private readonly presentation: SimulationPresentationMetadataPacker;
   private stepDurationMs = 0;
   private events: SimulationWorkerEvent[] = [];
   private buffers: ArrayBuffer[] = [];
   private steps: Array<{ requestId: number; remaining: number }> = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private channel: MessageChannel | null = null;
+  private scheduled = false;
+  private lastPublishAtMs = -1;
   private dirty = false;
   private disposed = false;
+  private reworkPreset: ReworkPreset | undefined;
+  private reworkSeed = 42;
   private readonly send: (message: SimulationWorkerResponse, transfer?: ArrayBuffer[]) => void;
   private readonly synchronous: boolean;
 
@@ -43,6 +55,20 @@ export class SimulationWorkerHost {
   ) {
     this.send = send;
     this.synchronous = synchronous;
+    this.presentation = new SimulationPresentationMetadataPacker(synchronous);
+    if (!synchronous && typeof MessageChannel !== "undefined") {
+      this.channel = new MessageChannel();
+      this.channel.port1.onmessage = () => {
+        if (!this.scheduled || this.disposed) return;
+        this.scheduled = false;
+        try {
+          this.advance();
+          this.schedule();
+        } catch (error) {
+          this.fail(error);
+        }
+      };
+    }
   }
 
   receive(message: SimulationWorkerRequest): void {
@@ -64,6 +90,16 @@ export class SimulationWorkerHost {
         });
         this.simulation = sim;
         sim.crewVeterancy = { ...message.config.crewVeterancy };
+        this.reworkSeed = message.config.reworkSeed ?? 42;
+        const presetId = message.config.reworkPresetId
+          ? REWORK_PRESETS.find((id) => id === message.config.reworkPresetId)
+          : undefined;
+        this.reworkPreset = presetId ? getReworkPreset(presetId) : undefined;
+        const reinforcements = this.reworkPreset?.reinforcements;
+        if (reinforcements) {
+          const maxWaveTime = reinforcements.waves * reinforcements.intervalS;
+          sim.hasPendingReinforcements = () => sim.timeElapsed < maxWaveTime;
+        }
         this.attachEvents(sim);
         for (const fleet of message.config.fleets) {
           for (const ship of buildFleetFromSlots(
@@ -117,6 +153,7 @@ export class SimulationWorkerHost {
           } else this.schedule();
           break;
         case "CANCEL_STEPS":
+          this.scheduled = false;
           if (this.timer !== null) clearTimeout(this.timer);
           this.timer = null;
           for (const step of this.steps) {
@@ -148,11 +185,19 @@ export class SimulationWorkerHost {
 
   dispose(): void {
     this.disposed = true;
+    this.scheduled = false;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
+    if (this.channel) {
+      this.channel.port1.onmessage = null;
+      this.channel.port1.close();
+      this.channel.port2.close();
+      this.channel = null;
+    }
     this.steps = [];
     this.events = [];
     this.buffers = [];
+    this.reworkPreset = undefined;
     this.simulation = null;
   }
 
@@ -181,7 +226,12 @@ export class SimulationWorkerHost {
   }
 
   private schedule(): void {
-    if (this.disposed || this.timer !== null || this.steps.length === 0) return;
+    if (this.disposed || this.scheduled || this.timer !== null || this.steps.length === 0) return;
+    if (this.channel) {
+      this.scheduled = true;
+      this.channel.port2.postMessage(null);
+      return;
+    }
     this.timer = setTimeout(() => {
       this.timer = null;
       try {
@@ -199,13 +249,36 @@ export class SimulationWorkerHost {
     if (!step || !sim) return;
     if (sim.winner !== -1) {
       this.tick++;
+      const prevTimeS = sim.timeElapsed;
       sim.update(1 / 60, (duration) => {
         this.stepDurationMs = duration;
       });
+      if (this.reworkPreset?.reinforcements) {
+        for (const ship of reinforcementsDue(
+          this.reworkPreset,
+          this.reworkSeed,
+          prevTimeS,
+          sim.timeElapsed,
+        )) {
+          sim.addShip(ship);
+        }
+      }
       this.dirty = true;
     }
-    this.publish();
-    if (--step.remaining === 0 || sim.winner === -1) {
+    const remainingAfter = --step.remaining;
+    const finished = remainingAfter === 0 || sim.winner === -1;
+    const now = performance.now();
+    // Coalesce intermediate ticks in multi-tick batches; always publish the last
+    // two ticks (for interpolation endpoints), battle end, or every >= 12 ms.
+    if (
+      finished ||
+      remainingAfter <= 1 ||
+      this.lastPublishAtMs < 0 ||
+      now - this.lastPublishAtMs >= 12
+    ) {
+      this.publish();
+    }
+    if (finished) {
       this.steps.shift();
       this.send({ type: "ACK", epoch: this.epoch, requestId: step.requestId, tick: this.tick });
     }
@@ -242,13 +315,23 @@ export class SimulationWorkerHost {
     header[SnapshotHeader.nextEventSequence] = this.eventSequence + 1;
     const { byteLength } = packSimulationSnapshot(this.simulation, buffer);
     this.dirty = false;
+    this.lastPublishAtMs = performance.now();
     this.send(
       {
         type: "SNAPSHOT",
         epoch: this.epoch,
         buffer,
         byteLength,
-        presentation: this.presentation.pack(this.simulation),
+        presentation: this.presentation.pack(
+          this.simulation,
+          this.reworkPreset?.reinforcements
+            ? getPendingReinforcementWaves(
+                this.reworkPreset,
+                this.reworkSeed,
+                this.simulation.timeElapsed,
+              )
+            : undefined,
+        ),
         stepDurationMs: this.stepDurationMs,
         sentAtMs: performance.timeOrigin + performance.now(),
       },

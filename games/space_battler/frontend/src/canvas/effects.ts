@@ -1,58 +1,197 @@
 // Visual effects state management (lasers, explosions, shield impacts, engine particles)
 
 import type { ActiveBeam } from "../engine/simulation";
-import {
-  INTEL_SPOTTED,
-  isProjectileVisibleInIntel,
-  shipIntelStatus,
-} from "../engine/teamIntel";
+import { INTEL_SPOTTED, isProjectileVisibleInIntel, shipIntelStatus } from "../engine/teamIntel";
 import type { HullClass, IntelView, ProjectileState, ShipState, Vector2 } from "../types/combat";
 
 const NOZZLE_TABLE: Record<HullClass, { blue: readonly Vector2[]; red: readonly Vector2[] }> = {
   carrier: {
-    blue: [[-1.04, -0.35], [-1.04, 0.35]],
-    red: [[-1.04, -0.35], [-1.04, 0.35]],
+    blue: [
+      [-1.04, -0.35],
+      [-1.04, 0.35],
+    ],
+    red: [
+      [-1.04, -0.35],
+      [-1.04, 0.35],
+    ],
   },
   dreadnought: {
-    blue: [[-1.05, -0.3], [-1.05, -0.1], [-1.05, 0.1], [-1.05, 0.3]],
-    red: [[-1.05, -0.3], [-1.05, -0.1], [-1.05, 0.1], [-1.05, 0.3]],
+    blue: [
+      [-1.05, -0.3],
+      [-1.05, -0.1],
+      [-1.05, 0.1],
+      [-1.05, 0.3],
+    ],
+    red: [
+      [-1.05, -0.3],
+      [-1.05, -0.1],
+      [-1.05, 0.1],
+      [-1.05, 0.3],
+    ],
   },
   missile_frigate: {
-    blue: [[-0.82, -0.25], [-0.82, 0.25]],
-    red: [[-0.82, -0.25], [-0.82, 0.25]],
+    blue: [
+      [-0.82, -0.25],
+      [-0.82, 0.25],
+    ],
+    red: [
+      [-0.82, -0.25],
+      [-0.82, 0.25],
+    ],
   },
   ew_frigate: {
-    blue: [[-0.82, -0.25], [-0.82, 0.25]],
-    red: [[-0.82, -0.25], [-0.82, 0.25]],
+    blue: [
+      [-0.82, -0.25],
+      [-0.82, 0.25],
+    ],
+    red: [
+      [-0.82, -0.25],
+      [-0.82, 0.25],
+    ],
   },
   tender: {
-    blue: [[-0.82, -0.25], [-0.82, 0.25]],
-    red: [[-0.82, -0.25], [-0.82, 0.25]],
+    blue: [
+      [-0.82, -0.25],
+      [-0.82, 0.25],
+    ],
+    red: [
+      [-0.82, -0.25],
+      [-0.82, 0.25],
+    ],
   },
   strike_craft: {
-    blue: [[-0.59, -0.32], [-0.59, 0.32]],
-    red: [[-0.43, -0.27], [-0.43, 0.27]],
+    blue: [
+      [-0.59, -0.32],
+      [-0.59, 0.32],
+    ],
+    red: [
+      [-0.43, -0.27],
+      [-0.43, 0.27],
+    ],
   },
   scout: {
-    blue: [[-0.86, -0.16], [-0.86, 0.16]],
-    red: [[-0.78, -0.18], [-0.78, 0.18]],
+    blue: [
+      [-0.86, -0.16],
+      [-0.86, 0.16],
+    ],
+    red: [
+      [-0.78, -0.18],
+      [-0.78, 0.18],
+    ],
   },
   corvette: {
-    blue: [[-0.65, -0.32], [-0.65, 0.32]],
-    red: [[-0.51, -0.3], [-0.51, 0.3]],
+    blue: [
+      [-0.65, -0.32],
+      [-0.65, 0.32],
+    ],
+    red: [
+      [-0.51, -0.3],
+      [-0.51, 0.3],
+    ],
   },
   cruiser: {
-    blue: [[-0.98, -0.2], [-0.98, 0], [-0.98, 0.2]],
-    red: [[-0.85, -0.24], [-0.85, 0], [-0.85, 0.24]],
+    blue: [
+      [-0.98, -0.2],
+      [-0.98, 0],
+      [-0.98, 0.2],
+    ],
+    red: [
+      [-0.85, -0.24],
+      [-0.85, 0],
+      [-0.85, 0.24],
+    ],
   },
   battleship: {
-    blue: [[-1.13, -0.27], [-1.13, -0.09], [-1.13, 0.09], [-1.13, 0.27]],
-    red: [[-0.69, -0.42], [-0.45, -0.24], [-0.45, 0.24], [-0.69, 0.42]],
+    blue: [
+      [-1.13, -0.27],
+      [-1.13, -0.09],
+      [-1.13, 0.09],
+      [-1.13, 0.27],
+    ],
+    red: [
+      [-0.69, -0.42],
+      [-0.45, -0.24],
+      [-0.45, 0.24],
+      [-0.69, 0.42],
+    ],
   },
 };
 
 // Nozzle centers in hull-local coordinates, matching the ship detail artwork.
+// Giant hull exits match humanGiantHull.ts (exitX=-326/400, bellYs=[-78,-28,28,78]/400)
+// and alienGiantHull.ts (center=-0.72-0.095, flanks=-0.71-0.088 at y=±0.145).
+const HUMAN_GIANT_NOZZLES: readonly Vector2[] = [
+  [-0.815, -0.195],
+  [-0.815, -0.07],
+  [-0.815, 0.07],
+  [-0.815, 0.195],
+];
+
+const ALIEN_GIANT_NOZZLES: readonly Vector2[] = [
+  [-0.798, -0.145],
+  [-0.815, 0],
+  [-0.798, 0.145],
+];
+
+const HUMAN_MOSQUITO_NOZZLES: readonly Vector2[] = [
+  [-0.9, -0.145],
+  [-0.9, 0.145],
+];
+
+const ALIEN_MOSQUITO_NOZZLES: readonly Vector2[] = [
+  [-0.89, -0.145],
+  [-0.89, 0.145],
+];
+
+const HUMAN_BOMBER_NOZZLES: readonly Vector2[] = [
+  [-0.88, -0.27],
+  [-0.88, 0.27],
+];
+
+const ALIEN_BOMBER_NOZZLES: readonly Vector2[] = [
+  [-0.84, -0.27],
+  [-0.84, 0.27],
+];
+
+const HUMAN_CARRIER_NOZZLES: readonly Vector2[] = [
+  [-0.95, -0.34],
+  [-0.95, -0.22],
+  [-0.95, 0.22],
+  [-0.95, 0.34],
+];
+
+const ALIEN_CARRIER_NOZZLES: readonly Vector2[] = [
+  [-0.89, -0.25],
+  [-0.91, -0.14],
+  [-0.91, 0.14],
+  [-0.89, 0.25],
+];
+
+const HUMAN_TENDER_NOZZLES: readonly Vector2[] = [
+  [-0.85, -0.25],
+  [-0.85, 0.25],
+];
+
+const ALIEN_TENDER_NOZZLES: readonly Vector2[] = [
+  [-0.82, -0.22],
+  [-0.82, 0.22],
+];
+
 export function engineNozzles(ship: ShipState): readonly Vector2[] {
+  if (ship.hullModel === "human_obereg_giant") return HUMAN_GIANT_NOZZLES;
+  if (ship.hullModel === "alien_monolith_giant") return ALIEN_GIANT_NOZZLES;
+  if (ship.hullModel === "carrier") {
+    return ship.team === 0 ? HUMAN_CARRIER_NOZZLES : ALIEN_CARRIER_NOZZLES;
+  }
+  if (ship.hullModel === "tender") {
+    return ship.team === 0 ? HUMAN_TENDER_NOZZLES : ALIEN_TENDER_NOZZLES;
+  }
+  if (ship.hullModel === "mosquito") {
+    return ship.team === 0 ? HUMAN_MOSQUITO_NOZZLES : ALIEN_MOSQUITO_NOZZLES;
+  }
+  if (ship.hullModel === "torpedo_bomber") {
+    return ship.team === 0 ? HUMAN_BOMBER_NOZZLES : ALIEN_BOMBER_NOZZLES;
+  }
   const entry = NOZZLE_TABLE[ship.hullClass];
   return ship.team === 0 ? entry.blue : entry.red;
 }
@@ -111,6 +250,11 @@ export interface ParticleEffect {
   radius: number;
   remainingDuration: number;
   maxDuration: number;
+  /** Optional world-space streak length for velocity-aligned exhaust trails (0 = circle). */
+  streakLength?: number;
+  /** Optional unit aft axis for nozzle-aligned exhaust streaks (overrides velocity direction). */
+  axisX?: number;
+  axisY?: number;
 }
 
 export interface WarpGateEffect {
@@ -164,7 +308,12 @@ export interface ExpiredProjectileEffect {
  * In-place compaction with optional object recycling pool.
  * Preserves live element order with zero array allocations.
  */
-function compactInPlace<T>(items: T[], keep: (item: T) => boolean, freePool?: T[], maxPool = 512): void {
+function compactInPlace<T>(
+  items: T[],
+  keep: (item: T) => boolean,
+  freePool?: T[],
+  maxPool = 512,
+): void {
   let write = 0;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
@@ -218,6 +367,9 @@ export class VisualEffectsManager {
     radius: number,
     remainingDuration: number,
     maxDuration: number,
+    streakLength = 0,
+    axisX?: number,
+    axisY?: number,
   ): ParticleEffect {
     const recycled = this.particlePool.pop();
     if (recycled) {
@@ -229,6 +381,9 @@ export class VisualEffectsManager {
       recycled.radius = radius;
       recycled.remainingDuration = remainingDuration;
       recycled.maxDuration = maxDuration;
+      recycled.streakLength = streakLength;
+      recycled.axisX = axisX;
+      recycled.axisY = axisY;
       return recycled;
     }
     return {
@@ -238,6 +393,9 @@ export class VisualEffectsManager {
       radius,
       remainingDuration,
       maxDuration,
+      streakLength,
+      axisX,
+      axisY,
     };
   }
 
@@ -518,24 +676,29 @@ export class VisualEffectsManager {
         ),
       );
     }
+    const hullColors = ["#334155", "#475569", "#64748b"];
     for (let i = 0; i < 5 && this.debrisShards.length < 200; i++) {
       const angle = impactAngle + (Math.random() - 0.5) * Math.PI * 2;
       const speed = 40 + Math.random() * 100;
       const lifetime = 0.8 + Math.random() * 0.7;
+      const hotEmber = i === 0;
+      const points: [number, number][] = [
+        [-0.95 - Math.random() * 0.25, -0.25 - Math.random() * 0.3],
+        [0.45 + Math.random() * 0.55, -0.35 - Math.random() * 0.25],
+        [0.85 + Math.random() * 0.3, 0.15 + Math.random() * 0.3],
+      ];
+      if (i % 2 === 0) {
+        points.push([-0.3 - Math.random() * 0.25, 0.25 + Math.random() * 0.35]);
+      }
       this.debrisShards.push({
         pos: [pos[0], pos[1]],
         velocity: [Math.cos(angle) * speed, Math.sin(angle) * speed],
         angle,
         rotationSpeed: (Math.random() - 0.5) * 6,
-        points: [
-          [-1, -0.4],
-          [0.8, -0.6],
-          [1, 0.4],
-          [-0.5, 0.6],
-        ],
-        color: "#475569",
-        accentColor: "#fb923c",
-        size: 2 + Math.random() * 3,
+        points,
+        color: hotEmber ? "#475569" : hullColors[Math.floor(Math.random() * hullColors.length)],
+        accentColor: hotEmber ? "#fb923c" : "#1e293b",
+        size: 1.2 + Math.random() * 1.6,
         remainingDuration: lifetime,
         maxDuration: lifetime,
       });
@@ -791,7 +954,10 @@ export class VisualEffectsManager {
     for (let i = 0; i < projectiles.length; i++) {
       const projectile = projectiles[i];
       if (projectile.weaponType !== "missile") continue;
-      if (filterIntel && !isProjectileVisibleInIntel(projectile, ships, intelView, fogOfWarEnabled)) {
+      if (
+        filterIntel &&
+        !isProjectileVisibleInIntel(projectile, ships, intelView, fogOfWarEnabled)
+      ) {
         continue;
       }
       if (projectile.hp < projectile.maxHp) {
@@ -897,30 +1063,132 @@ export class VisualEffectsManager {
           ship.heading + side * Math.PI * 0.5,
         );
       }
+      const isGiant =
+        ship.hullModel === "human_obereg_giant" || ship.hullModel === "alien_monolith_giant";
       const speed = engineSpeed(ship);
-      if (speed < 0.05) continue;
+      if (!isGiant && speed < 0.05) continue;
       const nozzles = engineNozzles(ship);
       const exhaustColor = ship.team === 0 ? "#38bdf8" : "#f97316";
-      const exhaustRadius = Math.max(1, ship.size * 0.045) * (0.7 + speed * 0.3);
-      const spawnChance = Math.min(1, dt * (8 + 20 * speed));
+      const coreColor = ship.team === 0 ? "#e0f2fe" : "#fef08a";
+      if (isGiant) {
+        const thrust = Math.max(0.18, speed);
+        const outerRadius = ship.size * (0.022 + thrust * 0.026);
+        const innerRadius = outerRadius * 0.48;
+        const spawnChance = Math.min(1, dt * (10 + 26 * thrust));
+        const giantOuterColor =
+          ship.hullModel === "alien_monolith_giant" ? "#22d3ee" : exhaustColor;
+        const giantCoreColor = ship.hullModel === "alien_monolith_giant" ? "#dcfbff" : coreColor;
+        for (let j = 0; j < nozzles.length; j++) {
+          if (this.engineParticles.length >= 600) break;
+          if (Math.random() >= spawnChance) continue;
+          const [nx, ny] = nozzles[j];
+          const isCenterBell =
+            (ship.hullModel === "human_obereg_giant" && (j === 1 || j === 2)) ||
+            (ship.hullModel === "alien_monolith_giant" && j === 1);
+          const bellScale = isCenterBell ? 1.16 : 0.96;
+          const spawnX = ship.pos[0] + (nx * cos - ny * sin) * ship.size;
+          const spawnY = ship.pos[1] + (nx * sin + ny * cos) * ship.size;
+          const exhaustSpeed = (34 + thrust * 72) * bellScale;
+          const jitter = (Math.random() - 0.5) * 8;
+          const lifetime = (0.28 + Math.random() * 0.22) * (0.65 + thrust * 0.55);
+          this.engineParticles.push(
+            this.allocParticle(
+              spawnX,
+              spawnY,
+              ship.velocity[0] - cos * exhaustSpeed - sin * jitter,
+              ship.velocity[1] - sin * exhaustSpeed + cos * jitter,
+              giantOuterColor,
+              outerRadius * bellScale,
+              lifetime,
+              lifetime,
+            ),
+          );
+          if (this.engineParticles.length < 600) {
+            const coreLife = lifetime * 0.48;
+            this.engineParticles.push(
+              this.allocParticle(
+                spawnX + cos * innerRadius * 0.35,
+                spawnY + sin * innerRadius * 0.35,
+                ship.velocity[0] - cos * exhaustSpeed * 0.55,
+                ship.velocity[1] - sin * exhaustSpeed * 0.55,
+                giantCoreColor,
+                innerRadius * bellScale,
+                coreLife,
+                coreLife,
+              ),
+            );
+          }
+        }
+        continue;
+      }
+      const isMosquito = ship.hullModel === "mosquito";
+      const isBomber = ship.hullModel === "torpedo_bomber";
+      const isSmallFast = isMosquito || isBomber || ship.hullClass === "strike_craft";
+      const exhaustRadius = isMosquito
+        ? ship.size * (0.042 + speed * 0.016)
+        : isBomber
+          ? ship.size * (0.046 + speed * 0.018)
+          : Math.max(0.28, ship.size * 0.045) * (0.7 + speed * 0.3);
+      const trailOuterColor = isBomber && ship.team === 1 ? "#22d3ee" : exhaustColor;
+      const trailCoreColor = isBomber && ship.team === 1 ? "#dcfbff" : coreColor;
+      const spawnChance = isSmallFast
+        ? Math.min(1, dt * (28 + 42 * speed))
+        : Math.min(1, dt * (14 + 28 * speed));
+      if (Math.random() >= spawnChance) continue;
+      const worldSpeed = Math.hypot(ship.velocity[0], ship.velocity[1]);
+      const exhaustSpeed = isMosquito
+        ? 45 + speed * 58
+        : isBomber
+          ? 38 + speed * 44
+          : 18 + speed * 38;
+      // Continuous tapered streak length scaled to ship size and speed so fast craft never dot.
+      const baseStreakLength = Math.max(
+        exhaustRadius * 3.8,
+        ship.size * (0.45 + speed * 0.55) + worldSpeed * (isSmallFast ? 0.014 : 0.01),
+      );
+      const lifetime = isMosquito
+        ? 0.13 + Math.random() * 0.05
+        : isBomber
+          ? 0.18 + Math.random() * 0.07
+          : 0.22 + Math.random() * 0.12;
       for (let j = 0; j < nozzles.length; j++) {
         if (this.engineParticles.length >= 600) break;
-        if (Math.random() >= spawnChance) continue;
         const [x, y] = nozzles[j];
-        const lifetime = 0.25 + Math.random() * 0.15;
-        const exhaustSpeed = 15 + speed * 35;
+        const spawnX = ship.pos[0] + (x * cos - y * sin) * ship.size;
+        const spawnY = ship.pos[1] + (x * sin + y * cos) * ship.size;
         this.engineParticles.push(
           this.allocParticle(
-            ship.pos[0] + (x * cos - y * sin) * ship.size,
-            ship.pos[1] + (x * sin + y * cos) * ship.size,
+            spawnX,
+            spawnY,
             ship.velocity[0] - cos * exhaustSpeed,
             ship.velocity[1] - sin * exhaustSpeed,
-            exhaustColor,
+            trailOuterColor,
             exhaustRadius,
             lifetime,
             lifetime,
+            baseStreakLength,
+            -cos,
+            -sin,
           ),
         );
+        if (speed > 0.55 && this.engineParticles.length < 560) {
+          const coreLife = lifetime * 0.5;
+          this.engineParticles.push(
+            this.allocParticle(
+              spawnX,
+              spawnY,
+              ship.velocity[0] - cos * exhaustSpeed * 0.5,
+              ship.velocity[1] - sin * exhaustSpeed * 0.5,
+              trailCoreColor,
+              exhaustRadius * 0.48,
+              coreLife,
+              coreLife,
+              baseStreakLength * 0.72,
+              -cos,
+              -sin,
+            ),
+          );
+        }
       }
     }
   }

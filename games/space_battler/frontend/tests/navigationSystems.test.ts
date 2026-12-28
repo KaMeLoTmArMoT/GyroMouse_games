@@ -630,7 +630,8 @@ describe("separation spatial broadphase", () => {
       return peer;
     });
     const boundaryIndices = [31, 32, 63, 64, 255, 256, 299];
-    for (const index of boundaryIndices) ships[index].pos = [index % 2 ? -250 : 250, 0];
+    // Keep boundary indices within the same SPATIAL_CELL_SIZE (512) bucket as ships[0] at [0, 0].
+    for (const index of boundaryIndices) ships[index].pos = [index % 2 ? -150 : 150, 0];
     const grid = prepareNavigationContext(ships, cache).separationGrid;
     grid.query(ships[0]);
     const indices: number[] = [];
@@ -881,7 +882,7 @@ describe("fighter wings of 7 and phase-adaptive formations", () => {
     const system7 = new FighterMissionSystem(context, () => {});
     system7.ensureWings(seven);
     expect(system7.getVisuals()).toHaveLength(1);
-    expect(seven.map((s) => s.wingSlot)).toEqual([-3, -2, -1, 0, 1, 2, 3]);
+    expect(seven.map((s) => s.wingSlot)).toEqual([3, 2, 1, 0, -1, -2, -3]);
 
     const eight = Array.from({ length: 8 }, (_, i) => wingFighter(`g${i}`, -600, i * 20));
     const system8 = new FighterMissionSystem(context, () => {});
@@ -910,6 +911,26 @@ describe("fighter wings of 7 and phase-adaptive formations", () => {
     expect(wingSlotOffset(2, "egress")).toEqual([-40, 150]);
     expect(wingSlotOffset(-2, "egress")).toEqual([-40, -150]);
     expect(wingSlotOffset(0, "egress")).toEqual([-0, 20]);
+  });
+
+  it("groups free ring-spawned fighters by polar angle around the enemy centroid", () => {
+    const context = { timeElapsed: 0, orders: new Map<number, GroupOrder>(), projectiles: [] };
+    const enemy = wave9Ship("battleship", "target", 0, 1);
+    enemy.pos = [0, 0];
+    const ring = Array.from({ length: 14 }, (_, i) => {
+      const angle = (i / 14) * Math.PI * 2 - Math.PI;
+      return wingFighter(`r${i}`, Math.cos(angle) * 900, Math.sin(angle) * 900);
+    });
+    const system = new FighterMissionSystem(context, () => {});
+    system.ensureWings([...ring, enemy]);
+    const visuals = system.getVisuals();
+    expect(visuals).toHaveLength(2);
+    for (const wing of visuals) {
+      const ys = wing.members.map((id) => ring.find((f) => f.id === id)!.pos[1]);
+      const allNonPos = ys.every((y) => y <= 1e-6);
+      const allNonNeg = ys.every((y) => y >= -1e-6);
+      expect(allNonPos || allNonNeg).toBe(true);
+    }
   });
 });
 

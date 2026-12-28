@@ -1,6 +1,7 @@
 import type { ShipState, Vector2 } from "../types/combat";
 import type { MapObstacle } from "./battleMaps";
 import { mapObstacleAvoidanceVelocity } from "./flightBehaviors";
+import { tenderSupportMaxCenterDist } from "./harmonicShieldSystem";
 import {
   clamp,
   normalizeAngle,
@@ -162,7 +163,8 @@ export class ShieldHavenSystem {
       if (!donor.isAlive) continue;
       const dx = donor.pos[0] - parent.pos[0];
       const dy = donor.pos[1] - parent.pos[1];
-      if (dx * dx + dy * dy <= 250000) return true;
+      const maxDist = tenderSupportMaxCenterDist(donor, parent);
+      if (dx * dx + dy * dy <= maxDist * maxDist) return true;
     }
     return false;
   }
@@ -310,8 +312,9 @@ export class ShieldHavenSystem {
     const newHullDamage =
       guest.hullCurrent < guest.hullMax * 0.3 &&
       guest.hullCurrent < (guest.recoveredHull ?? Infinity);
+    const needsRecovery = newHullDamage || guest.shieldCurrent <= 0;
     if (guest.recoveryStarted === undefined) {
-      if (!newHullDamage && guest.shieldCurrent > 0) return null;
+      if (!needsRecovery) return null;
       guest.recoveryStarted = time;
     }
     guest.havenState = "seeking";
