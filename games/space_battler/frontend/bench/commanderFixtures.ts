@@ -139,14 +139,10 @@ function assignBalancedIds(pairs: readonly OptionalPair[], seed: number): void {
     order[i] = order[j];
     order[j] = tmp;
   }
-  const hullClasses = [...new Set(pairs.map(([ship]) => ship.hullClass))].sort();
-  const nextPrimacy = new Map<string, 0 | 1>();
-  for (const hullClass of hullClasses) {
-    nextPrimacy.set(hullClass, rng() < 0.5 ? 0 : 1);
-  }
 
   const newIdByShip = new Map<ShipState, string>();
   let rank = 0;
+  let nextFirstSide: 0 | 1 = rng() < 0.5 ? 0 : 1;
   for (const pairIndex of order) {
     const [a, b] = pairs[pairIndex];
     if (!b) {
@@ -155,9 +151,9 @@ function assignBalancedIds(pairs: readonly OptionalPair[], seed: number): void {
       rank++;
       continue;
     }
-    const hullClass = a.hullClass;
-    const firstSide = nextPrimacy.get(hullClass)!;
-    nextPrimacy.set(hullClass, firstSide === 0 ? 1 : 0);
+    // Alternate which team receives the lower ID within each pair to avoid systematic side bias.
+    const firstSide = nextFirstSide;
+    nextFirstSide = nextFirstSide === 0 ? 1 : 0;
     const pair: [ShipState, ShipState] = [a, b];
     for (const side of [firstSide, firstSide === 0 ? 1 : 0] as const) {
       const ship = pair[side];
@@ -378,11 +374,44 @@ export function buildCommanderFixture(id: CommanderFixtureId, seed: number): Shi
   }
 }
 
-/** Side-swap orientation: toggles team labels while keeping spatial positions and IDs. */
+/** Side-swap orientation: toggles team labels and swaps mirror-pair IDs so tie-break bias follows the swap. */
 export function swapFixtureTeams(ships: ShipState[]): ShipState[] {
+  // Swap team labels.
   for (const ship of ships) {
     if (ship.team === 0) ship.team = 1;
     else if (ship.team === 1) ship.team = 0;
+  }
+  // Swap IDs within mirrored position pairs to keep ID-based tie breaks symmetric.
+  const byPos = new Map<string, ShipState[]>();
+  for (const ship of ships) {
+    const key = [ship.pos[0].toFixed(3), ship.pos[1].toFixed(3)].join(":");
+    const list = byPos.get(key) ?? [];
+    list.push(ship);
+    byPos.set(key, list);
+  }
+  const used = new Set<string>();
+  const swaps: Array<[ShipState, ShipState]> = [];
+  for (const ship of ships) {
+    if (used.has(ship.id)) continue;
+    const mirrorKey = [(-ship.pos[0]).toFixed(3), (-ship.pos[1]).toFixed(3)].join(":");
+    const candidates = (byPos.get(mirrorKey) ?? []).filter((c) => c !== ship && !used.has(c.id));
+    if (candidates.length === 1) {
+      swaps.push([ship, candidates[0]]);
+      used.add(ship.id);
+      used.add(candidates[0].id);
+    }
+  }
+  for (const [a, b] of swaps) {
+    const tmp = a.id; a.id = b.id; b.id = tmp;
+    const tmpT = a.turrets; a.turrets = b.turrets; b.turrets = tmpT;
+    const tmpName = a.name; a.name = b.name; b.name = tmpName;
+  }
+  // Rebuild turret IDs to match new ship ids.
+  for (const ship of ships) {
+    ship.turrets = ship.turrets.map((turret, index) => ({
+      ...turret,
+      id: `${ship.id}_t${index}`,
+    }));
   }
   return ships;
 }

@@ -362,7 +362,7 @@ export class CommanderPlanner {
       }
 
       const focusTargetId =
-        taskState === "engage" || taskState === "form"
+        taskState === "form" || (taskState === "engage" && nearbyEnemyPower < power * 1.5)
           ? this.selectFocus(team, groupId, assessment, centroid, directive, now, assignedFocus)
           : undefined;
       if (focusTargetId) assignedFocus.set(focusTargetId, (assignedFocus.get(focusTargetId) ?? 0) + 1);

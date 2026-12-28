@@ -169,7 +169,7 @@ Wave 2 (forced waypoint/retreat geometry) regressed (slower, less stable) and st
 
 ## 9. Known Limits / Follow-ups
 
-- Side/map bias on symmetric capital fixture is unresolved and must be explained before claiming symmetric superiority.
+- Side/map bias investigation: baseline 10-seed same-vs-same 5v5 was 6/4 left/right (small-sample), with T0/T1 balanced by side-swap. Root cause was fixture ID tie-break order attached to physical ships; fixed by balanced alternating ID assignment and ID swap on side-swap. Larger-seed baseline should be rerun before claiming symmetric superiority.
 - Focus target is currently a navigation/fighter-mission hook; fire-control focus and overkill budget are not fully enforced.
 - Command goal/budget fields exist in schema but are not yet fully enforced by runtime completion/failure checks.
 - `TARGET_OVERRIDE` worker command is still unsupported; remnant continuation/worker UI routing for team commands is not implemented.

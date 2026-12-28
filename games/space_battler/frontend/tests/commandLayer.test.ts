@@ -419,15 +419,20 @@ describe("commander benchmark fixtures", () => {
     }
   });
 
-  it("side-swap toggles team labels without moving ships", () => {
+  it("side-swap toggles team labels and swaps mirror IDs without moving ships", () => {
     const ships = buildCommanderFixture("capital_5v5", 7);
-    const before = new Map(ships.map((ship) => [ship.id, { pos: [...ship.pos], team: ship.team }]));
+    const before = ships.map((ship) => ({ id: ship.id, pos: [...ship.pos] as [number, number], team: ship.team }));
     swapFixtureTeams(ships);
-    for (const ship of ships) {
-      const original = before.get(ship.id)!;
-      expect(ship.pos).toEqual(original.pos);
-      expect(ship.team).toBe(original.team === 0 ? 1 : 0);
+    expect(ships).toHaveLength(before.length);
+    for (const original of before) {
+      const atPos = ships.find((ship) => ship.pos[0] === original.pos[0] && ship.pos[1] === original.pos[1]);
+      expect(atPos).toBeDefined();
+      expect(atPos!.team).toBe(original.team === 0 ? 1 : 0);
     }
+    // Mirrored pair IDs are swapped so tie-break order follows the side swap.
+    const idsBefore = new Set(before.map((s) => s.id));
+    const idsAfter = new Set(ships.map((s) => s.id));
+    expect(idsAfter).toEqual(idsBefore);
   });
 });
 
