@@ -21,6 +21,8 @@ export type CommanderFixtureId =
   | "capital_5v5"
   | "capital_5v5_alien"
   | "capital_7v7_same"
+  | "mixed_10v10_same"
+  | "mixed_12v12_same"
   | "cross_human_vs_alien"
   | "mixed_line"
   | "asym_capital_vs_swarm";
@@ -46,6 +48,16 @@ export const COMMANDER_FIXTURES: readonly CommanderFixtureInfo[] = [
     id: "capital_7v7_same",
     symmetric: true,
     description: "7 ships per side same-vs-same (1 dreadnought + 2 cruisers + 2 frigates + 2 corvettes)",
+  },
+  {
+    id: "mixed_10v10_same",
+    symmetric: true,
+    description: "10 ships per side same-vs-same (1 dreadnought + 2 cruisers + 3 frigates + 4 corvettes), larger coordination test",
+  },
+  {
+    id: "mixed_12v12_same",
+    symmetric: true,
+    description: "12 ships per side same-vs-same (1 dreadnought + 2 cruisers + 3 frigates + 4 corvettes + 2 bombers), large coordination test",
   },
   {
     id: "cross_human_vs_alien",
@@ -291,6 +303,40 @@ function buildCapital7v7Same(seed: number): ShipState[] {
   return mirrorTeamZeroRoster(roster, seed);
 }
 
+function buildMixed10v10Same(seed: number): ShipState[] {
+  const roster: ShipState[] = [
+    createHumanBroadsideGiant(0, [-2100, 0], 0, "human_giant_0"),
+    createCruiser(0, [-2700, -850], 0, "cruiser_0_0"),
+    createCruiser(0, [-2700, 850], 0, "cruiser_0_1"),
+    createFrigate(0, [-3200, -900], 0, "frigate_0_0"),
+    createFrigate(0, [-3200, 0], 0, "frigate_0_1"),
+    createFrigate(0, [-3200, 900], 0, "frigate_0_2"),
+    createCorvette(0, [-3650, -900], 0, "corvette_0_0"),
+    createCorvette(0, [-3650, -300], 0, "corvette_0_1"),
+    createCorvette(0, [-3650, 300], 0, "corvette_0_2"),
+    createCorvette(0, [-3650, 900], 0, "corvette_0_3"),
+  ];
+  return mirrorTeamZeroRoster(roster, seed);
+}
+
+function buildMixed12v12Same(seed: number): ShipState[] {
+  const roster: ShipState[] = [
+    createHumanBroadsideGiant(0, [-2100, 0], 0, "human_giant_0"),
+    createCruiser(0, [-2700, -850], 0, "cruiser_0_0"),
+    createCruiser(0, [-2700, 850], 0, "cruiser_0_1"),
+    createFrigate(0, [-3200, -900], 0, "frigate_0_0"),
+    createFrigate(0, [-3200, 0], 0, "frigate_0_1"),
+    createFrigate(0, [-3200, 900], 0, "frigate_0_2"),
+    createCorvette(0, [-3650, -900], 0, "corvette_0_0"),
+    createCorvette(0, [-3650, -300], 0, "corvette_0_1"),
+    createCorvette(0, [-3650, 300], 0, "corvette_0_2"),
+    createCorvette(0, [-3650, 900], 0, "corvette_0_3"),
+    createTorpedoBomber(0, [-4200, -450], 0, "bomber_0_0"),
+    createTorpedoBomber(0, [-4200, 450], 0, "bomber_0_1"),
+  ];
+  return mirrorTeamZeroRoster(roster, seed);
+}
+
 function buildCrossHumanVsAlien(seed: number): ShipState[] {
   const ships: ShipState[] = [
     createHumanBroadsideGiant(0, [-2200, -520], 0, "human_giant_0"),
@@ -360,6 +406,10 @@ export function buildCommanderFixture(id: CommanderFixtureId, seed: number): Shi
       return buildCapital5v5Alien(seed);
     case "capital_7v7_same":
       return buildCapital7v7Same(seed);
+    case "mixed_10v10_same":
+      return buildMixed10v10Same(seed);
+    case "mixed_12v12_same":
+      return buildMixed12v12Same(seed);
     case "cross_human_vs_alien":
       return buildCrossHumanVsAlien(seed);
     case "mixed_line": {

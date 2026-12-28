@@ -124,6 +124,8 @@ The harness lives in `games/space_battler/frontend/bench/commanderFixtures.ts` a
 | `capital_5v5` | symmetric, same-vs-same | 5 human capitals per side (2 dreadnoughts + 3 cruisers), mirrored |
 | `capital_5v5_alien` | symmetric, same-vs-same | 5 alien capitals per side, mirrored |
 | `capital_7v7_same` | symmetric, same-vs-same | 7 ships/side (dreadnought + 2 cruisers + 2 frigates + 2 corvettes), tests larger-squad coordination |
+| `mixed_10v10_same` | symmetric, same-vs-same | 10 ships/side mixed line, larger coordination stress test |
+| `mixed_12v12_same` | symmetric, same-vs-same | 12 ships/side mixed line + 2 bombers, larger coordination stress test |
 | `mixed_line` | symmetric, same-vs-same | mirrored line group (dreadnought, cruiser, 2 frigates, 3 corvettes) |
 | `cross_human_vs_alien` | cross-composition control | human 5-capitals vs alien 5-capitals; not a fairness/AI-win test, only a composition reference |
 | `asym_capital_vs_swarm` | asymmetric/mixed | capital group vs screen/strike swarm |
@@ -164,7 +166,7 @@ Wave 2 (forced waypoint/retreat geometry) regressed (slower, less stable) and st
 
 - **A1 (done):** benchmark reports survivors + remaining HP/armor/shield (time diagnostic only); added same-vs-same and cross-composition control fixtures; command schema extended with goal/budget fields; focus-budget and idle-group front routing primitives added.
 - **B1 (done, mixed result):** wave 1 commander + A1 primitives benchmarked vs baseline (300 s, seeds 42/7/1, side-swap). `capital_5v5` same-vs-same: survivors 1.7/1.7 vs 1.3/1.3 baseline, HP 25432 vs 23767, armor 18464 vs 13208 (small improvement), same 2/4 side bias as baseline. `capital_7v7_same`: survivors 1.8/1.8 vs 2.0/2.0, HP/armor/shield lower than baseline (regression). `asym_capital_vs_swarm`: survivors 3.7/3.7 vs 3.3/3.3, HP 65730 vs 65096, shield 17026 vs 13990 (improvement).
-- **B2 (partial):** focus hard-override limited to local decision range (soft focus). Re-benchmarked (300 s, 42/7/1, side-swap): `capital_5v5` alive 1.5/1.5 vs 1.3/1.3, HP ~24500 vs 23767 (small gain). `capital_7v7_same` alive 2.0/1.7 vs 2.0/2.0, HP 31677/19185 vs 32982/32982 (mixed, no clean gain). `asym_capital_vs_swarm` alive 3.7/3.7 vs 3.3/3.3 (gain). Remaining gap: 7v7 symmetry/regression needs score-based focus bonus (not hard override) + role packages + runtime goal completion.
+- **B2 (partial):** focus hard-override limited to local decision range (soft focus). Re-benchmarked (300 s, 42/7/1, side-swap): `capital_5v5` alive 1.5/1.5 vs 1.3/1.3, HP ~24500 vs 23767 (small gain). `capital_7v7_same` alive 2.0/1.7 vs 2.0/2.0, HP 31677/19185 vs 32982/32982 (mixed, no clean gain). `asym_capital_vs_swarm` alive 3.7/3.7 vs 3.3/3.3 (gain). Tried score-bonus focus (no hard override) — regressed symmetric force preservation; reverted. Added larger `mixed_10v10_same`/`mixed_12v12_same` fixtures and role-spread lane routing for truly idle groups (neutral on 5v5/7v7/asy). Remaining gap: score-based focus bonus needs retuning with larger matrix; runtime goal completion and worker/UI command routing still pending.
 - **C (later):** richer role packages, formations/slots, portfolio planning, UI/manual command packets.
 
 ## 9. Known Limits / Follow-ups

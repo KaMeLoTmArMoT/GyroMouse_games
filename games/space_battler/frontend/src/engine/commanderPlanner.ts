@@ -385,7 +385,7 @@ export class CommanderPlanner {
           ]);
         }
       }
-      // A1/B1: if a group is out of the fight, route it toward the front instead of idling.
+      // B2: route only truly idle/out-of-fight groups toward front with role-spread lanes.
       const distToEnemyCentroid = Math.hypot(
         assessment.enemyCentroid[0] - centroid[0],
         assessment.enemyCentroid[1] - centroid[1],
@@ -396,10 +396,13 @@ export class CommanderPlanner {
         nearbyEnemyPower === 0 &&
         distToEnemyCentroid > 2800
       ) {
-        const lateral = (groupId % 2 === 0 ? 1 : -1) * Math.min(900, assessment.frontDistance * 0.15);
+        const lane =
+          role === "screen" ? 1400 : role === "strike" ? 1000 : role === "capital" ? 350 : 700;
+        const lateral = (groupId % 2 === 0 ? 1 : -1) * Math.min(lane, assessment.frontDistance * 0.25);
+        const standoff = role === "capital" ? 1200 : role === "screen" ? 700 : 900;
         waypoint = clampWaypoint([
-          assessment.enemyCentroid[0] - assessment.frontAxis[0] * 900 - assessment.frontAxis[1] * lateral,
-          assessment.enemyCentroid[1] - assessment.frontAxis[1] * 900 + assessment.frontAxis[0] * lateral,
+          assessment.enemyCentroid[0] - assessment.frontAxis[0] * standoff - assessment.frontAxis[1] * lateral,
+          assessment.enemyCentroid[1] - assessment.frontAxis[1] * standoff + assessment.frontAxis[0] * lateral,
         ]);
       }
 
