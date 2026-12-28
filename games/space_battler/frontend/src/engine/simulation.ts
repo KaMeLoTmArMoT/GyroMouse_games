@@ -27,6 +27,7 @@ import {
 } from "./beamLaserSystem";
 import { moveCarrierRecovery, updateCarrierHangars } from "./carrierHangar";
 import { CollisionContactSolver } from "./collisionContactSolver";
+import { CommanderPlanner } from "./commanderPlanner";
 import type { CombatObserver } from "./combatTelemetry";
 import { CommandTelemetry } from "./commandTelemetry";
 import type { CrewVeterancy } from "./crewVeterancy";
@@ -90,23 +91,34 @@ export class ClientCombatSimulation {
   readonly selectedMap: BattleMapId;
   intelEnabled: boolean;
   readonly commandLayerEnabled: boolean;
+  readonly commanderEnabled: boolean;
   readonly commandTelemetry: CommandTelemetry;
   readonly commands: TeamCommandLayer;
   readonly blackboard = new TeamBlackboard();
+  commander?: CommanderPlanner;
   readonly teamIntel = new TeamIntel();
   readonly turretPool = new TurretPool();
   tickCount = 0;
   private nextShipSlot = 0;
   private readonly freeShipSlots: number[] = [];
+  private readonly commanderWave: 1 | 2;
   constructor(
     selectedMap: BattleMapId = "empty_void",
-    options?: { intelEnabled?: boolean; commandLayerEnabled?: boolean },
+    options?: {
+      intelEnabled?: boolean;
+      commandLayerEnabled?: boolean;
+      commanderEnabled?: boolean;
+      commanderWave?: 1 | 2;
+    },
   ) {
     this.selectedMap = selectedMap;
     this.intelEnabled = options?.intelEnabled ?? false;
-    this.commandLayerEnabled = options?.commandLayerEnabled ?? false;
+    this.commanderEnabled = options?.commanderEnabled ?? false;
+    this.commandLayerEnabled = options?.commandLayerEnabled ?? this.commanderEnabled;
+    this.commanderWave = options?.commanderWave ?? 1;
     this.commandTelemetry = new CommandTelemetry();
     this.commands = new TeamCommandLayer(this.commandTelemetry);
+    if (this.commanderEnabled) this.commander = new CommanderPlanner({ wave: this.commanderWave });
     this.mapObstacles = createMapObstacles(selectedMap);
   }
 
@@ -492,6 +504,9 @@ export class ClientCombatSimulation {
     this.neighborhoodCache = new NavigationNeighborhoodCache();
     this.accumulator = 0;
     this.timeElapsed = 0;
+    this.commander = this.commanderEnabled
+      ? new CommanderPlanner({ wave: this.commanderWave })
+      : undefined;
     this.mapObstacles = createMapObstacles(this.selectedMap);
     this.audioEvents = [];
     for (const ship of this.ships)
@@ -581,6 +596,7 @@ export class ClientCombatSimulation {
       this.commands.prune(this.timeElapsed);
       if (this.tickCount % 30 === 0) this.blackboard.prune(this.timeElapsed);
     }
+    this.commander?.update(this);
     updateMapObstacles(this.mapObstacles, this.timeElapsed);
     let write = 0;
     for (let i = 0; i < this.ships.length; i++) {
@@ -720,6 +736,7 @@ export class ClientCombatSimulation {
         this.fighterMissions.targetId(ship),
         navContext,
         this.intelEnabled ? this.teamIntel : undefined,
+        order.focusTargetId,
       );
       ship.navigationTargetId = target?.id;
       navContext.adjust(navContext.navigationAssignments, ship, target?.id, 1);

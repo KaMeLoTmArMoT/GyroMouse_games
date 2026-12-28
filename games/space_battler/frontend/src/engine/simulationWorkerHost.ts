@@ -88,6 +88,8 @@ export class SimulationWorkerHost {
         const sim = new ClientCombatSimulation(message.config.selectedMap, {
           intelEnabled: message.config.intelEnabled,
           commandLayerEnabled: message.config.commandLayerEnabled,
+          commanderEnabled: message.config.commanderEnabled,
+          commanderWave: message.config.commanderWave,
         });
         this.simulation = sim;
         sim.crewVeterancy = { ...message.config.crewVeterancy };

@@ -1,6 +1,6 @@
 import type { HullClass, ShipState } from "../types/combat";
 
-const FLEET_POWER: Record<HullClass, number> = {
+export const FLEET_POWER: Record<HullClass, number> = {
   dreadnought: 100,
   battleship: 75,
   carrier: 70,
@@ -17,6 +17,14 @@ function healthFraction(current: number, max: number): number {
   return max > 0 ? Math.max(0, Math.min(1, current / max)) : 0;
 }
 
+export function shipCondition(ship: ShipState): number {
+  return (
+    0.2 * healthFraction(ship.shieldCurrent, ship.shieldMax) +
+    0.35 * healthFraction(ship.armorCurrent, ship.armorMax) +
+    0.45 * healthFraction(ship.hullCurrent, ship.hullMax)
+  );
+}
+
 export function fleetAdvantage(ships: ShipState[], winner: number | null): [number, number] {
   if (winner === 0) return [100, 0];
   if (winner === 1) return [0, 100];
@@ -24,11 +32,7 @@ export function fleetAdvantage(ships: ShipState[], winner: number | null): [numb
   const power = [0, 0];
   for (const ship of ships) {
     if (!ship.isAlive || ship.isDebris || (ship.team !== 0 && ship.team !== 1)) continue;
-    const condition =
-      0.2 * healthFraction(ship.shieldCurrent, ship.shieldMax) +
-      0.35 * healthFraction(ship.armorCurrent, ship.armorMax) +
-      0.45 * healthFraction(ship.hullCurrent, ship.hullMax);
-    power[ship.team] += FLEET_POWER[ship.hullClass] * condition;
+    power[ship.team] += FLEET_POWER[ship.hullClass] * shipCondition(ship);
   }
 
   const total = power[0] + power[1];

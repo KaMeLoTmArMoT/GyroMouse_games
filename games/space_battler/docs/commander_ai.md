@@ -159,10 +159,26 @@ Baseline control (`npm run bench:commander`, default 300 s cap, seeds `42,7,1`, 
 
 ## 7. Staged Roadmap
 
-- **Stage A — Infrastructure and harness (this branch, default off):** team-scoped command layer with TTL/preemption, blackboard scaffold, decision telemetry, executor order-resolution hooks, symmetric/asymmetric benchmark harness, targeted tests. No AI behavior enabled by default.
-- **Stage B — Minimal vertical slice:** Global Coordinator with 2–4 directives + hysteresis/min-hold/event triggers; Group Commander focus-fire, geometry/flank, withdraw/rotate tasks; consume existing command fields; verify on `capital_5v5`, `mixed_line`, `asym_capital_vs_swarm` with symmetric controls and side-swap, step-over-step against baseline. Explicit safety precedence and no hidden-state reads.
+- **Stage A — Infrastructure and harness (done, default off):** team-scoped command layer with TTL/preemption, blackboard scaffold, decision telemetry, executor order-resolution hooks, symmetric/asymmetric benchmark harness, targeted tests. No AI behavior enabled by default.
+- **Stage B — Minimal vertical slice (done, default off):** `CommanderPlanner` (Global Coordinator 3 s heartbeat + event trigger on major ship-count drop, 6 s min directive hold; Group Commander 0.5 s cadence). Directives: `assault`, `anti_screen`, `standoff`, `brawl`, `flank`, `reserve`, `withdraw`. Group task states: `form/engage/withdraw/regroup` with focus target, role, stance/priority, and optional waypoint/retreat hooks. Focus target is consumed by `findNavigationTarget` and fighter mission target selection (intel-safe, pursuit-theater/safety checked). Manual admiral commands still preempt group/coordinator. Wave 1 (default) applies focus-fire + priority/stance; wave 2 additionally issues flank/withdraw waypoint geometry (opt-in, regressed in current benchmark).
 - **Stage C — Mixed fleet roles/tasks:** wing/escort/anti-screen packages, formations/slots, dynamic reassignment after losses, optional low-resolution influence map if benchmarks justify it; expand role/hull archetype matrix.
 - **Stage D — Deeper planning and tuning:** shallow portfolio/rollout ranking, intel/belief model, personas/difficulty tiers (cadence/attention/error knobs, never stat edits), offline tuning on held-out seeds, manual admiral order UI/worker packets with explicit TTL/priority.
+
+### 6.4 Stage B evidence (step over Stage A baseline)
+
+Harness: `npm run bench:commander -- --commander --commander-wave 1 --seeds 42,7,1 --max-time 300` (both sides commanded, 6 runs/fixture, side-swap, determinism rerun). Baseline is the Stage A control in §6.3.
+
+| Fixture | Baseline (A) | Commander B wave 1 | Delta |
+|---|---|---|---|
+| `capital_5v5` | 3/3 T0/T1, 2/4 L/R, 168.4 s, 50.0% share | 3/3 T0/T1, 6/0 L/R, 172.6 s, 50.0% share | Symmetric by team label; left-side outcome became decisive (+4.2 s). |
+| `mixed_line` | 3/3 T0/T1, 4/2 L/R, 162.9 s, 50.0% share | 3/3 T0/T1, 2/4 L/R, 183.3 s, 50.0% share | Symmetric by team label; slower (+20.4 s), side bias flipped. |
+| `asym_capital_vs_swarm` | 3/3 T0/T1, 6/0 L/R, 88.3 s, 50.0% share | 3/3 T0/T1, 6/0 L/R, 61.0 s, 50.0% share | **31% faster decisive win** (same winner class, same symmetry controls). |
+
+Notes:
+- Wave 2 (flank/withdraw waypoint geometry) regressed asymmetric time to ~178 s and amplified mixed-line label noise before stagger fix; kept as opt-in only.
+- Symmetric fixtures remain team-label balanced (T0/T1 3/3) after removing fixed coordinator stagger.
+- Commander is deterministic (all reruns OK) and adds no measurable sim cost in this harness (~0.22–0.46 ms avg update).
+- Result is mixed: clear win for asymmetric capital-vs-swarm, no clear symmetric win yet. Stage C should improve focus selection/over-commit rules and role packages before claiming general superiority.
 
 ## 8. Known Limits / Follow-ups
 

@@ -700,17 +700,25 @@ export class FighterMissionSystem {
           }
         }
       }
+      const wingOrder = resolveGroupOrder(
+        this.context,
+        wing.team,
+        wing.groupId,
+        "capitals",
+        "optimal_range",
+      );
       const target =
         retainedTarget ??
         peelTender ??
         findNavigationTarget(
           leader,
-          resolveGroupOrder(this.context, wing.team, wing.groupId, "capitals", "optimal_range"),
+          wingOrder,
           aliveShips,
           undefined,
           this.targetId(leader),
           navigation,
           intel,
+          wingOrder.focusTargetId,
         ) ??
         undefined;
       if (wing.targetId !== (target?.id ?? null)) {

@@ -76,6 +76,15 @@ export interface CommandResolutionContext {
   commands?: TeamCommandLayer;
 }
 
+/** Effective executor order: legacy/command priority + stance plus optional command task hooks. */
+export interface ResolvedGroupOrder extends GroupOrder {
+  focusTargetId?: string | null;
+  waypoint?: Vector2 | null;
+  retreatPoint?: Vector2 | null;
+  taskState?: GroupTaskState;
+  directive?: FleetDirective;
+}
+
 const TARGET_PRIORITIES: readonly TargetPriority[] = [
   "capitals",
   "screen_and_defend",
@@ -427,7 +436,7 @@ export function resolveGroupOrder(
   groupId: number,
   defaultPriority: TargetPriority = "nearest",
   defaultStance: EngagementStance = "optimal_range",
-): GroupOrder {
+): ResolvedGroupOrder {
   const legacy = context.orders.get(groupId) ?? {
     groupId,
     priority: defaultPriority,
@@ -438,10 +447,15 @@ export function resolveGroupOrder(
   if (!active) return legacy;
   const priority = active.order.priority;
   const stance = active.order.stance;
-  if (priority === undefined && stance === undefined) return legacy;
-  return {
+  const hooks: ResolvedGroupOrder = {
     groupId,
     priority: priority ?? legacy.priority,
     stance: stance ?? legacy.stance,
   };
+  if (active.focusTargetId !== null) hooks.focusTargetId = active.focusTargetId;
+  if (active.waypoint !== null) hooks.waypoint = active.waypoint;
+  if (active.retreatPoint !== null) hooks.retreatPoint = active.retreatPoint;
+  if (active.taskState !== undefined) hooks.taskState = active.taskState;
+  if (active.directive !== undefined) hooks.directive = active.directive;
+  return hooks;
 }

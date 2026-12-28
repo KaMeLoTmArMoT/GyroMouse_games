@@ -296,9 +296,29 @@ export function findNavigationTarget(
   wingTargetId?: string | null,
   navContext?: NavigationContext,
   teamIntel?: TeamIntel,
+  focusTargetId?: string | null,
 ): ShipState | null {
   if (ship.hullClass === "strike_craft") {
     const decision = fighterDecisions.get(ship);
+    if (focusTargetId) {
+      const ctx = navContext ?? navigationContext(aliveShips);
+      const focus = ctx?.byId.get(focusTargetId);
+      if (
+        focus &&
+        focus.team !== ship.team &&
+        isCombatAlive(focus) &&
+        (!teamIntel || teamIntel.isKnown(ship.team, focus)) &&
+        safeNavigationTarget(focus, aliveShips, ctx) &&
+        withinPursuitTheater(ship, focus, aliveShips)
+      ) {
+        if (decision) {
+          decision.target = focus;
+          decision.targetTick = decision.tick;
+          decision.wingTargetId = wingTargetId;
+        }
+        return focus;
+      }
+    }
     if (
       decision &&
       decision.targetTick === decision.tick &&
@@ -334,6 +354,18 @@ export function findNavigationTarget(
     return target;
   }
   const context = navContext ?? navigationContext(aliveShips);
+  if (focusTargetId) {
+    const focus = context?.byId.get(focusTargetId);
+    if (
+      focus &&
+      focus.team !== ship.team &&
+      isCombatAlive(focus) &&
+      (!teamIntel || teamIntel.isKnown(ship.team, focus)) &&
+      withinPursuitTheater(ship, focus, aliveShips)
+    ) {
+      return focus;
+    }
+  }
   const squadMember = context?.mediumSquads.get(ship);
   if (squadMember && squadMember.slotIndex > 0) {
     const leader = squadMember.leader;
@@ -1065,6 +1097,10 @@ export function updateShipNavigation(
     }
   } else if (target) {
     const order = resolveGroupOrder(context, ship.team, ship.groupId, "nearest", "optimal_range");
+    const retreatPoint =
+      order.taskState === "withdraw" || order.taskState === "regroup"
+        ? (order.retreatPoint ?? order.waypoint ?? null)
+        : null;
     const intent = capitalIntent(
       ship,
       target,
@@ -1075,6 +1111,24 @@ export function updateShipNavigation(
     );
     targetHeading = intent.heading;
     thrusterVelocity = intent.velocity;
+    if (retreatPoint && ship.hullClass !== "strike_craft") {
+      const dx = retreatPoint[0] - ship.pos[0];
+      const dy = retreatPoint[1] - ship.pos[1];
+      const dist = Math.hypot(dx, dy);
+      if (dist > 160) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const retreatSpeed = ship.maxSpeed * (order.taskState === "withdraw" ? 1 : 0.75);
+        thrusterVelocity = limitVelocity([nx * retreatSpeed, ny * retreatSpeed], ship.maxSpeed);
+        // Keep facing threat while retreating when possible.
+        if (order.taskState === "regroup") {
+          targetHeading = Math.atan2(target.pos[1] - ship.pos[1], target.pos[0] - ship.pos[0]);
+        } else {
+          targetHeading = Math.atan2(ny, nx);
+        }
+        rangePhase = undefined;
+      }
+    }
     if (ship.hullClass === "missile_frigate" && thrusterVelocity) {
       const squadCtx = navContext ?? navigationContext(aliveShips);
       const member = squadCtx?.mediumSquads.get(ship);

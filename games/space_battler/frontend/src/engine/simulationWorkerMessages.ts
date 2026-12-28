@@ -27,6 +27,8 @@ export interface SimulationWorkerConfig {
   crewVeterancy?: Partial<Record<number, CrewVeterancy>>;
   intelEnabled?: boolean;
   commandLayerEnabled?: boolean;
+  commanderEnabled?: boolean;
+  commanderWave?: 1 | 2;
   reworkPresetId?: string;
   reworkSeed?: number;
 }

@@ -4,6 +4,7 @@
 //      [--command-layer] [--no-verify]
 import { createHash } from "node:crypto";
 import { configureArena, DEFAULT_ARENA_RADIUS } from "../src/engine/arenaBoundary";
+import { CommanderPlanner } from "../src/engine/commanderPlanner";
 import { fleetAdvantage } from "../src/engine/fleetAdvantage";
 import { ClientCombatSimulation } from "../src/engine/simulation";
 import {
@@ -26,6 +27,9 @@ interface CliOptions {
   format: "table" | "json";
   sideSwap: boolean;
   commandLayer: boolean;
+  commander: boolean;
+  commanderWave: 1 | 2;
+  commanderSide: "both" | "team0" | "team1";
   verify: boolean;
 }
 
@@ -34,6 +38,9 @@ interface BenchRunResult {
   seed: number;
   swapped: boolean;
   commandLayer: boolean;
+  commander: boolean;
+  commanderWave: 1 | 2 | null;
+  commanderSide: "both" | "team0" | "team1" | "off";
   winner: number | null;
   winnerLabel: string;
   winnerSide: "left" | "right" | "draw" | "cap";
@@ -45,6 +52,8 @@ interface BenchRunResult {
   leftShare: number;
   ticks: number;
   checksum: string;
+  commandEvents: number;
+  commanderDecisions: number;
   updateAvgMs: number;
   updateP95Ms: number;
   updateMaxMs: number;
@@ -75,6 +84,9 @@ function parseArgs(argv: string[]): CliOptions {
   let format: "table" | "json" = "table";
   let sideSwap = true;
   let commandLayer = false;
+  let commander = false;
+  let commanderWave: 1 | 2 = 1;
+  let commanderSide: "both" | "team0" | "team1" = "both";
   let verify = true;
 
   for (let i = 0; i < argv.length; i++) {
@@ -113,13 +125,31 @@ function parseArgs(argv: string[]): CliOptions {
       sideSwap = false;
     } else if (arg === "--command-layer") {
       commandLayer = true;
+    } else if (arg === "--commander") {
+      commander = true;
+      commandLayer = true;
+    } else if (arg === "--commander-wave" && next) {
+      const parsed = Number(next);
+      if (parsed !== 1 && parsed !== 2) {
+        throw new Error(`Invalid --commander-wave "${next}". Expected 1 or 2.`);
+      }
+      commanderWave = parsed;
+      commander = true;
+      commandLayer = true;
+      i++;
+    } else if (arg === "--commander-side" && next) {
+      if (next !== "both" && next !== "team0" && next !== "team1") {
+        throw new Error(`Invalid --commander-side "${next}". Expected both, team0, or team1.`);
+      }
+      commanderSide = next;
+      i++;
     } else if (arg === "--no-verify") {
       verify = false;
     } else {
       throw new Error(`Unknown or incomplete argument "${arg}".`);
     }
   }
-  return { fixtures, seeds, maxTime, format, sideSwap, commandLayer, verify };
+  return { fixtures, seeds, maxTime, format, sideSwap, commandLayer, commander, commanderWave, commanderSide, verify };
 }
 
 function stateChecksum(sim: ClientCombatSimulation): string {
@@ -169,22 +199,38 @@ function runFixture(
   seed: number,
   swapped: boolean,
   maxTime: number,
-  commandLayer: boolean,
+  options: Pick<CliOptions, "commandLayer" | "commander" | "commanderWave" | "commanderSide">,
 ): BenchRunResult {
   configureArena(DEFAULT_ARENA_RADIUS);
   const ships = buildCommanderFixture(fixture, seed);
   if (swapped) swapFixtureTeams(ships);
   const leftTeam: 0 | 1 = meanX(ships, 0) <= meanX(ships, 1) ? 0 : 1;
 
-  const sim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: commandLayer });
+  const commanderActive = options.commander && options.commanderSide === "both";
+  const sim = new ClientCombatSimulation("empty_void", {
+    commandLayerEnabled: options.commandLayer || options.commander,
+    commanderEnabled: commanderActive,
+    commanderWave: options.commanderWave,
+  });
   for (const ship of ships) {
     if (!sim.addShip(ship)) throw new Error(`Failed to add ship ${ship.id}`);
   }
+  const singlePlanner =
+    options.commander && options.commanderSide !== "both"
+      ? new CommanderPlanner({ wave: options.commanderWave })
+      : undefined;
 
   const maxTicks = Math.round(maxTime / FIXED_STEP);
   const durations: number[] = [];
   let ticks = 0;
   for (let tick = 0; tick < maxTicks; tick++) {
+    if (singlePlanner) {
+      const original = sim.issueTeamCommand.bind(sim);
+      const side = options.commanderSide === "team0" ? 0 : 1;
+      sim.issueTeamCommand = (input) => (input.team === side ? original(input) : { accepted: false, rejectedReason: "disabled" });
+      singlePlanner.update(sim);
+      sim.issueTeamCommand = original;
+    }
     const start = performance.now();
     sim.update(FIXED_STEP);
     durations.push(performance.now() - start);
@@ -219,7 +265,10 @@ function runFixture(
     fixture,
     seed,
     swapped,
-    commandLayer,
+    commandLayer: options.commandLayer || options.commander,
+    commander: options.commander,
+    commanderWave: options.commander ? options.commanderWave : null,
+    commanderSide: options.commander ? options.commanderSide : "off",
     winner,
     winnerLabel,
     winnerSide,
@@ -231,6 +280,8 @@ function runFixture(
     leftShare: leftTeam === 0 ? share0 : share1,
     ticks,
     checksum: stateChecksum(sim),
+    commandEvents: sim.commandTelemetry.snapshot().length,
+    commanderDecisions: sim.commander?.decisions.length ?? singlePlanner?.decisions.length ?? 0,
     updateAvgMs: avg,
     updateP95Ms: p95,
     updateMaxMs: max,
@@ -346,13 +397,13 @@ function main(): void {
     const orientations = options.sideSwap ? [false, true] : [false];
     for (const seed of options.seeds) {
       for (const swapped of orientations) {
-        const result = runFixture(fixture, seed, swapped, options.maxTime, options.commandLayer);
+        const result = runFixture(fixture, seed, swapped, options.maxTime, options);
         runs.push(result);
         fixtureRows.push(result);
         if (options.format === "table") printRun(result);
 
         if (options.verify && determinismOk === null) {
-          const repeat = runFixture(fixture, seed, swapped, options.maxTime, options.commandLayer);
+          const repeat = runFixture(fixture, seed, swapped, options.maxTime, options);
           determinismOk =
             repeat.checksum === result.checksum &&
             repeat.winner === result.winner &&
