@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "ticks": 900,
+  "passes": 3,
+  "generatedAt": "2026-12-15T18:31:53.449Z",
+  "node": "v24.16.0",
+  "cpu": "AMD Ryzen 7 7700 8-Core Processor              ",
+  "scenarios": {
+    "A": {
+      "key": "A",
+      "name": "Missiles & Fighters",
+      "initialShips": 108,
+      "aliveEnd": 94,
+      "maxProj": 69,
+      "avg": 1.8701,
+      "p50": 1.915,
+      "p95": 2.9504,
+      "max": 4.3737,
+      "subPhasesMsPerTick": {
+        "nav.prepCtx": 0.1256,
+        "nav.shipNav": 0.4786,
+        "FighterSys": 0.3381,
+        "fc.acquire": 0.2527,
+        "col": 0.1165,
+        "proj": 0.0386
+      }
+    },
+    "B": {
+      "key": "B",
+      "name": "Shields & Tenders",
+      "initialShips": 30,
+      "aliveEnd": 30,
+      "maxProj": 15,
+      "avg": 0.7065,
+      "p50": 0.6917,
+      "p95": 0.8216,
+      "max": 1.4047,
+      "subPhasesMsPerTick": {
+        "nav.prepCtx": 0.0727,
+        "nav.shipNav": 0.2897,
+        "FighterSys": 0.0021,
+        "fc.acquire": 0.0538,
+        "col": 0.0617,
+        "proj": 0.0108
+      }
+    },
+    "C": {
+      "key": "C",
+      "name": "Dense Obstacles",
+      "initialShips": 80,
+      "aliveEnd": 56,
+      "maxProj": 37,
+      "avg": 1.5641,
+      "p50": 1.4901,
+      "p95": 2.0222,
+      "max": 7.564,
+      "subPhasesMsPerTick": {
+        "nav.prepCtx": 0.0991,
+        "nav.shipNav": 0.4167,
+        "FighterSys": 0.2202,
+        "fc.acquire": 0.1322,
+        "col": 0.0986,
+        "proj": 0.0217
+      }
+    },
+    "D": {
+      "key": "D",
+      "name": "Mixed Large Fleet",
+      "initialShips": 150,
+      "aliveEnd": 117,
+      "maxProj": 71,
+      "avg": 2.9765,
+      "p50": 3.011,
+      "p95": 3.8291,
+      "max": 8.2994,
+      "subPhasesMsPerTick": {
+        "nav.prepCtx": 0.1874,
+        "nav.shipNav": 1.0207,
+        "FighterSys": 0.4821,
+        "fc.acquire": 0.3835,
+        "col": 0.1822,
+        "proj": 0.0483
+      }
+    }
+  }
+}

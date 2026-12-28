@@ -1,0 +1,591 @@
+// Tactical grid, echelon indicators, radiation interference/warnings, and trajectory overlays.
+
+import { ARENA_HARD_PULL_RADIUS, ARENA_RADIUS } from "../engine/flightControl";
+import { shieldEnvelopeRadius } from "../engine/shieldGeometry";
+import { type FighterWingVisual, WING_WAVE_DELAY } from "../engine/simulation";
+import type { IntelView, ShipState } from "../types/combat";
+import type { TacticalPresentationState } from "./simulationPresenter";
+import { pitchVerticalScale } from "./tacticalCamera";
+import { strokeWithoutPitch, type Viewport } from "./viewport";
+
+function echelonLabel(wing: FighterWingVisual): string {
+  const timing =
+    wing.wave === 1 ? "Lead" : `Wave +${((wing.wave - 1) * WING_WAVE_DELAY).toFixed(1)}s`;
+  return `Echelon ${wing.wave} (${timing})`;
+}
+
+function counterPitch(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  verticalScale: number,
+): void {
+  ctx.translate(x, y);
+  ctx.scale(1, 1 / verticalScale);
+  ctx.translate(-x, -y);
+}
+
+export function drawEchelonIndicators(
+  ctx: CanvasRenderingContext2D,
+  wings: FighterWingVisual[],
+  ships: ShipState[],
+  verticalScale: number,
+  intelView: IntelView = "god",
+  fogOfWarEnabled = false,
+): void {
+  const viewerTeam = intelView === "blue" ? 0 : intelView === "red" ? 1 : -1;
+  for (const wing of wings) {
+    if (fogOfWarEnabled && viewerTeam !== -1 && wing.team !== viewerTeam) continue;
+    const members = ships.filter(
+      (ship) => ship.isAlive && !ship.isDocked && wing.members.includes(ship.id),
+    );
+    if (members.length === 0) continue;
+    const x = members.reduce((sum, ship) => sum + ship.pos[0], 0) / members.length;
+    const y = members.reduce((sum, ship) => sum + ship.pos[1], 0) / members.length;
+    const heading =
+      wing.heading + (wing.phase === "egress" || wing.phase === "rejoin" ? Math.PI : 0);
+    const color =
+      wing.phase === "attack" ? "#fbbf24" : wing.phase === "egress" ? "#a5f3fc" : "#94a3b8";
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(heading);
+    ctx.globalAlpha = 0.65;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const offset of [35, 45]) {
+      ctx.moveTo(offset - 7, -8);
+      ctx.lineTo(offset, 0);
+      ctx.lineTo(offset - 7, 8);
+    }
+    ctx.stroke();
+    ctx.restore();
+    ctx.save();
+    counterPitch(ctx, x, y - 25, verticalScale);
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.8;
+    ctx.font = "10px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(
+      `${wing.team === 0 ? "BLUE" : "RED"} G${wing.groupId} E${wing.wave} ${wing.phase.toUpperCase()}`,
+      x,
+      y - 25,
+    );
+    ctx.restore();
+  }
+}
+
+export function drawRadiationInterference(
+  ctx: CanvasRenderingContext2D,
+  viewport: Viewport,
+  zoom: number,
+  time: number,
+  safeRadius = ARENA_RADIUS,
+): void {
+  const furthestX = Math.max(Math.abs(viewport.minX), Math.abs(viewport.maxX));
+  const furthestY = Math.max(Math.abs(viewport.minY), Math.abs(viewport.maxY));
+  if (Math.hypot(furthestX, furthestY) <= safeRadius) return;
+
+  const width = viewport.maxX - viewport.minX;
+  const height = viewport.maxY - viewport.minY;
+  const pixel = 1 / zoom;
+  const phase = time * 0.7;
+  const frame = Math.floor(phase);
+  const blend = (1 - Math.cos((phase - frame) * Math.PI)) / 2;
+  const random = (seed: number) => {
+    const value = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+    return value - Math.floor(value);
+  };
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(viewport.minX, viewport.minY, width, height);
+  ctx.moveTo(safeRadius, 0);
+  ctx.arc(0, 0, safeRadius, 0, Math.PI * 2);
+  ctx.clip("evenodd");
+
+  // Crossfade sparse sensor grain rather than replacing every hit at once.
+  ctx.fillStyle = "#c5ffda";
+  const hardRadius = safeRadius + Math.max(1, ARENA_HARD_PULL_RADIUS - ARENA_RADIUS);
+  const bufferWidth = Math.max(1, hardRadius - safeRadius);
+  for (let layer = 0; layer < 2; layer++) {
+    const opacity = layer === 0 ? 1 - blend : blend;
+    for (let i = 0; i < 1000; i++) {
+      const seed = (frame + layer) * 4000 + i * 4;
+      const x = viewport.minX + random(seed) * width;
+      const y = viewport.minY + random(seed + 1) * height;
+      const radius = Math.hypot(x, y);
+      const depth = radius - safeRadius;
+      if (depth <= 0) continue;
+      const buffer = Math.min(1, depth / bufferWidth);
+      const deep = Math.min(1, Math.max(0, radius - hardRadius) / bufferWidth);
+      const smoothBuffer = buffer * buffer * (3 - 2 * buffer);
+      const smoothDeep = deep * deep * (3 - 2 * deep);
+      if (i >= 650 && deep === 0) continue;
+      const intensity = 0.35 * smoothBuffer + 0.65 * smoothDeep;
+      const hit = random(seed + 2);
+      ctx.globalAlpha = opacity * intensity * (i >= 650 ? smoothDeep : 1) * (0.06 + hit * 0.16);
+      const length = 1 + hit * 2 + smoothDeep * (0.5 + hit * 1.5);
+      ctx.fillRect(x, y, length * pixel, pixel);
+    }
+  }
+  ctx.restore();
+}
+
+export function drawTacticalGrid(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  pitchDeg: number,
+  safeRadius = ARENA_RADIUS,
+): void {
+  const gridSize = 100;
+  const radius = ARENA_RADIUS;
+  const tilt = Math.cos((pitchDeg * Math.PI) / 180);
+  const verticalScale = pitchVerticalScale(pitchDeg);
+
+  ctx.save();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.clip();
+  if (tilt > 0.01) {
+    const fade = ctx.createLinearGradient(0, -radius, 0, radius);
+    fade.addColorStop(0, "rgba(30, 56, 75, 0.08)");
+    fade.addColorStop(0.55, "rgba(30, 56, 75, 0.2)");
+    fade.addColorStop(1, "rgba(30, 56, 75, 0.32)");
+    ctx.strokeStyle = fade;
+  } else {
+    ctx.strokeStyle = "rgba(30, 41, 59, 0.4)";
+  }
+  ctx.lineWidth = 1;
+
+  ctx.beginPath();
+  for (let x = -radius; x <= radius; x += gridSize) {
+    ctx.moveTo(x, -radius);
+    ctx.lineTo(x, radius);
+  }
+  for (let y = -radius; y <= radius; y += gridSize) {
+    ctx.moveTo(-radius, y);
+    ctx.lineTo(radius, y);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  // A diffuse field suggests the buffer without stacking projected rings.
+  const innerGlowRadius = Math.max(0, radius - 100);
+  const outerGlowRadius = ARENA_HARD_PULL_RADIUS + 180;
+  const glowSpan = outerGlowRadius - innerGlowRadius;
+  const boundaryStop = (radius - innerGlowRadius) / glowSpan;
+  const hazardStop = (ARENA_HARD_PULL_RADIUS - innerGlowRadius) / glowSpan;
+  const glow = ctx.createRadialGradient(0, 0, innerGlowRadius, 0, 0, outerGlowRadius);
+  glow.addColorStop(0, "rgba(103, 232, 249, 0)");
+  glow.addColorStop(boundaryStop, "rgba(103, 232, 249, 0.1)");
+  glow.addColorStop(hazardStop, "rgba(251, 191, 36, 0.05)");
+  glow.addColorStop(1, "rgba(251, 191, 36, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, outerGlowRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  const shimmer = 0.2 + 0.05 * Math.sin(time * 0.7);
+  ctx.strokeStyle = `rgba(103, 232, 249, ${shimmer * (1 - tilt * 0.45)})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  {
+    ctx.save();
+    ctx.fillStyle = "rgba(103, 232, 249, 0.6)";
+    ctx.font = "10px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const shieldLabel = "CONTAINMENT SHIELD BOUNDARY • 100% ATTENUATION";
+    const label = (text: string, y: number) => {
+      ctx.save();
+      ctx.translate(0, y);
+      ctx.scale(1, 1 / verticalScale);
+      ctx.fillText(text, 0, 0);
+      ctx.restore();
+    };
+    label(shieldLabel, -radius + 18 / verticalScale);
+    label(shieldLabel, radius - 18 / verticalScale);
+    ctx.fillStyle = "rgba(251, 191, 36, 0.55)";
+    const bufferLabel = "IONIZING BUFFER ZONE • PARTIAL DAMPENING";
+    const bufferCenter = (radius + ARENA_HARD_PULL_RADIUS) / 2;
+    label(bufferLabel, -bufferCenter);
+    label(bufferLabel, bufferCenter);
+    label("☢ DEEP COSMIC RADIATION HAZARD", -ARENA_HARD_PULL_RADIUS - 20 / verticalScale);
+    label("☢ DEEP COSMIC RADIATION HAZARD", ARENA_HARD_PULL_RADIUS + 20 / verticalScale);
+    ctx.restore();
+  }
+
+  if (safeRadius < radius) {
+    const pulse = 0.55 + 0.25 * Math.sin(time * 3.5);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.moveTo(safeRadius, 0);
+    ctx.arc(0, 0, safeRadius, 0, Math.PI * 2, true);
+    ctx.fillStyle = "rgba(239, 68, 68, 0.06)";
+    ctx.fill("evenodd");
+
+    const innerGlow = Math.max(0, safeRadius - 80);
+    const outerGlow = safeRadius + 80;
+    const ringGlow = ctx.createRadialGradient(0, 0, innerGlow, 0, 0, outerGlow);
+    ringGlow.addColorStop(0, "rgba(245, 158, 11, 0)");
+    ringGlow.addColorStop(0.5, `rgba(245, 158, 11, ${0.14 * pulse})`);
+    ringGlow.addColorStop(1, "rgba(239, 68, 68, 0)");
+    ctx.fillStyle = ringGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, outerGlow, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(245, 158, 11, ${pulse * (1 - tilt * 0.35)})`;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([14, 8]);
+    ctx.beginPath();
+    ctx.arc(0, 0, safeRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    ctx.fillStyle = `rgba(251, 191, 36, ${0.65 + 0.2 * pulse})`;
+    ctx.font = "10px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const shrinkLabel = `☢ COLLAPSING CONTAINMENT • R=${Math.round(safeRadius)}`;
+    for (const y of [-safeRadius + 16 / verticalScale, safeRadius - 16 / verticalScale]) {
+      ctx.save();
+      ctx.translate(0, y);
+      ctx.scale(1, 1 / verticalScale);
+      ctx.fillText(shrinkLabel, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+export function drawRadiationWarning(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  time: number,
+  verticalScale: number,
+): void {
+  const radius = Math.max(ship.size * 1.5, shieldEnvelopeRadius(ship)) + 7;
+  const pulse = 0.4 + 0.2 * Math.sin(time * 4);
+  ctx.save();
+  ctx.strokeStyle = `rgba(202, 204, 42, ${pulse})`;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.arc(ship.pos[0], ship.pos[1], radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = `rgba(250, 204, 21, ${pulse + 0.25})`;
+  ctx.font = "10px monospace";
+  ctx.textAlign = "center";
+  counterPitch(ctx, ship.pos[0], ship.pos[1] - radius - 5, verticalScale);
+  ctx.fillText("☢ RAD", ship.pos[0], ship.pos[1] - radius - 5);
+  ctx.restore();
+}
+
+export function drawTacticalTrajectory(
+  ctx: CanvasRenderingContext2D,
+  ship: ShipState,
+  sim: TacticalPresentationState,
+  wings: FighterWingVisual[],
+  verticalScale: number,
+  zoom: number,
+): void {
+  if (ship.isDebris) {
+    const label = "KINETIC DEBRIS • DRIFTING";
+    const x = ship.pos[0];
+    const y = ship.pos[1] + ship.size + 18;
+    ctx.save();
+    counterPitch(ctx, x, y, verticalScale);
+    ctx.font = "10px monospace";
+    const width = ctx.measureText(label).width + 16;
+    ctx.fillStyle = "rgba(10, 15, 26, 0.85)";
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x - width / 2, y - 4, width, 18, 4);
+    else ctx.rect(x - width / 2, y - 4, width, 18);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText(label, x, y + 9);
+    ctx.restore();
+    return;
+  }
+  const isBlue = ship.team === 0;
+  const primaryColor = isBlue ? "#38bdf8" : "#f87171";
+  const speed = Math.hypot(ship.velocity[0], ship.velocity[1]);
+  const auxiliaries =
+    ship.hullClass === "carrier"
+      ? sim.ships.filter(
+          (s) =>
+            s.isAlive &&
+            s.flagshipId === ship.id &&
+            (s.hullClass === "strike_craft" || s.hullClass === "corvette"),
+        )
+      : [];
+  if (ship.hullClass === "carrier") {
+    ctx.save();
+    ctx.strokeStyle = primaryColor;
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    for (const craft of auxiliaries) {
+      if (craft.isDocked || !(craft.carrierRecovering || craft.fighterPhase === "recover"))
+        continue;
+      ctx.moveTo(...craft.pos);
+      ctx.lineTo(...ship.pos);
+    }
+    strokeWithoutPitch(ctx, verticalScale);
+    ctx.restore();
+  }
+
+  // 1. Target Lock & Engagement Line
+  const targetId =
+    ship.navigationTargetId ??
+    ship.maneuverTargetId ??
+    ship.dogfightTargetId ??
+    ship.turrets.find((t) => t.currentTargetId)?.currentTargetId ??
+    null;
+  const target = targetId
+    ? sim.ships.find((s) => s.id === targetId && s.isAlive && s.team !== ship.team)
+    : null;
+
+  if (target) {
+    const dist = Math.hypot(target.pos[0] - ship.pos[0], target.pos[1] - ship.pos[1]);
+    ctx.save();
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.4)";
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.moveTo(ship.pos[0], ship.pos[1]);
+    ctx.lineTo(target.pos[0], target.pos[1]);
+    strokeWithoutPitch(ctx, verticalScale);
+
+    // Target Corner Brackets
+    const br = Math.max(shieldEnvelopeRadius(target), 20);
+    const bLen = Math.min(br * 0.4, 10);
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([]);
+    const [tx, ty] = target.pos;
+    counterPitch(ctx, tx, ty, verticalScale);
+
+    ctx.beginPath();
+    ctx.moveTo(tx - br, ty - br + bLen);
+    ctx.lineTo(tx - br, ty - br);
+    ctx.lineTo(tx - br + bLen, ty - br);
+    ctx.moveTo(tx + br - bLen, ty - br);
+    ctx.lineTo(tx + br, ty - br);
+    ctx.lineTo(tx + br, ty - br + bLen);
+    ctx.moveTo(tx - br, ty + br - bLen);
+    ctx.lineTo(tx - br, ty + br);
+    ctx.lineTo(tx - br + bLen, ty + br);
+    ctx.moveTo(tx + br - bLen, ty + br);
+    ctx.lineTo(tx + br, ty + br);
+    ctx.lineTo(tx + br, ty + br - bLen);
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(239, 68, 68, 0.9)";
+    ctx.font = "10px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(`LOCK: ${target.name} (${Math.round(dist)}u)`, tx, ty - br - 5);
+    ctx.restore();
+  }
+
+  // 2. Extrapolated Billiards-Style Trajectory Course Vector
+  if (speed > 3) {
+    const horizon = 2.5;
+    const predX = ship.pos[0] + ship.velocity[0] * horizon;
+    const predY = ship.pos[1] + ship.velocity[1] * horizon;
+
+    ctx.save();
+    ctx.strokeStyle = primaryColor;
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(ship.pos[0], ship.pos[1]);
+    ctx.lineTo(predX, predY);
+    strokeWithoutPitch(ctx, verticalScale);
+
+    // End Waypoint Marker (Circle + Reticle)
+    counterPitch(ctx, predX, predY, verticalScale);
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(predX, predY, 8, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = primaryColor;
+    ctx.beginPath();
+    ctx.arc(predX, predY, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(predX - 12, predY);
+    ctx.lineTo(predX - 8, predY);
+    ctx.moveTo(predX + 8, predY);
+    ctx.lineTo(predX + 12, predY);
+    ctx.moveTo(predX, predY - 12);
+    ctx.lineTo(predX, predY - 8);
+    ctx.moveTo(predX, predY + 8);
+    ctx.lineTo(predX, predY + 12);
+    ctx.stroke();
+
+    ctx.font = "9px monospace";
+    ctx.textAlign = "left";
+    ctx.fillStyle = primaryColor;
+    ctx.fillText(`+${horizon}s`, predX + 14, predY + 3);
+    ctx.restore();
+  }
+
+  // 3. Tactical Intent & State HUD Pill
+  let intent = "COMBAT PATROL";
+  if (ship.hullClass === "strike_craft") {
+    switch (ship.fighterPhase) {
+      case "attack":
+        intent = "STRIKE RUN";
+        break;
+      case "egress":
+        intent = "EGRESS / REPOSITION";
+        break;
+      case "staging":
+        intent = "STAGING FORMATION";
+        break;
+      case "rejoin":
+        intent = "REJOINING SQUAD";
+        break;
+      case "recover":
+        intent = "RECOVERING / RETREAT";
+        break;
+      default:
+        intent = ship.dogfightTargetId ? "DOGFIGHT INTERCEPT" : "WING CRUISE";
+    }
+  } else if (ship.hullClass === "battleship" || ship.hullClass === "cruiser") {
+    if (ship.escapeUntil && ship.escapeUntil > sim.timeElapsed) {
+      intent = "EVADING SPINAL FIRE";
+    } else if (ship.capitalManeuver === "broadside_hold") {
+      intent = "BROADSIDE COMBAT";
+    } else if (ship.capitalManeuver === "bow_acquire") {
+      intent = "BOW PURSUIT";
+    } else if (target) {
+      intent = "ENGAGING CAPITAL";
+    } else {
+      intent = "LINE OF BATTLE";
+    }
+  } else if (ship.hullClass === "corvette") {
+    intent = target ? "SCREEN & FLAK FIRE" : "ESCORT FORMATION";
+  }
+
+  const barsHeight = 3 * Math.max(2.5, 1.5 / zoom) + 2 * Math.max(1, 1 / zoom);
+  const pillY =
+    ship.pos[1] + Math.max(ship.size + 18, ship.size * 1.55 + 5 + (barsHeight + 8) / verticalScale);
+  const pillX = ship.pos[0];
+  const tier = sim.crewVeterancy?.[ship.team] ?? "pilot";
+  const line1 = `SPD: ${Math.round(speed)} u/s • ${tier.toUpperCase()} • ${intent}`;
+  const line2 = target
+    ? `TGT: ${target.name} [${Math.round(Math.hypot(target.pos[0] - ship.pos[0], target.pos[1] - ship.pos[1]))}u]`
+    : null;
+  const sideTarget = ship.navigationTargetId
+    ? sim.ships.find(
+        (candidate) =>
+          candidate.isAlive &&
+          candidate.team !== ship.team &&
+          candidate.id !== ship.navigationTargetId &&
+          candidate.id !== targetId &&
+          ship.turrets.some(
+            (turret) =>
+              turret.currentTargetKind !== "missile" && turret.currentTargetId === candidate.id,
+          ),
+      )
+    : undefined;
+  const sideLine = sideTarget
+    ? `SIDE TGT: ${sideTarget.name} (${Math.round(Math.hypot(sideTarget.pos[0] - ship.pos[0], sideTarget.pos[1] - ship.pos[1]))}u)`
+    : null;
+  const relatedWings = wings.filter((wing) => {
+    if (!wing.members.some((id) => sim.ships.some((member) => member.id === id && member.isAlive)))
+      return false;
+    if (ship.hullClass === "strike_craft") return wing.members.includes(ship.id);
+    if (ship.hullClass === "cruiser" || ship.hullClass === "battleship") {
+      return wing.team === ship.team || wing.targetId === ship.id;
+    }
+    return false;
+  });
+  const wingLines = relatedWings.map((wing) => {
+    const affiliation =
+      ship.hullClass === "strike_craft"
+        ? ""
+        : `${wing.team === ship.team ? "FRIENDLY" : "INCOMING"} G${wing.groupId} • `;
+    return `${affiliation}${echelonLabel(wing)} • ${wing.phase.toUpperCase()}`;
+  });
+  if (ship.hullClass === "carrier") {
+    const repairing = auxiliaries.filter(
+      (craft) => craft.isDocked && craft.hangarTurnaroundUntil !== undefined,
+    ).length;
+    const ready = auxiliaries.filter(
+      (craft) => craft.isDocked && craft.hangarTurnaroundUntil === undefined,
+    ).length;
+    const airborne = auxiliaries.filter((craft) => !craft.isDocked).length;
+    wingLines.push(`HANGAR: ${repairing} in repair • ${ready} ready • ${airborne} airborne`);
+    const fabrication = sim.getCarrierFabrication(ship);
+    wingLines.push(
+      fabrication.currentWings >= fabrication.maxWings
+        ? "FAB: FULL"
+        : `FAB: +2 in ${Math.ceil(fabrication.timerRemaining)}s`,
+    );
+  }
+  if (ship.hullClass === "strike_craft" && wingLines.length === 0)
+    wingLines.push("ECHELON PENDING");
+
+  ctx.save();
+  counterPitch(ctx, pillX, pillY, verticalScale);
+  ctx.font = "10px monospace";
+  const w1 = ctx.measureText(line1).width;
+  const w2 = line2 ? ctx.measureText(line2).width : 0;
+  const boxW =
+    Math.max(
+      w1,
+      w2,
+      sideLine ? ctx.measureText(sideLine).width : 0,
+      ...wingLines.map((line) => ctx.measureText(line).width),
+    ) + 16;
+  const boxH = 18 + (line2 ? 13 : 0) + (sideLine ? 13 : 0) + wingLines.length * 13;
+
+  ctx.fillStyle = "rgba(10, 15, 26, 0.85)";
+  ctx.strokeStyle = primaryColor;
+  ctx.lineWidth = 1;
+
+  ctx.beginPath();
+  if (ctx.roundRect) {
+    ctx.roundRect(pillX - boxW / 2, pillY - 4, boxW, boxH, 4);
+  } else {
+    ctx.rect(pillX - boxW / 2, pillY - 4, boxW, boxH);
+  }
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = primaryColor;
+  ctx.fillText(line1, pillX, pillY + 9);
+  if (line2) {
+    ctx.fillStyle = "rgba(244, 114, 182, 0.9)";
+    ctx.fillText(line2, pillX, pillY + 22);
+  }
+  if (sideLine) {
+    ctx.fillStyle = "#c4b5fd";
+    ctx.fillText(sideLine, pillX, pillY + 22 + (line2 ? 13 : 0));
+  }
+  ctx.fillStyle = "#fbbf24";
+  wingLines.forEach((line, index) => {
+    ctx.fillText(line, pillX, pillY + 22 + (line2 ? 13 : 0) + (sideLine ? 13 : 0) + index * 13);
+  });
+  ctx.restore();
+}

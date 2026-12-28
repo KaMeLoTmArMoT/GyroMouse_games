@@ -1,0 +1,1265 @@
+import type { GroupOrder, ShipState, Vector2 } from "../types/combat";
+import { arenaAnticipation } from "./arenaBoundary";
+import { moveCarrierLaunch } from "./carrierHangar";
+import { type CrewVeterancy, crewDecisionPeriod } from "./crewVeterancy";
+import type { FighterMissionSystem } from "./fighterMissionSystem";
+import { friendlyShieldRecoveryDirection } from "./fighterRecovery";
+import { capitalFinishPriority, damagedTargetPriority, squadFocusPriority } from "./fireControl";
+import {
+  clampLateralVelocity,
+  emergencySkirmishBreakout,
+  mapObstacleAvoidanceVelocity,
+} from "./flightBehaviors";
+import {
+  activeArenaRadius,
+  arenaVelocity,
+  capitalIntent,
+  corvetteWolfpack,
+  debrisAvoidanceVelocity,
+  escortVelocity,
+  fleetReturnVelocity,
+  limitVelocity,
+  missileObstacleCoverVelocity,
+  obstacleFlankingVelocity,
+  rescueRouteRisk,
+  scoutVelocity,
+  separation,
+  spinalEscape,
+  supportVelocity,
+  tenderRescueTarget,
+  withinPursuitTheater,
+} from "./flightControl";
+import type { RangePhase } from "./flightCycles";
+import { hostileFlakThreats, isCombatAlive } from "./flightThreats";
+import { HARMONIC_RANGE } from "./harmonicShieldSystem";
+import { blendMediumSquadVelocity } from "./mediumSquadSystem";
+import {
+  clamp,
+  compareById,
+  normalizeAngle,
+  vecAdd,
+  vecDistance,
+  vecDot,
+  vecNormalize,
+  vecScale,
+  vecSub,
+} from "./math2d";
+import {
+  EW_JAM_RADIUS,
+  EW_JAM_RADIUS_SQ,
+  isJammedByEnemyEw,
+  type NavigationContext,
+  navigationContext,
+  navigationSpatialScale,
+  tacticalDensity,
+  tacticalSupportRadius,
+} from "./navigationContext";
+import { obstacleCourseCorrection } from "./obstacleNavigation";
+import { activeShieldRadius, isCapitalShip, shieldEnvelopeRadius } from "./shieldGeometry";
+import { SHIP_DOCTRINES } from "./shipDoctrines";
+import { CORVETTE_FLAK_THREAT_RADIUS, flakThreatRadius, HULL_PROFILES } from "./shipProfiles";
+import type { ClientCombatSimulation } from "./simulation";
+import type { TeamIntel } from "./teamIntel";
+
+// The denial band keeps three hull radii of clearance; threat awareness keeps six.
+export const FLAK_DENIAL_RADIUS = CORVETTE_FLAK_THREAT_RADIUS - HULL_PROFILES.corvette.size * 3;
+export const FLAK_THREAT_RANGE = CORVETTE_FLAK_THREAT_RADIUS;
+
+export { hostileFlakThreats };
+
+const fighterDecisions = new WeakMap<
+  ShipState,
+  {
+    tick: number;
+    nextAt: number;
+    targetTick?: number;
+    target?: ShipState | null;
+    wingTargetId?: string | null;
+  }
+>();
+
+const obstacleDecisions = new WeakMap<ShipState, { tick: number; correction: number }>();
+
+const NON_FIGHTER_TARGET_STAGGER = 4;
+
+function shipPhaseHash(id: string): number {
+  let seed = 2166136261;
+  for (let i = 0; i < id.length; i++) seed = Math.imul(seed ^ id.charCodeAt(i), 16777619);
+  seed = Math.imul(seed ^ (seed >>> 16), 0x85ebca6b);
+  seed = Math.imul(seed ^ (seed >>> 13), 0xc2b2ae35);
+  return (seed ^ (seed >>> 16)) >>> 0;
+}
+
+/**
+ * After the initial immediate decision, FNV-1a hashes each ship ID and Murmur3
+ * mixing produces a stable phase offset. This deterministically spreads tactical
+ * decisions across the 60 physics frames per second, avoiding synchronized CPU
+ * spikes on frames 0 or 30 while preserving each pilot's decision cadence.
+ */
+export function fighterTacticalTick(
+  ship: ShipState,
+  time: number,
+  ships: ShipState[],
+  tier: CrewVeterancy = "pilot",
+): number {
+  let state = fighterDecisions.get(ship);
+  if (!state) {
+    state = { tick: 0, nextAt: time };
+    fighterDecisions.set(ship, state);
+  }
+  if (time + 1e-9 >= state.nextAt) {
+    let combat = ship.fighterPhase === "attack" || ship.fighterPhase === "intercept";
+    if (!combat) {
+      const enemies = navigationContext(ships)?.teamEnemies.get(ship.team) ?? ships;
+      const thresholdSq = FLAK_THREAT_RANGE * FLAK_THREAT_RANGE;
+      for (const enemy of enemies) {
+        if (!isCombatAlive(enemy) || enemy.team === ship.team) continue;
+        const dx = enemy.pos[0] - ship.pos[0];
+        const dy = enemy.pos[1] - ship.pos[1];
+        if (dx * dx + dy * dy <= thresholdSq) {
+          combat = true;
+          break;
+        }
+      }
+    }
+    const period = crewDecisionPeriod(tier, combat);
+    const offset = shipPhaseHash(ship.id) / 4294967296;
+    state.tick++;
+    state.nextAt = (Math.floor(time / period - offset + 1e-9) + 1 + offset) * period;
+  }
+  return state.tick;
+}
+
+/** Pair-relative clearance remains stable when either hull or haven umbrella changes. */
+function shieldClearanceScale(a: ShipState, b: ShipState): number {
+  const stockRadius = (ship: ShipState) =>
+    shieldEnvelopeRadius({ hullClass: ship.hullClass, size: HULL_PROFILES[ship.hullClass].size });
+  return (shieldEnvelopeRadius(a) + shieldEnvelopeRadius(b)) / (stockRadius(a) + stockRadius(b));
+}
+
+/** Aim beyond the tangent contact, preserving momentum past the shield flank. */
+export function fighterShieldWaypoint(
+  ship: ShipState,
+  capital: ShipState,
+  side: number,
+  attack = false,
+): Vector2 {
+  const clearance = shieldEnvelopeRadius(capital) + shieldEnvelopeRadius(ship);
+  // The haven is already in clearance; maneuvering margins scale with the craft itself.
+  const scale = ship.size / HULL_PROFILES[ship.hullClass].size;
+  const radius = clearance + (attack ? 20 : 95) * scale;
+  const offset = vecSub(ship.pos, capital.pos);
+  const distance = vecDistance([0, 0], offset);
+  const outward =
+    distance > 1e-6
+      ? vecScale(offset, 1 / distance)
+      : ([-Math.cos(ship.heading), -Math.sin(ship.heading)] as Vector2);
+  const normal: Vector2 = [-outward[1] * side, outward[0] * side];
+  if (distance <= radius)
+    return vecAdd(
+      capital.pos,
+      vecAdd(vecScale(outward, radius + 60 * scale), vecScale(normal, 300 * scale)),
+    );
+  const contact = vecAdd(
+    capital.pos,
+    vecAdd(
+      vecScale(outward, (radius * radius) / distance),
+      vecScale(normal, radius * Math.sqrt(1 - (radius / distance) ** 2)),
+    ),
+  );
+  return vecAdd(
+    contact,
+    vecScale(vecNormalize(vecSub(contact, ship.pos)), Math.max(240 * scale, radius * 1.15)),
+  );
+}
+
+export function findNavigationTarget(
+  ship: ShipState,
+  order: GroupOrder,
+  aliveShips: ShipState[],
+  previousTargetId?: string,
+  wingTargetId?: string | null,
+  navContext?: NavigationContext,
+  teamIntel?: TeamIntel,
+): ShipState | null {
+  if (ship.hullClass === "strike_craft") {
+    const decision = fighterDecisions.get(ship);
+    if (
+      decision &&
+      decision.targetTick === decision.tick &&
+      decision.wingTargetId === wingTargetId &&
+      decision.target &&
+      decision.target.team !== ship.team &&
+      isCombatAlive(decision.target) &&
+      (!teamIntel || teamIntel.isKnown(ship.team, decision.target))
+    ) {
+      const ctx = navContext ?? navigationContext(aliveShips);
+      if (
+        (ctx
+          ? ctx.byId.get(decision.target.id) === decision.target
+          : aliveShips.includes(decision.target)) &&
+        withinPursuitTheater(ship, decision.target, aliveShips)
+      )
+        return decision.target;
+    }
+    const target = selectNavigationTarget(
+      ship,
+      order,
+      aliveShips,
+      previousTargetId,
+      wingTargetId,
+      navContext,
+      teamIntel,
+    );
+    if (decision) {
+      decision.target = target;
+      decision.targetTick = decision.tick;
+      decision.wingTargetId = wingTargetId;
+    }
+    return target;
+  }
+  const context = navContext ?? navigationContext(aliveShips);
+  const squadMember = context?.mediumSquads.get(ship);
+  if (squadMember && squadMember.slotIndex > 0) {
+    const leader = squadMember.leader;
+    if (
+      isCombatAlive(leader) &&
+      context?.byId.get(leader.id) === leader &&
+      leader.navigationTargetId
+    ) {
+      const leaderTarget = context.byId.get(leader.navigationTargetId);
+      if (
+        leaderTarget &&
+        isCombatAlive(leaderTarget) &&
+        (leaderTarget.team === ship.team || !teamIntel || teamIntel.isKnown(ship.team, leaderTarget)) &&
+        withinPursuitTheater(ship, leaderTarget, aliveShips)
+      ) {
+        return leaderTarget;
+      }
+    }
+  }
+  if (context?.persistentCache) {
+    const cached = context.cache.nonFighterTargets.get(ship);
+    const refreshTick =
+      cached &&
+      cached.tick !== context.tick &&
+      (context.tick + shipPhaseHash(ship.id)) % NON_FIGHTER_TARGET_STAGGER === 0;
+    if (
+      cached &&
+      !refreshTick &&
+      context.tick - cached.tick < NON_FIGHTER_TARGET_STAGGER &&
+      cached.fleetSignature === context.fleetSignature &&
+      cached.orderPriority === order.priority &&
+      cached.orderStance === order.stance &&
+      (cached.target === null ||
+        (context.byId.get(cached.target.id) === cached.target &&
+          isCombatAlive(cached.target) &&
+          (!teamIntel || teamIntel.isKnown(ship.team, cached.target)) &&
+          withinPursuitTheater(ship, cached.target, aliveShips)))
+    ) {
+      return cached.target;
+    }
+    const target = selectNavigationTarget(
+      ship,
+      order,
+      aliveShips,
+      previousTargetId,
+      wingTargetId,
+      context,
+      teamIntel,
+    );
+    context.cache.nonFighterTargets.set(ship, {
+      tick: context.tick,
+      fleetSignature: context.fleetSignature,
+      orderPriority: order.priority,
+      orderStance: order.stance,
+      target,
+    });
+    return target;
+  }
+  return selectNavigationTarget(
+    ship,
+    order,
+    aliveShips,
+    previousTargetId,
+    wingTargetId,
+    navContext,
+    teamIntel,
+  );
+}
+
+const candidatesScratch: ShipState[] = [];
+const coarseClusterScratch: Vector2 = [0, 0];
+const laneClusterScratch: Vector2 = [0, 0];
+
+function selectNavigationTarget(
+  ship: ShipState,
+  order: GroupOrder,
+  aliveShips: ShipState[],
+  previousTargetId?: string,
+  wingTargetId?: string | null,
+  navContext?: NavigationContext,
+  teamIntel?: TeamIntel,
+): ShipState | null {
+  const fighter = ship.hullClass === "strike_craft";
+  const context = navContext ?? navigationContext(aliveShips);
+  const enemies = context?.teamEnemies.get(ship.team) ?? aliveShips;
+  // Only corvette pursuit needs allied defense anchors; other hulls only inspect enemies.
+  const pursuitShips = ship.hullClass === "corvette" ? aliveShips : enemies;
+  const combatCapital =
+    ship.hullClass === "dreadnought" ||
+    ship.hullClass === "battleship" ||
+    ship.hullClass === "cruiser";
+  const spatialScale = navigationSpatialScale(ship);
+  let range = 360 * spatialScale;
+  let mainGun: ShipState["turrets"][number] | undefined;
+  for (const turret of ship.turrets) {
+    range = Math.max(range, turret.weapon.range);
+    if (!mainGun && (turret.isSpinalGimbal || turret.weapon.weaponType === "missile"))
+      mainGun = turret;
+  }
+  const rangeSquared = range * range;
+  let hasNonFighterEnemy = false;
+  if (!fighter && ship.hullClass !== "corvette") {
+    if (context && !teamIntel) {
+      hasNonFighterEnemy = context.hasNonFighterEnemy(ship.team);
+    } else {
+      for (const enemy of enemies) {
+        if (
+          enemy.team !== ship.team &&
+          isCombatAlive(enemy) &&
+          enemy.hullClass !== "strike_craft" &&
+          (!teamIntel || teamIntel.isKnown(ship.team, enemy))
+        ) {
+          hasNonFighterEnemy = true;
+          break;
+        }
+      }
+    }
+  }
+  // Global preferences must be known before scoring; this metadata pass retains no candidates.
+  const candidates = candidatesScratch;
+  candidates.length = 0;
+  let hasSafeTarget = false;
+  let hasCapital = false;
+  let hasCraft = false;
+  let hasCloseCapitalThreat = false;
+  if (
+    fighter &&
+    enemies.length > 48 &&
+    context &&
+    context.separationGrid.ships === aliveShips &&
+    (!context.hasNonFighterEnemy(ship.team) || order.priority === "strike_craft")
+  ) {
+    const grid = context.separationGrid;
+    grid.query(ship, 768);
+    for (
+      let index = grid.nextIndex(0);
+      index < aliveShips.length;
+      index = grid.nextIndex(index + 1)
+    ) {
+      const enemy = aliveShips[index];
+      if (enemy.team === ship.team) continue;
+      if (teamIntel && !teamIntel.isKnown(ship.team, enemy)) continue;
+      if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
+      const safe = safeNavigationTarget(enemy, aliveShips, context);
+      if (safe && !hasSafeTarget) {
+        hasSafeTarget = true;
+        hasCapital = false;
+        hasCraft = false;
+        hasCloseCapitalThreat = false;
+        candidates.length = 0;
+      }
+      if (hasSafeTarget && !safe) continue;
+      candidates.push(enemy);
+      hasCapital ||= isCapitalShip(enemy);
+      hasCraft ||= enemy.hullClass === "strike_craft" || enemy.hullClass === "corvette";
+      if (candidates.length >= 32) break;
+    }
+  }
+  if (candidates.length === 0) {
+    for (let i = 0; i < enemies.length; i++) {
+      const enemy = enemies[i];
+      if (teamIntel && enemy.team !== ship.team && !teamIntel.isKnown(ship.team, enemy)) continue;
+      if (!navigationCandidate(ship, enemy, pursuitShips, hasNonFighterEnemy)) continue;
+      const safe = !fighter || safeNavigationTarget(enemy, aliveShips, context);
+      if (safe && !hasSafeTarget) {
+        hasSafeTarget = true;
+        hasCapital = false;
+        hasCraft = false;
+        hasCloseCapitalThreat = false;
+        candidates.length = 0;
+      }
+      if (hasSafeTarget && !safe) continue;
+      candidates.push(enemy);
+      hasCapital ||= isCapitalShip(enemy);
+      hasCraft ||= enemy.hullClass === "strike_craft" || enemy.hullClass === "corvette";
+      hasCloseCapitalThreat ||=
+        combatCapital &&
+        closeNavigationThreat(enemy, rangeSquared, navigationDistanceSquared(ship, enemy));
+    }
+  }
+  const previousId = previousTargetId ?? ship.maneuverTargetId;
+  const capitalPriority =
+    ship.hullClass === "carrier" ||
+    ship.hullClass === "battleship" ||
+    ship.hullClass === "dreadnought" ||
+    ship.hullClass === "missile_frigate" ||
+    ship.hullClass === "cruiser" ||
+    order.priority === "capitals";
+  const preferCapital =
+    hasCapital && (capitalPriority || (fighter && order.priority !== "strike_craft"));
+  const preferCraft = !capitalPriority && order.priority === "strike_craft" && hasCraft;
+  const pack = ship.hullClass === "corvette" ? corvetteWolfpack(ship, aliveShips) : undefined;
+  const coordinated =
+    ship.hullClass === "corvette" ||
+    ship.hullClass === "missile_frigate" ||
+    ship.hullClass === "cruiser";
+  const hunter = pack?.[0] ?? ship;
+  const localEngagementRadius = Math.min(1000 * spatialScale, Math.max(600 * spatialScale, range));
+  const packEngagementRadius = tacticalSupportRadius(hunter) * 1.5;
+  const localEngagementRadiusSquared = localEngagementRadius ** 2;
+  const packEngagementRadiusSquared = packEngagementRadius ** 2;
+  let localBest: ShipState | null = null;
+  let localRank = Infinity;
+  let localDistanceSquared = Infinity;
+  let localPrevious: ShipState | null = null;
+  let localPreviousRank = Infinity;
+  let localPreviousDistSq = Infinity;
+  let wingTarget: ShipState | null = null;
+  let firedTarget: ShipState | null = null;
+  let best: ShipState | null = null;
+  let bestScore = -Infinity;
+  let previous: ShipState | null = null;
+  let previousScore = -Infinity;
+  let previousDistanceSquared = Infinity;
+  const flagship =
+    order.priority === "screen_and_defend" && ship.flagshipId
+      ? (context?.byId.get(ship.flagshipId) ?? aliveShips.find((s) => s.id === ship.flagshipId))
+      : undefined;
+  const anchor = flagship?.isAlive ? flagship : ship;
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const enemy = candidates[ci];
+    if (!pack) {
+      if (fighter && enemy.id === wingTargetId && !wingTarget) wingTarget = enemy;
+      if (preferCraft && enemy.hullClass !== "strike_craft" && enemy.hullClass !== "corvette")
+        continue;
+      if (preferCapital && !isCapitalShip(enemy)) {
+        if (!coordinated) continue;
+        if (navigationDistanceSquared(hunter, enemy) > localEngagementRadiusSquared) continue;
+        if (enemy.id !== previousId) {
+          const iso = context
+            ? (context.isolated.get(enemy) ??
+              (tacticalDensity(enemy, aliveShips).get(enemy.team) ?? 1) <= 2)
+            : (tacticalDensity(enemy, aliveShips).get(enemy.team) ?? 1) <= 2;
+          if (!iso) continue;
+        }
+      }
+    }
+    let assignments =
+      context?.count(context.navigationAssignments, ship, enemy.id, ship.navigationTargetId) ?? 0;
+    if (!context)
+      for (const peer of aliveShips) {
+        if (
+          peer.id !== ship.id &&
+          isCombatAlive(peer) &&
+          peer.team === ship.team &&
+          peer.groupId === ship.groupId &&
+          peer.navigationTargetId === enemy.id
+        )
+          assignments++;
+      }
+    const density = coordinated ? tacticalDensity(enemy, aliveShips) : undefined;
+    const defenders = density?.get(enemy.team) ?? 1;
+    const isolated = coordinated && (context?.isolated.get(enemy) ?? defenders <= 2);
+    const hunterDistanceSquared = navigationDistanceSquared(hunter, enemy);
+    const local = hunterDistanceSquared <= localEngagementRadiusSquared;
+    const forceWeight =
+      coordinated && local ? clamp((density?.get(ship.team) ?? 0) / defenders - 1, -1, 1) * 1.5 : 0;
+    const isolationWeight = isolated && local ? 3 : 0;
+    if (pack) {
+      const distanceSquared = hunterDistanceSquared;
+      if (
+        distanceSquared <= packEngagementRadiusSquared &&
+        withinPursuitTheater(hunter, enemy, aliveShips)
+      ) {
+        let baseRank = Infinity;
+        if (enemy.hullClass === "corvette") baseRank = 0;
+        else if (pack.length >= 2 && enemy.hullClass === "strike_craft" && isolated) baseRank = 1;
+        else if (enemy.hullClass !== "strike_craft") baseRank = 2;
+        if (teamIntel && !teamIntel.isSpotted(ship.team, enemy)) baseRank += 4;
+        baseRank -= isolationWeight + forceWeight;
+        const rank = baseRank + Math.max(0, assignments - 3) * 4;
+        if (baseRank < Infinity && enemy.id === previousId) {
+          localPrevious = enemy;
+          localPreviousRank = baseRank;
+          localPreviousDistSq = distanceSquared;
+        }
+        if (
+          rank < Infinity &&
+          (rank < localRank ||
+            (rank === localRank &&
+              (distanceSquared < localDistanceSquared ||
+                (distanceSquared === localDistanceSquared &&
+                  localBest &&
+                  compareById(enemy, localBest) < 0))))
+        ) {
+          localBest = enemy;
+          localRank = rank;
+          localDistanceSquared = distanceSquared;
+        }
+      }
+    }
+    if (fighter && enemy.id === wingTargetId && !wingTarget) wingTarget = enemy;
+    if (
+      preferCapital &&
+      !isCapitalShip(enemy) &&
+      !(coordinated && local && (isolated || enemy.id === previousId))
+    )
+      continue;
+    if (preferCraft && enemy.hullClass !== "strike_craft" && enemy.hullClass !== "corvette")
+      continue;
+    const weaponDistanceSquared =
+      hunter === ship ? hunterDistanceSquared : navigationDistanceSquared(ship, enemy);
+    const weaponDistance = Math.sqrt(weaponDistanceSquared);
+    const distance =
+      anchor === ship ? weaponDistance : Math.sqrt(navigationDistanceSquared(anchor, enemy));
+    const beyondRange = Math.max(0, weaponDistance / range - 1.15);
+    const distancePenalty = combatCapital
+      ? beyondRange * 6 + (hasCloseCapitalThreat && beyondRange > 0 ? 8 : 0)
+      : 0;
+    const nearby = clamp(2 - distance / range, 0, 1);
+    const finishPriority = capitalFinishPriority(ship, enemy, aliveShips);
+    const focusPriority =
+      isolationWeight > 0 && assignments < 4 ? assignments * 0.6 : squadFocusPriority(assignments);
+    let ewUmbrellaBonus = 0;
+    if (fighter && context && context.ewCount > 0 && (ship.team === 0 || ship.team === 1)) {
+      const alliedEw = context.ewByTeam[ship.team];
+      for (let ei = 0; ei < alliedEw.length; ei++) {
+        const ew = alliedEw[ei];
+        const edx = enemy.pos[0] - ew.pos[0];
+        const edy = enemy.pos[1] - ew.pos[1];
+        const eDistSq = edx * edx + edy * edy;
+        if (eDistSq <= EW_JAM_RADIUS_SQ) {
+          ewUmbrellaBonus = 0.75;
+          break;
+        }
+        if (eDistSq < 850 * 850) {
+          const bonus =
+            0.75 * (1 - (Math.sqrt(eDistSq) - EW_JAM_RADIUS) / (850 - EW_JAM_RADIUS));
+          if (bonus > ewUmbrellaBonus) ewUmbrellaBonus = bonus;
+        }
+      }
+    }
+    const score =
+      (-distance / range) * 2 +
+      nearby * damagedTargetPriority(enemy) +
+      finishPriority +
+      isolationWeight +
+      forceWeight +
+      ewUmbrellaBonus +
+      // Saturated focus squads must not send a capital through the hostile front line.
+      (finishPriority > 0
+        ? 0
+        : hasCloseCapitalThreat && closeNavigationThreat(enemy, rangeSquared, weaponDistanceSquared)
+          ? Math.max(-2, focusPriority) + 2
+          : focusPriority) +
+      (enemy.id === previousId ? 0.45 : 0) +
+      (teamIntel && !teamIntel.isSpotted(ship.team, enemy) ? -3 : 0) +
+      (ship.hullClass === "scout" && enemy.hullClass === "ew_frigate" ? -6 : 0) -
+      distancePenalty;
+    if (!best || score > bestScore) {
+      best = enemy;
+      bestScore = score;
+    }
+    if (!previous && enemy.id === previousId) {
+      previous = enemy;
+      previousScore = score;
+      previousDistanceSquared = weaponDistanceSquared;
+    }
+    if (
+      capitalPriority &&
+      !firedTarget &&
+      enemy.id === mainGun?.currentTargetId &&
+      mainGun.sideTargetId !== enemy.id &&
+      (!combatCapital || enemy.id === previousId) &&
+      (!hasCloseCapitalThreat || weaponDistanceSquared <= rangeSquared) &&
+      mainGun.lastFiredTime !== undefined &&
+      mainGun.lastFiredTime !==
+        (ship.hullClass === "missile_frigate"
+          ? ship.skirmishCycle?.lastSalvoShot
+          : (ship.broadsideCycle?.lastShot ?? ship.lastManeuverShot))
+    )
+      firedTarget = enemy;
+  }
+  if (localBest) {
+    if (
+      localPrevious &&
+      localPrevious !== localBest &&
+      (!teamIntel ||
+        teamIntel.isSpotted(ship.team, localPrevious) ||
+        !teamIntel.isSpotted(ship.team, localBest)) &&
+      localRank >= localPreviousRank - 3.5 &&
+      (localRank > localPreviousRank || localDistanceSquared >= localPreviousDistSq * 0.85)
+    ) {
+      return localPrevious;
+    }
+    return localBest;
+  }
+  if (wingTarget) return wingTarget;
+  if (firedTarget) return firedTarget;
+  if (
+    previous &&
+    (!teamIntel ||
+      teamIntel.isSpotted(ship.team, previous) ||
+      !best ||
+      !teamIntel.isSpotted(ship.team, best)) &&
+    !(combatCapital && hasCloseCapitalThreat && previousDistanceSquared > (range * 1.15) ** 2) &&
+    bestScore <= previousScore + 0.5 * Math.max(Math.abs(previousScore), 1)
+  )
+    return previous;
+  return best;
+}
+
+function navigationDistanceSquared(a: ShipState, b: ShipState): number {
+  const dx = a.pos[0] - b.pos[0];
+  const dy = a.pos[1] - b.pos[1];
+  return dx * dx + dy * dy;
+}
+
+function navigationCandidate(
+  ship: ShipState,
+  enemy: ShipState,
+  ships: ShipState[],
+  hasNonFighterEnemy: boolean,
+): boolean {
+  return (
+    isCombatAlive(enemy) &&
+    enemy.team !== ship.team &&
+    withinPursuitTheater(ship, enemy, ships, hasNonFighterEnemy)
+  );
+}
+
+function closeNavigationThreat(
+  enemy: ShipState,
+  rangeSquared: number,
+  distanceSquared: number,
+): boolean {
+  return (
+    (enemy.hullClass === "dreadnought" ||
+      enemy.hullClass === "battleship" ||
+      enemy.hullClass === "cruiser") &&
+    distanceSquared <= rangeSquared
+  );
+}
+
+function safeNavigationTarget(
+  enemy: ShipState,
+  ships: ShipState[],
+  context: NavigationContext | undefined,
+): boolean {
+  if (context) return context.safe.get(enemy) ?? true;
+  let threats = 0;
+  for (const flak of ships) {
+    if (
+      isCombatAlive(flak) &&
+      flak.team === enemy.team &&
+      flak.hullClass === "corvette" &&
+      flakThreatRadius(flak) > 0 &&
+      navigationDistanceSquared(flak, enemy) <= flakThreatRadius(flak) ** 2 &&
+      ++threats >= 2
+    )
+      return false;
+  }
+  return true;
+}
+
+export function updateShipNavigation(
+  ship: ShipState,
+  target: ShipState | null,
+  aliveShips: ShipState[],
+  dt: number,
+  context: Pick<
+    ClientCombatSimulation,
+    "shieldHaven" | "orders" | "timeElapsed" | "projectiles" | "ships"
+  > &
+    Partial<Pick<ClientCombatSimulation, "mapObstacles" | "intelEnabled" | "teamIntel" | "tickCount">>,
+  fighterCycle: FighterMissionSystem["updateCycle"],
+  navContext?: NavigationContext,
+): void {
+  if (moveCarrierLaunch(ship, aliveShips, dt, context.timeElapsed)) return;
+  const brokePursuit = target !== null && !withinPursuitTheater(ship, target, aliveShips);
+  if (brokePursuit) {
+    target = null;
+    ship.navigationTargetId = undefined;
+    ship.maneuverTargetId = undefined;
+    ship.dogfightTargetId = undefined;
+  }
+  if (context.shieldHaven.moveGuest(ship, aliveShips, dt, context.mapObstacles)) return;
+  let targetHeading = ship.heading;
+  let desiredSpeed = 0;
+  let thrusterVelocity: Vector2 | null = null;
+  let rangePhase: RangePhase | undefined;
+  let evadingOrdnance = false;
+  let maintainingStandoff = false;
+  let emergencyBreakout = false;
+  let thrustMultiplier = 1;
+  const safeRadius = activeArenaRadius(context.timeElapsed);
+  if (ship.hullClass === "tender") {
+    const rescueTarget = tenderRescueTarget(ship, aliveShips);
+    if (
+      rescueTarget &&
+      vecDistance(ship.pos, rescueTarget.pos) > HARMONIC_RANGE * 0.9 &&
+      ship.hullCurrent / Math.max(1, ship.hullMax) >= 0.35
+    )
+      thrustMultiplier = 1.35;
+    thrusterVelocity = limitVelocity(
+      vecAdd(
+        supportVelocity(ship, aliveShips, rescueTarget, safeRadius),
+        separation(ship, aliveShips),
+      ),
+      ship.maxSpeed * thrustMultiplier,
+    );
+    targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+  } else if (ship.hullClass === "ew_frigate") {
+    thrusterVelocity = limitVelocity(
+      vecAdd(supportVelocity(ship, aliveShips, undefined, safeRadius), separation(ship, aliveShips)),
+      ship.maxSpeed,
+    );
+    targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+  } else if (ship.hullClass === "scout") {
+    let clusterPos: Vector2 | undefined;
+    if (
+      !target &&
+      context.intelEnabled &&
+      context.teamIntel &&
+      context.teamIntel.getCoarseClusterPos(
+        ship.team,
+        context.tickCount ?? 0,
+        aliveShips,
+        coarseClusterScratch,
+      )
+    ) {
+      laneClusterScratch[0] = coarseClusterScratch[0];
+      laneClusterScratch[1] = ship.pos[1] * 0.75 + coarseClusterScratch[1] * 0.25;
+      clusterPos = laneClusterScratch;
+    }
+    const scoutVel = scoutVelocity(
+      ship,
+      target ?? undefined,
+      aliveShips,
+      activeArenaRadius(context.timeElapsed),
+      clusterPos,
+    );
+    const avoid = vecAdd(
+      separation(ship, aliveShips),
+      spinalEscape(ship, aliveShips, context.projectiles, context.timeElapsed),
+    );
+    thrusterVelocity = limitVelocity(vecAdd(scoutVel, avoid), ship.maxSpeed);
+    targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+  } else if (ship.hullClass === "corvette") {
+    let orbit = escortVelocity(ship, target, aliveShips);
+    if (
+      !target &&
+      orbit[0] === 0 &&
+      orbit[1] === 0 &&
+      context.intelEnabled &&
+      context.teamIntel &&
+      context.teamIntel.getCoarseClusterPos(
+        ship.team,
+        context.tickCount ?? 0,
+        aliveShips,
+        coarseClusterScratch,
+      )
+    ) {
+      const toCluster = vecSub(coarseClusterScratch, ship.pos);
+      const clusterDist = Math.hypot(toCluster[0], toCluster[1]);
+      if (clusterDist > 1e-6) {
+        orbit = [
+          (toCluster[0] / clusterDist) * ship.maxSpeed,
+          (toCluster[1] / clusterDist) * ship.maxSpeed,
+        ];
+      }
+    }
+    const sep = separation(ship, aliveShips);
+    const squadCtx = navContext ?? navigationContext(aliveShips);
+    orbit = blendMediumSquadVelocity(ship, orbit, sep, squadCtx?.mediumSquads, squadCtx?.byId);
+    const sepMag = Math.hypot(sep[0], sep[1]);
+    if (sepMag > 1e-6) {
+      const sx = sep[0] / sepMag;
+      const sy = sep[1] / sepMag;
+      const intoSep = orbit[0] * sx + orbit[1] * sy;
+      if (intoSep < 0) {
+        const damp = clamp(sepMag / (ship.maxSpeed * 0.75), 0, 1);
+        orbit = [orbit[0] - sx * intoSep * damp, orbit[1] - sy * intoSep * damp];
+      }
+    }
+    const avoid = vecAdd(
+      sep,
+      spinalEscape(ship, aliveShips, context.projectiles, context.timeElapsed),
+    );
+    thrusterVelocity = limitVelocity(vecAdd(orbit, avoid), ship.maxSpeed);
+    targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+  } else if (target && ship.hullClass === "strike_craft") {
+    const maneuver = fighterCycle(ship, target, dt, aliveShips, navContext);
+    targetHeading = maneuver.heading;
+    desiredSpeed = maneuver.speed;
+    const aimTarget =
+      ship.fighterPhase === "intercept" && ship.dogfightTargetId
+        ? (navContext?.byId.get(ship.dogfightTargetId) ?? target)
+        : target;
+    if (
+      (ship.fighterPhase === "attack" || ship.fighterPhase === "intercept") &&
+      ship.turrets.some(
+        (turret) =>
+          turret.cooldownTimer <= 0 &&
+          vecDistance(ship.pos, aimTarget.pos) <=
+            turret.weapon.range + ship.maxSpeed * (120 / HULL_PROFILES.strike_craft.speed),
+      )
+    ) {
+      // Slew the nose gun independently of the tangential strafe thrust.
+      thrusterVelocity = [
+        Math.cos(maneuver.heading) * desiredSpeed,
+        Math.sin(maneuver.heading) * desiredSpeed,
+      ];
+      const aim = vecSub(aimTarget.pos, ship.pos);
+      targetHeading = Math.atan2(aim[1], aim[0]);
+    }
+  } else if (target) {
+    const order = context.orders.get(ship.groupId) ?? {
+      groupId: ship.groupId,
+      priority: "nearest",
+      stance: "optimal_range",
+    };
+    const intent = capitalIntent(
+      ship,
+      target,
+      aliveShips,
+      order,
+      context.timeElapsed,
+      context.projectiles,
+    );
+    targetHeading = intent.heading;
+    thrusterVelocity = intent.velocity;
+    if (ship.hullClass === "missile_frigate" && thrusterVelocity) {
+      const squadCtx = navContext ?? navigationContext(aliveShips);
+      const sep = separation(ship, aliveShips);
+      const blended = blendMediumSquadVelocity(
+        ship,
+        thrusterVelocity,
+        sep,
+        squadCtx?.mediumSquads,
+        squadCtx?.byId,
+      );
+      if (blended !== thrusterVelocity) {
+        thrusterVelocity = limitVelocity(blended, ship.maxSpeed);
+        targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+      }
+    }
+    rangePhase = intent.rangePhase;
+    evadingOrdnance = intent.evadingOrdnance ?? false;
+    // Translational escape must not be clipped by the focused target's bow-ingress envelope.
+    maintainingStandoff = ship.hullClass === "carrier";
+    if (!maintainingStandoff) {
+      let shipMaxRange09 = -Infinity;
+      for (const turret of ship.turrets)
+        shipMaxRange09 = Math.max(shipMaxRange09, turret.weapon.range * 0.9);
+      const damaged = ship.shieldCurrent <= 0 || ship.hullCurrent / Math.max(1, ship.hullMax) < 0.4;
+      const enemies = navigationContext(aliveShips)?.teamEnemies.get(ship.team) ?? aliveShips;
+      for (const enemy of enemies) {
+        if (!enemy.isAlive || enemy.team === ship.team || enemy.hullClass === "strike_craft")
+          continue;
+        if (!damaged && !isCapitalShip(enemy)) continue;
+        const longRange = ship.hullClass === "battleship" && enemy.hullClass === "dreadnought";
+        const standoff = 500 * shieldClearanceScale(ship, enemy);
+        const distance = damaged || longRange ? Math.max(standoff, shipMaxRange09) : standoff;
+        const dx = enemy.pos[0] - ship.pos[0];
+        const dy = enemy.pos[1] - ship.pos[1];
+        if (
+          dx * dx + dy * dy < distance * distance &&
+          intent.velocity[0] * dx + intent.velocity[1] * dy < 0
+        ) {
+          maintainingStandoff = true;
+          break;
+        }
+      }
+    }
+  } else if (
+    !brokePursuit &&
+    context.intelEnabled &&
+    context.teamIntel &&
+    context.teamIntel.getCoarseClusterPos(
+      ship.team,
+      context.tickCount ?? 0,
+      aliveShips,
+      coarseClusterScratch,
+    )
+  ) {
+    laneClusterScratch[0] = coarseClusterScratch[0];
+    laneClusterScratch[1] = ship.pos[1] * 0.75 + coarseClusterScratch[1] * 0.25;
+    const toCluster = vecSub(laneClusterScratch, ship.pos);
+    const clusterDist = Math.hypot(toCluster[0], toCluster[1]);
+    if (clusterDist > 1e-6) {
+      const moveDir: Vector2 = [toCluster[0] / clusterDist, toCluster[1] / clusterDist];
+      thrusterVelocity = limitVelocity(
+        vecAdd(vecScale(moveDir, ship.maxSpeed), separation(ship, aliveShips)),
+        ship.maxSpeed,
+      );
+      targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+    }
+  } else if (
+    brokePursuit ||
+    (navigationContext(aliveShips)?.teamEnemies.get(ship.team) ?? aliveShips).some(
+      (enemy) =>
+        enemy.team !== ship.team &&
+        enemy.isAlive &&
+        !enemy.isDocked &&
+        enemy.hullClass === "strike_craft",
+    )
+  ) {
+    thrusterVelocity = fleetReturnVelocity(ship, aliveShips);
+    targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+  }
+  if (
+    ship.hullClass !== "tender" &&
+    ship.hullClass !== "strike_craft" &&
+    ship.shieldCurrent <= 0 &&
+    ship.hullCurrent / Math.max(1, ship.hullMax) < 0.4 &&
+    !evadingOrdnance
+  ) {
+    let tender: ShipState | undefined;
+    let bestScore = -Infinity;
+    for (const peer of navigationContext(aliveShips)?.hulls.get("tender") ?? aliveShips) {
+      if (!isCombatAlive(peer) || peer.team !== ship.team || peer.hullClass !== "tender")
+        continue;
+      const risk = rescueRouteRisk(ship, peer, aliveShips);
+      if (risk >= 1.5) continue;
+      const dx = ship.pos[0] - peer.pos[0];
+      const dy = ship.pos[1] - peer.pos[1];
+      const score = 1 / (1 + Math.sqrt(dx * dx + dy * dy) / (HARMONIC_RANGE * 2.4)) - risk;
+      if (score > bestScore || (score === bestScore && tender && peer.id < tender.id)) {
+        tender = peer;
+        bestScore = score;
+      }
+    }
+    if (tender) {
+      const dx = tender.pos[0] - ship.pos[0];
+      const dy = tender.pos[1] - ship.pos[1];
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      const towardX = distance < 1e-6 ? 0 : dx / distance;
+      const towardY = distance < 1e-6 ? 0 : dy / distance;
+      const rendezvousSpeed = clamp(
+        (distance - HARMONIC_RANGE * 0.8) * 0.6,
+        0,
+        ship.maxSpeed * 0.6,
+      );
+      const rendezvousX = tender.velocity[0] + towardX * rendezvousSpeed;
+      const rendezvousY = tender.velocity[1] + towardY * rendezvousSpeed;
+      const velocity = thrusterVelocity ?? ship.velocity;
+      thrusterVelocity = limitVelocity(
+        [velocity[0] * 0.3 + rendezvousX * 0.7, velocity[1] * 0.3 + rendezvousY * 0.7],
+        ship.maxSpeed,
+      );
+      // Do not let a breakoff thrust carry the wounded hull out of beam range.
+      const outward =
+        (thrusterVelocity[0] - tender.velocity[0]) * towardX +
+        (thrusterVelocity[1] - tender.velocity[1]) * towardY;
+      if (outward < 0)
+        thrusterVelocity = [
+          thrusterVelocity[0] - towardX * outward,
+          thrusterVelocity[1] - towardY * outward,
+        ];
+      targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+      rangePhase = undefined;
+    }
+  }
+  if (SHIP_DOCTRINES[ship.hullClass].flight.kind === "skirmish") {
+    const breakout = emergencySkirmishBreakout(ship, aliveShips, safeRadius);
+    if (breakout) {
+      emergencyBreakout = true;
+      targetHeading = breakout.heading;
+      thrusterVelocity = breakout.velocity;
+      rangePhase = undefined;
+    }
+  }
+  let intendedVelocity: Vector2 = thrusterVelocity ?? [
+    Math.cos(targetHeading) * desiredSpeed,
+    Math.sin(targetHeading) * desiredSpeed,
+  ];
+  if (ship.hullClass === "strike_craft" && ship.fighterPhase === "egress") {
+    const speed = vecDistance([0, 0], intendedVelocity);
+    const route = friendlyShieldRecoveryDirection(
+      ship,
+      vecAdd(
+        ship.pos,
+        vecScale(
+          vecNormalize(intendedVelocity),
+          ship.maxSpeed * (900 / HULL_PROFILES.strike_craft.speed),
+        ),
+      ),
+      aliveShips,
+      vecNormalize(intendedVelocity),
+      navContext,
+    );
+    thrusterVelocity = vecScale(route, speed);
+    intendedVelocity = thrusterVelocity;
+    targetHeading = Math.atan2(route[1], route[0]);
+  }
+  const distFromCenter = Math.hypot(ship.pos[0], ship.pos[1]);
+  const returningToArena = distFromCenter > safeRadius;
+  const cover =
+    target &&
+    !emergencyBreakout &&
+    !evadingOrdnance &&
+    !returningToArena &&
+    !(ship.shieldCurrent <= 0 && ship.hullCurrent / Math.max(1, ship.hullMax) < 0.4)
+      ? missileObstacleCoverVelocity(
+          ship,
+          target,
+          aliveShips,
+          intendedVelocity,
+          context.mapObstacles,
+        )
+      : null;
+  if (cover) {
+    intendedVelocity = cover;
+    thrusterVelocity = cover;
+    // Preserve salvo aiming; cover changes translation rather than the weapon-facing intent.
+    maintainingStandoff = true;
+  }
+  const flank =
+    target &&
+    ship.hullClass !== "scout" &&
+    !evadingOrdnance &&
+    !returningToArena &&
+    !(ship.shieldCurrent <= 0 && ship.hullCurrent / Math.max(1, ship.hullMax) < 0.4)
+      ? obstacleFlankingVelocity(ship, target, context.mapObstacles)
+      : null;
+  if (flank) {
+    intendedVelocity = flank;
+    thrusterVelocity = flank;
+    targetHeading = Math.atan2(flank[1], flank[0]);
+  }
+  const boundaryVelocity = arenaVelocity(ship, intendedVelocity, aliveShips, safeRadius);
+  const edgeAnticipation = arenaAnticipation(distFromCenter, safeRadius);
+  const boundaryPullingInward =
+    returningToArena ||
+    ((edgeAnticipation > 0.65 || distFromCenter > safeRadius * 0.85) &&
+      vecDot(boundaryVelocity, ship.pos) < 0);
+  if (boundaryVelocity !== intendedVelocity) {
+    intendedVelocity = boundaryVelocity;
+    thrusterVelocity = boundaryVelocity;
+    if (boundaryPullingInward) {
+      targetHeading = Math.atan2(boundaryVelocity[1], boundaryVelocity[0]);
+    }
+  }
+  const allShips = context.ships ?? aliveShips;
+  const tacticalTick = fighterTacticalTick(ship, context.timeElapsed, aliveShips);
+  let obstacleDecision = obstacleDecisions.get(ship);
+  if (!obstacleDecision) {
+    obstacleDecision = { tick: -1, correction: 0 };
+    obstacleDecisions.set(ship, obstacleDecision);
+  }
+  if (obstacleDecision.tick !== tacticalTick) {
+    obstacleDecision.tick = tacticalTick;
+    obstacleDecision.correction = obstacleCourseCorrection(
+      ship,
+      allShips,
+      intendedVelocity[0],
+      intendedVelocity[1],
+      ship.hullClass === "strike_craft" && ship.fighterPhase === "attack" ? target : null,
+    );
+  }
+  // Preserve weapon-facing heading during active engagement; use lateral thrusters for avoidance.
+  const preserveWeaponHeading =
+    rangePhase === "engage" && !returningToArena && !boundaryPullingInward && !flank;
+  let avoidingObstacle =
+    cover !== null || flank !== null || Math.abs(obstacleDecision.correction) > 1e-6;
+  if (Math.abs(obstacleDecision.correction) > 1e-6) {
+    const course =
+      Math.atan2(intendedVelocity[1], intendedVelocity[0]) + obstacleDecision.correction;
+    const speed = Math.hypot(intendedVelocity[0], intendedVelocity[1]);
+    intendedVelocity[0] = Math.cos(course) * speed;
+    intendedVelocity[1] = Math.sin(course) * speed;
+    thrusterVelocity = intendedVelocity;
+    if (!preserveWeaponHeading) targetHeading = course;
+  }
+  const debrisVelocity = debrisAvoidanceVelocity(ship, intendedVelocity, allShips);
+  const avoidingDebris = vecDistance(debrisVelocity, intendedVelocity) > 1e-6;
+  if (avoidingDebris) {
+    thrusterVelocity = debrisVelocity;
+    if (!preserveWeaponHeading) targetHeading = Math.atan2(debrisVelocity[1], debrisVelocity[0]);
+  }
+  let postAvoidVelocity = debrisVelocity;
+  if (
+    returningToArena &&
+    distFromCenter > 1e-6 &&
+    (avoidingDebris || Math.abs(obstacleDecision.correction) > 1e-6)
+  ) {
+    const inwardX = -ship.pos[0] / distFromCenter;
+    const inwardY = -ship.pos[1] / distFromCenter;
+    const inwardComp = postAvoidVelocity[0] * inwardX + postAvoidVelocity[1] * inwardY;
+    const minInward = ship.maxSpeed * 0.35;
+    if (inwardComp < minInward) {
+      const tangX = -inwardY;
+      const tangY = inwardX;
+      const tangComp = postAvoidVelocity[0] * tangX + postAvoidVelocity[1] * tangY;
+      const maxTang = Math.sqrt(Math.max(0, ship.maxSpeed * ship.maxSpeed - minInward * minInward));
+      const clampedTang = clamp(tangComp, -maxTang, maxTang);
+      postAvoidVelocity = [
+        inwardX * minInward + tangX * clampedTang,
+        inwardY * minInward + tangY * clampedTang,
+      ];
+      intendedVelocity = postAvoidVelocity;
+      thrusterVelocity = postAvoidVelocity;
+      targetHeading = Math.atan2(postAvoidVelocity[1], postAvoidVelocity[0]);
+    }
+  }
+  // Map solids take priority over repair rendezvous, cached ship avoidance and debris steering.
+  const mapVelocity = mapObstacleAvoidanceVelocity(ship, postAvoidVelocity, context.mapObstacles);
+  if (mapVelocity !== postAvoidVelocity) {
+    avoidingObstacle = true;
+    thrusterVelocity = mapVelocity;
+    if (!preserveWeaponHeading) targetHeading = Math.atan2(mapVelocity[1], mapVelocity[0]);
+  }
+  const ewTurnMult =
+    ship.hullClass === "strike_craft" &&
+    isJammedByEnemyEw(ship.pos[0], ship.pos[1], ship.team, navContext ?? navigationContext(aliveShips))
+      ? 0.8
+      : 1;
+  const maxTurnRate = ship.turnRate * thrustMultiplier * ewTurnMult;
+  const angleDiff = normalizeAngle(targetHeading - ship.heading);
+  let turnStep: number;
+  const currentRate = ship.angularVelocity ?? 0;
+  if (isCapitalShip(ship) && Math.abs(currentRate) > 1e-6) {
+    const angularAccel = maxTurnRate * 4;
+    const stopRate = Math.sqrt(2 * angularAccel * Math.abs(angleDiff));
+    const desiredRate = Math.sign(angleDiff) * Math.min(maxTurnRate, stopRate);
+    const clampedCurrent = clamp(currentRate, -maxTurnRate, maxTurnRate);
+    const nextRate =
+      clampedCurrent + clamp(desiredRate - clampedCurrent, -angularAccel * dt, angularAccel * dt);
+    turnStep =
+      Math.sign(nextRate) === Math.sign(angleDiff) && Math.abs(nextRate * dt) > Math.abs(angleDiff)
+        ? angleDiff
+        : nextRate * dt;
+  } else {
+    turnStep = clamp(angleDiff, -maxTurnRate * dt, maxTurnRate * dt);
+  }
+  ship.heading = normalizeAngle(ship.heading + turnStep);
+  const forwardX = Math.cos(ship.heading);
+  const forwardY = Math.sin(ship.heading);
+  const rightX = -forwardY;
+  const rightY = forwardX;
+  const currentForwardSpeed = ship.velocity[0] * forwardX + ship.velocity[1] * forwardY;
+  const currentLateralSpeed = ship.velocity[0] * rightX + ship.velocity[1] * rightY;
+  if (thrusterVelocity)
+    desiredSpeed = thrusterVelocity[0] * forwardX + thrusterVelocity[1] * forwardY;
+  desiredSpeed = Math.max(desiredSpeed, -ship.maxSpeed * 0.35);
+  const lateralDamping =
+    ship.hullClass === "scout" ? 10.0 : ship.hullClass === "strike_craft" ? 2.5 : 5.0;
+  const newLateralSpeed = thrusterVelocity
+    ? currentLateralSpeed +
+      clamp(
+        thrusterVelocity[0] * rightX + thrusterVelocity[1] * rightY - currentLateralSpeed,
+        -110 * thrustMultiplier * dt,
+        110 * thrustMultiplier * dt,
+      )
+    : currentLateralSpeed * Math.max(0, 1 - dt * lateralDamping);
+  const forwardAccel =
+    (ship.hullClass === "scout" ? 280.0 : ship.hullClass === "strike_craft" ? 240.0 : 110.0) *
+    thrustMultiplier;
+  const speedError = desiredSpeed - currentForwardSpeed;
+  const forwardStep = clamp(speedError, -forwardAccel * dt, forwardAccel * dt);
+  const newForwardSpeed = currentForwardSpeed + forwardStep;
+  let controlledX = forwardX * newForwardSpeed + rightX * newLateralSpeed;
+  let controlledY = forwardY * newForwardSpeed + rightY * newLateralSpeed;
+  if ((flank || cover) && context.mapObstacles) {
+    // Bound actual momentum, not just desired thrust, at the same tangent envelope.
+    for (const obstacle of context.mapObstacles) {
+      const dx = obstacle.pos[0] - ship.pos[0];
+      const dy = obstacle.pos[1] - ship.pos[1];
+      const distance = Math.hypot(dx, dy);
+      if (distance < 1e-6) continue;
+      const clearance = activeShieldRadius(ship) + obstacle.radius + 60;
+      const nx = dx / distance;
+      const ny = dy / distance;
+      const closing =
+        (controlledX - obstacle.velocity[0]) * nx + (controlledY - obstacle.velocity[1]) * ny;
+      const safeClosing = Math.max(0, (distance - clearance) / 0.5);
+      if (closing > safeClosing) {
+        controlledX -= nx * (closing - safeClosing);
+        controlledY -= ny * (closing - safeClosing);
+      }
+    }
+  }
+  // Wings can cross another capital's shield while intercepting or rejoining.
+  // Preserve tangential flight, but bound closing speed by the remaining clearance.
+  if (ship.hullClass === "strike_craft") {
+    const ctx = navContext ?? navigationContext(aliveShips);
+    if (!ctx || ctx.aliveCapitals.length > 0) {
+      const shipPosX = ship.pos[0];
+      const shipPosY = ship.pos[1];
+      const shipClearanceBase = shieldEnvelopeRadius(ship) + ship.size * 3;
+      const capitals = ctx ? ctx.aliveCapitals : aliveShips;
+      for (let index = 0; index < capitals.length; index++) {
+        const capital = capitals[index];
+        if (!capital.isAlive || (!ctx && !isCapitalShip(capital))) continue;
+        const dx = capital.pos[0] - shipPosX;
+        const dy = capital.pos[1] - shipPosY;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        if (distance < 1e-6) continue;
+        const clearance = shieldEnvelopeRadius(capital) + shipClearanceBase;
+        const inverseDistance = 1 / distance;
+        const towardX = dx * inverseDistance;
+        const towardY = dy * inverseDistance;
+        const closing =
+          (controlledX - capital.velocity[0]) * towardX +
+          (controlledY - capital.velocity[1]) * towardY;
+        const safeClosing = Math.max(0, (distance - clearance) / 0.5);
+        if (closing > safeClosing) {
+          const excessClosing = closing - safeClosing;
+          controlledX = controlledX - towardX * excessClosing;
+          controlledY = controlledY - towardY * excessClosing;
+        }
+      }
+    }
+  }
+  if (ship.hullClass === "scout") {
+    const controlledVelocity = clampLateralVelocity(
+      ship,
+      [controlledX, controlledY],
+      0.25,
+      "engage",
+    );
+    controlledX = controlledVelocity[0];
+    controlledY = controlledVelocity[1];
+  } else if (
+    rangePhase &&
+    !evadingOrdnance &&
+    !maintainingStandoff &&
+    !avoidingDebris &&
+    !avoidingObstacle &&
+    !returningToArena
+  ) {
+    const flight = SHIP_DOCTRINES[ship.hullClass].flight;
+    if (flight.kind === "capital" || flight.kind === "skirmish") {
+      const controlledVelocity = clampLateralVelocity(
+        ship,
+        [controlledX, controlledY],
+        flight.lateralSpeedRatio,
+        rangePhase,
+      );
+      controlledX = controlledVelocity[0];
+      controlledY = controlledVelocity[1];
+    }
+  }
+  const speed = Math.sqrt(controlledX * controlledX + controlledY * controlledY);
+  const maxSpeed = ship.maxSpeed * thrustMultiplier;
+  if (speed > maxSpeed) {
+    const scale = maxSpeed / speed;
+    controlledX = controlledX * scale;
+    controlledY = controlledY * scale;
+  }
+  ship.velocity = [controlledX, controlledY];
+  ship.pos = [ship.pos[0] + ship.velocity[0] * dt, ship.pos[1] + ship.velocity[1] * dt];
+}
