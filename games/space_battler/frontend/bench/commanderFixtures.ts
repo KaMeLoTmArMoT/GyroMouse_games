@@ -7,6 +7,7 @@
 import { storeCarrierAuxiliaries } from "../src/engine/carrierHangar";
 import { assembleReworkPreset } from "../src/engine/reworkPresets";
 import {
+  createAlienNoseSniperGiant,
   createCorvette,
   createCruiser,
   createFrigate,
@@ -16,7 +17,13 @@ import {
 } from "../src/engine/reworkProfiles";
 import type { ShipState, Vector2 } from "../src/types/combat";
 
-export type CommanderFixtureId = "capital_5v5" | "mixed_line" | "asym_capital_vs_swarm";
+export type CommanderFixtureId =
+  | "capital_5v5"
+  | "capital_5v5_alien"
+  | "capital_7v7_same"
+  | "cross_human_vs_alien"
+  | "mixed_line"
+  | "asym_capital_vs_swarm";
 
 export interface CommanderFixtureInfo {
   id: CommanderFixtureId;
@@ -28,7 +35,22 @@ export const COMMANDER_FIXTURES: readonly CommanderFixtureInfo[] = [
   {
     id: "capital_5v5",
     symmetric: true,
-    description: "5 capitals per side (2 dreadnoughts + 3 cruisers), mirrored with balanced IDs",
+    description: "5 capitals per side (2 human dreadnoughts + 3 cruisers), mirrored same-vs-same",
+  },
+  {
+    id: "capital_5v5_alien",
+    symmetric: true,
+    description: "5 capitals per side (2 alien dreadnoughts + 3 cruisers), mirrored same-vs-same",
+  },
+  {
+    id: "capital_7v7_same",
+    symmetric: true,
+    description: "7 ships per side same-vs-same (1 dreadnought + 2 cruisers + 2 frigates + 2 corvettes)",
+  },
+  {
+    id: "cross_human_vs_alien",
+    symmetric: false,
+    description: "Cross-composition control: 5 human capitals vs 5 alien capitals (not a fairness test)",
   },
   {
     id: "mixed_line",
@@ -249,6 +271,47 @@ function buildCapital5v5(seed: number): ShipState[] {
   return mirrorTeamZeroRoster(roster, seed);
 }
 
+function buildCapital5v5Alien(seed: number): ShipState[] {
+  const roster: ShipState[] = [
+    createAlienNoseSniperGiant(0, [-2200, -520], 0, "alien_giant_0"),
+    createAlienNoseSniperGiant(0, [-2200, 520], 0, "alien_giant_1"),
+    createCruiser(0, [-2850, -900], 0, "cruiser_0_0"),
+    createCruiser(0, [-2850, 0], 0, "cruiser_0_1"),
+    createCruiser(0, [-2850, 900], 0, "cruiser_0_2"),
+  ];
+  return mirrorTeamZeroRoster(roster, seed);
+}
+
+function buildCapital7v7Same(seed: number): ShipState[] {
+  const roster: ShipState[] = [
+    createHumanBroadsideGiant(0, [-2200, 0], 0, "human_giant_0"),
+    createCruiser(0, [-2850, -700], 0, "cruiser_0_0"),
+    createCruiser(0, [-2850, 700], 0, "cruiser_0_1"),
+    createFrigate(0, [-3300, -450], 0, "frigate_0_0"),
+    createFrigate(0, [-3300, 450], 0, "frigate_0_1"),
+    createCorvette(0, [-3650, -450], 0, "corvette_0_0"),
+    createCorvette(0, [-3650, 450], 0, "corvette_0_1"),
+  ];
+  return mirrorTeamZeroRoster(roster, seed);
+}
+
+function buildCrossHumanVsAlien(seed: number): ShipState[] {
+  const ships: ShipState[] = [
+    createHumanBroadsideGiant(0, [-2200, -520], 0, "human_giant_0"),
+    createHumanBroadsideGiant(0, [-2200, 520], 0, "human_giant_1"),
+    createCruiser(0, [-2850, -900], 0, "cruiser_0_0"),
+    createCruiser(0, [-2850, 0], 0, "cruiser_0_1"),
+    createCruiser(0, [-2850, 900], 0, "cruiser_0_2"),
+    createAlienNoseSniperGiant(1, [2200, -520], Math.PI, "alien_giant_0"),
+    createAlienNoseSniperGiant(1, [2200, 520], Math.PI, "alien_giant_1"),
+    createCruiser(1, [2850, -900], Math.PI, "cruiser_1_0"),
+    createCruiser(1, [2850, 0], Math.PI, "cruiser_1_1"),
+    createCruiser(1, [2850, 900], Math.PI, "cruiser_1_2"),
+  ];
+  balanceAsymmetricShips(ships, seed);
+  return ships;
+}
+
 function buildAsymCapitalVsSwarm(seed: number): ShipState[] {
   const rng = createRng(seed);
   const ships: ShipState[] = [
@@ -297,6 +360,12 @@ export function buildCommanderFixture(id: CommanderFixtureId, seed: number): Shi
   switch (id) {
     case "capital_5v5":
       return buildCapital5v5(seed);
+    case "capital_5v5_alien":
+      return buildCapital5v5Alien(seed);
+    case "capital_7v7_same":
+      return buildCapital7v7Same(seed);
+    case "cross_human_vs_alien":
+      return buildCrossHumanVsAlien(seed);
     case "mixed_line": {
       const assembled = assembleReworkPreset("fleet_line_battle", seed);
       return mirrorTeamZeroRoster(

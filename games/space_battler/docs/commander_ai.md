@@ -117,72 +117,60 @@ The remaining command fields (`focusTargetId`, `waypoint`, `retreatPoint`, `role
 
 ### 6.1 Benchmark fixtures
 
-The harness lives in `games/space_battler/frontend/bench/commanderFixtures.ts` and `commanderBench.ts`:
+The harness lives in `games/space_battler/frontend/bench/commanderFixtures.ts` and `commanderBench.ts`.
 
-| Fixture | Kind | Composition |
+| Fixture | Kind | Purpose |
 |---|---|---|
-| `capital_5v5` | symmetric | 5 capitals per side (2 dreadnoughts + 3 cruisers), mirrored 180° |
-| `mixed_line` | symmetric | Mirrored line battle group (dreadnought, cruiser, 2 frigates, 3 corvettes) per side |
-| `asym_capital_vs_swarm` | asymmetric/mixed | Human capital group (dreadnought, 2 cruisers, 2 frigates, 3 corvettes) vs screen/strike swarm (6 corvettes, 4 frigates, 12 mosquitoes, 6 bombers) |
+| `capital_5v5` | symmetric, same-vs-same | 5 human capitals per side (2 dreadnoughts + 3 cruisers), mirrored |
+| `capital_5v5_alien` | symmetric, same-vs-same | 5 alien capitals per side, mirrored |
+| `capital_7v7_same` | symmetric, same-vs-same | 7 ships/side (dreadnought + 2 cruisers + 2 frigates + 2 corvettes), tests larger-squad coordination |
+| `mixed_line` | symmetric, same-vs-same | mirrored line group (dreadnought, cruiser, 2 frigates, 3 corvettes) |
+| `cross_human_vs_alien` | cross-composition control | human 5-capitals vs alien 5-capitals; not a fairness/AI-win test, only a composition reference |
+| `asym_capital_vs_swarm` | asymmetric/mixed | capital group vs screen/strike swarm |
 
-Symmetric fixtures are built from team 0's roster and mirrored by 180° rotation about the arena center (preserving port/starboard chirality). Ship IDs are rewritten into balanced mirrored-pair blocks with per-hull alternating team primacy, preserving trailing numeric slot suffixes parsed by formation/carrier code. Asymmetric fixtures use deterministic same-hull pairing where possible, alternating primacy, and deterministic leftover assignment.
-
-The harness runs each fixture across seeds and both **side-swap** orientations (team labels toggled 0↔1 so the same rosters/spatial positions test label-dependent engine branches). Default settings are 300 s/time cap and seeds `42,7,1`; shorter symmetric battles can stall until ~150–175 s, so 120 s caps are too short for decisive evidence. For symmetric fixtures, baseline control across seeds/swaps should be near-neutral for both team labels and physical sides. Each run records winner, time, alive counts, `fleetAdvantage` share, state checksum, and simulation update timing. A determinism self-check reruns a sample and compares checksums. `--command-layer` enables the Stage A flag with no AI planner yet, so it must produce identical outcomes/control checksums to the default-off baseline.
+Rules:
+- Symmetric fixtures are same-vs-same and mirrored by 180 degrees with balanced IDs and side-swap.
+- Cross/opposite composition is reported separately and never treated as "AI won because side is stronger".
+- Evaluation metrics are **survivors, remaining HP/armor/shield, force share, losses**, and stability across side-swap/seeds. Time is diagnostic only, not a success criterion.
 
 ### 6.2 Tests
 
-`tests/commandLayer.test.ts` covers:
+`tests/commandLayer.test.ts` covers command isolation/TTL/preemption/revocation/validation/default-off equivalence/determinism. `tests/commanderPlanner.test.ts` covers planner command issuance, manual-admiral precedence, determinism, and focus-target resolution.
 
-- Team isolation and legacy fallback resolution.
-- TTL expiry, preemption/rejection by source priority, same-source replacement, revocation, invalid input rejection.
-- Lifecycle pruning and telemetry ordering.
-- Blackboard team isolation, TTL/staleness, pruning, and vector-copy safety.
-- Feature-off equivalence: control simulation vs simulation with a disabled command layer (including direct layer/blackboard writes) produce identical deterministic state.
-- Determinism of repeated enabled runs and absence of `Math.random`/`Date.now`/`performance.now`/`new Date` in new command/telemetry/blackboard modules.
-- Fixture invariants for mirrored composition, unique IDs, and side-swap behavior.
+### 6.3 Stage A control evidence (baseline, default off)
 
-### 6.3 Stage A control evidence
+Control runs (300 s cap, seeds 42,7,1, side-swap, determinism reruns): symmetric fixtures stayed team-neutral (T0/T1 3/3) and command-layer-off produced identical checksums to control. The old 120 s cap was too short for some symmetric fixtures.
 
-Baseline control (`npm run bench:commander`, default 300 s cap, seeds `42,7,1`, both side-swap orientations, 18 combat runs plus 3 determinism reruns):
+### 6.4 Stage B evidence (step over baseline, honest metrics)
 
-| Fixture | Runs | Team wins (T0/T1) | Side wins (L/R) | Caps | Avg time | Avg T0 share | Avg / max update |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `capital_5v5` | 6 | 3 / 3 | 2 / 4 | 0 | 168.4 s | 50.0% | 0.26 / 19.38 ms |
-| `mixed_line` | 6 | 3 / 3 | 4 / 2 | 0 | 162.9 s | 50.0% | 0.24 / 4.95 ms |
-| `asym_capital_vs_swarm` | 6 | 3 / 3 | 6 / 0 | 0 | 88.3 s | 50.0% | 0.47 / 7.22 ms |
+Commander wave 1 (focus + priority/stance, default candidate) compared with Stage A baseline under same seeds/side-swap.
 
-- Symmetric fixtures are exactly team/side neutral (identical mirror outcomes per seed pair; 3/3 team wins on each fixture, average `fleetAdvantage` share 50.0%).
-- The asymmetric capital-vs-swarm fixture is physically asymmetric (capital group wins 6/6 on the left in 67.5–114.2 s), but side-swap flips the winning team label so T0/T1 is 3/3 — label-dependent engine branches are balanced.
-- Determinism self-check passed for all three fixtures; max single-tick update cost (19.38 ms) occurred on the cold first tick of the first run.
-- `npm run bench:commander -- --command-layer` (flag on, no commands issued) produces identical checksums, winners, and times to default-off baseline across all fixtures.
-- Targeted verification: `npx tsc --noEmit` clean, `npm run test:fast` 1018 passed / 4 skipped (including 19 new command-layer tests), `npm run lint:space-battler` clean (warnings only).
+| Fixture | Baseline survivors (per run winner side) | Wave 1 survivors | Remaining-force result | Verdict |
+|---|---:|---:|---|---|
+| capital_5v5 (same-vs-same) | 2-3 of 5 survived | 4-5 of 5 survived | cleaner wins (100% remaining-force share on decisive runs) but strong left-side map bias remains | Mixed: better force preservation, side-bias must be investigated |
+| mixed_line (same-vs-same) | 1-3 of 7 survived | 1-4 of 7 survived | unstable, side bias flipped | No clear win |
+| asym_capital_vs_swarm | 6-7 of 8 survived | 7-8 of 8 survived | decisive and stable across side-swap labels | Clear improvement by survivors/remaining force |
 
-## 7. Staged Roadmap
+Wave 2 (forced waypoint/retreat geometry) regressed (slower, less stable) and stays opt-in.
 
-- **Stage A — Infrastructure and harness (done, default off):** team-scoped command layer with TTL/preemption, blackboard scaffold, decision telemetry, executor order-resolution hooks, symmetric/asymmetric benchmark harness, targeted tests. No AI behavior enabled by default.
-- **Stage B — Minimal vertical slice (done, default off):** `CommanderPlanner` (Global Coordinator 3 s heartbeat + event trigger on major ship-count drop, 6 s min directive hold; Group Commander 0.5 s cadence). Directives: `assault`, `anti_screen`, `standoff`, `brawl`, `flank`, `reserve`, `withdraw`. Group task states: `form/engage/withdraw/regroup` with focus target, role, stance/priority, and optional waypoint/retreat hooks. Focus target is consumed by `findNavigationTarget` and fighter mission target selection (intel-safe, pursuit-theater/safety checked). Manual admiral commands still preempt group/coordinator. Wave 1 (default) applies focus-fire + priority/stance; wave 2 additionally issues flank/withdraw waypoint geometry (opt-in, regressed in current benchmark).
-- **Stage C — Mixed fleet roles/tasks:** wing/escort/anti-screen packages, formations/slots, dynamic reassignment after losses, optional low-resolution influence map if benchmarks justify it; expand role/hull archetype matrix.
-- **Stage D — Deeper planning and tuning:** shallow portfolio/rollout ranking, intel/belief model, personas/difficulty tiers (cadence/attention/error knobs, never stat edits), offline tuning on held-out seeds, manual admiral order UI/worker packets with explicit TTL/priority.
+## 7. Review Notes (user critique incorporated)
 
-### 6.4 Stage B evidence (step over Stage A baseline)
+- Time is not a primary success metric. Primary metrics: survivors, remaining HP/armor/shield, losses, decisive stability.
+- "Same-vs-same" and "cross/opposite composition" must be separated; cross-composition wins are not AI-quality proof.
+- For larger symmetric fights (5-7 per side), commander must balance participation: detect groups out of combat, route/support/flank them, and avoid shortest-path pile-ups.
+- Commands should carry goal, time limit (TTL), and budget; they can be interrupted/replaced by higher-priority orders.
 
-Harness: `npm run bench:commander -- --commander --commander-wave 1 --seeds 42,7,1 --max-time 300` (both sides commanded, 6 runs/fixture, side-swap, determinism rerun). Baseline is the Stage A control in §6.3.
+## 8. Revised Roadmap
 
-| Fixture | Baseline (A) | Commander B wave 1 | Delta |
-|---|---|---|---|
-| `capital_5v5` | 3/3 T0/T1, 2/4 L/R, 168.4 s, 50.0% share | 3/3 T0/T1, 6/0 L/R, 172.6 s, 50.0% share | Symmetric by team label; left-side outcome became decisive (+4.2 s). |
-| `mixed_line` | 3/3 T0/T1, 4/2 L/R, 162.9 s, 50.0% share | 3/3 T0/T1, 2/4 L/R, 183.3 s, 50.0% share | Symmetric by team label; slower (+20.4 s), side bias flipped. |
-| `asym_capital_vs_swarm` | 3/3 T0/T1, 6/0 L/R, 88.3 s, 50.0% share | 3/3 T0/T1, 6/0 L/R, 61.0 s, 50.0% share | **31% faster decisive win** (same winner class, same symmetry controls). |
+- **A1 (in progress):** fix benchmark metrics/reporting (survivors + HP/armor/shield), add same-vs-same/cross fixtures, extend command schema with goal/budget, add focus budget and "out of combat" routing primitives, document and test.
+- **B1:** use A1 primitives for real coordination in 5-7 ship symmetric fights: focus budget, anti-overkill, pull idle groups into useful flank/support positions, role-aware group tasks.
+- **B2:** validate with step-over-step benchmarks (A baseline -> A1/B1 -> B2), keep only changes that improve survivors/remaining force without regressions or side bias.
+- **C (later):** richer role packages, formations/slots, portfolio planning, UI/manual command packets.
 
-Notes:
-- Wave 2 (flank/withdraw waypoint geometry) regressed asymmetric time to ~178 s and amplified mixed-line label noise before stagger fix; kept as opt-in only.
-- Symmetric fixtures remain team-label balanced (T0/T1 3/3) after removing fixed coordinator stagger.
-- Commander is deterministic (all reruns OK) and adds no measurable sim cost in this harness (~0.22–0.46 ms avg update).
-- Result is mixed: clear win for asymmetric capital-vs-swarm, no clear symmetric win yet. Stage C should improve focus selection/over-commit rules and role packages before claiming general superiority.
+## 9. Known Limits / Follow-ups
 
-## 8. Known Limits / Follow-ups
-
-- Stage B must decide how `focusTargetId` enters fire control/navigation without bypassing arcs, range, `TeamIntel` knowledge, or safety retreats. `TARGET_OVERRIDE` remains unsupported in the worker host until that hook is designed.
-- Remnant continuation (`continueBattleWithRemnants` / `assembleSimulation` transfers) and worker UI command routing do not yet copy/route new team commands; Stage B/C must define transfer/epoch behavior when commands become user-visible.
-- Carrier-heavy symmetric evidence needs an audit of `carrierHangar.ts` team-0 branches before using carrier win rates as commander skill evidence; Stage A symmetric fixtures intentionally avoid carriers.
-- Harness performance measurements are for relative regression tracking; stress profiles (`bench:rework`, `bench:swarm`) remain the authoritative engine performance gates.
+- Side/map bias on symmetric capital fixture is unresolved and must be explained before claiming symmetric superiority.
+- Focus target is currently a navigation/fighter-mission hook; fire-control focus and overkill budget are not fully enforced.
+- Command goal/budget fields exist in schema but are not yet fully enforced by runtime completion/failure checks.
+- `TARGET_OVERRIDE` worker command is still unsupported; remnant continuation/worker UI routing for team commands is not implemented.
+- No calibrated combat/simulation hyperparameters were changed.

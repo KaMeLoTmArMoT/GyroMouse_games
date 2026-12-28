@@ -326,6 +326,7 @@ export class CommanderPlanner {
       list.push(contact);
     }
     const now = sim.timeElapsed;
+    const assignedFocus = new Map<string, number>();
     for (const groupId of [...groups.keys()].sort((a, b) => a - b)) {
       const active = sim.getActiveTeamCommand(team, groupId);
       // Manual admiral orders outrank autonomous group tasks.
@@ -362,8 +363,9 @@ export class CommanderPlanner {
 
       const focusTargetId =
         taskState === "engage" || taskState === "form"
-          ? this.selectFocus(team, groupId, assessment, centroid, directive, now)
+          ? this.selectFocus(team, groupId, assessment, centroid, directive, now, assignedFocus)
           : undefined;
+      if (focusTargetId) assignedFocus.set(focusTargetId, (assignedFocus.get(focusTargetId) ?? 0) + 1);
 
       let waypoint: Vector2 | null = null;
       let retreatPoint: Vector2 | null = null;
@@ -382,6 +384,23 @@ export class CommanderPlanner {
             assessment.enemyCentroid[1] + assessment.frontAxis[0] * offset,
           ]);
         }
+      }
+      // A1/B1: if a group is out of the fight, route it toward the front instead of idling.
+      const distToEnemyCentroid = Math.hypot(
+        assessment.enemyCentroid[0] - centroid[0],
+        assessment.enemyCentroid[1] - centroid[1],
+      );
+      if (
+        waypoint === null &&
+        taskState === "form" &&
+        nearbyEnemyPower === 0 &&
+        distToEnemyCentroid > 2800
+      ) {
+        const lateral = (groupId % 2 === 0 ? 1 : -1) * Math.min(900, assessment.frontDistance * 0.15);
+        waypoint = clampWaypoint([
+          assessment.enemyCentroid[0] - assessment.frontAxis[0] * 900 - assessment.frontAxis[1] * lateral,
+          assessment.enemyCentroid[1] - assessment.frontAxis[1] * 900 + assessment.frontAxis[0] * lateral,
+        ]);
       }
 
       const signature = {
@@ -421,6 +440,12 @@ export class CommanderPlanner {
         role,
         directive,
         taskState,
+        goal: focusTargetId
+          ? { kind: "destroy_target", targetId: focusTargetId, targetCount: 1 }
+          : directive === "withdraw"
+            ? { kind: "retreat" }
+            : undefined,
+        budget: { maxShips: contacts.length, maxDurationS: GROUP_TTL },
         reason:
           `${directive}/${taskState} g=${groupId} r=${role} ` +
           `local=${localRatio.toFixed(2)} hp=${condition.toFixed(2)} ` +
@@ -436,6 +461,7 @@ export class CommanderPlanner {
     origin: Vector2,
     directive: FleetDirective,
     now: number,
+    assignedFocus: ReadonlyMap<string, number>,
   ): string | undefined {
     const key = `${team}:${groupId}`;
     const previous = this.lastFocus.get(key);
@@ -446,7 +472,10 @@ export class CommanderPlanner {
       if (distance > FOCUS_REACH) continue;
       if (directive === "anti_screen" && !candidate.isScreen) continue;
       if (directive === "flank" && !candidate.isCapital) continue;
-      const score = focusScore(candidate, origin);
+      const overload = assignedFocus.get(candidate.id) ?? 0;
+      const budget = candidate.isCapital ? 3 : 2;
+      const overloadPenalty = overload >= budget ? overload * 2.5 : overload * 0.6;
+      const score = focusScore(candidate, origin) - overloadPenalty;
       if (score > bestScore) {
         bestScore = score;
         bestId = candidate.id;

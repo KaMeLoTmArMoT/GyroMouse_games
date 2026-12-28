@@ -33,6 +33,14 @@ interface CliOptions {
   verify: boolean;
 }
 
+interface TeamVitals {
+  ships: number;
+  alive: number;
+  hp: number;
+  armor: number;
+  shield: number;
+}
+
 interface BenchRunResult {
   fixture: CommanderFixtureId;
   seed: number;
@@ -47,6 +55,7 @@ interface BenchRunResult {
   winnerTeam: number | null;
   leftTeam: 0 | 1;
   timeS: number;
+  vitals: [TeamVitals, TeamVitals];
   alive: [number, number];
   powerShare: [number, number];
   leftShare: number;
@@ -72,6 +81,10 @@ interface FixtureSummary {
   avgTimeS: number;
   avgLeftShare: number;
   avgTeam0Share: number;
+  avgAlive: [number, number];
+  avgHp: [number, number];
+  avgArmor: [number, number];
+  avgShield: [number, number];
   avgUpdateMs: number;
   maxUpdateMs: number;
   determinismOk: boolean | null;
@@ -243,12 +256,21 @@ function runFixture(
   const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
   const max = sorted[sorted.length - 1] ?? 0;
   const [share0, share1] = fleetAdvantage(sim.ships, null);
-  const alive: [number, number] = [0, 0];
+  const vitals: [TeamVitals, TeamVitals] = [
+    { ships: 0, alive: 0, hp: 0, armor: 0, shield: 0 },
+    { ships: 0, alive: 0, hp: 0, armor: 0, shield: 0 },
+  ];
   for (const ship of sim.ships) {
-    if (!ship.isAlive || ship.isDebris) continue;
-    if (ship.team === 0) alive[0]++;
-    else if (ship.team === 1) alive[1]++;
+    if (ship.isDebris || (ship.team !== 0 && ship.team !== 1)) continue;
+    const v = vitals[ship.team];
+    v.ships++;
+    if (!ship.isAlive) continue;
+    v.alive++;
+    v.hp += Math.max(0, ship.hullCurrent);
+    v.armor += Math.max(0, ship.armorCurrent);
+    v.shield += Math.max(0, ship.shieldCurrent);
   }
+  const alive: [number, number] = [vitals[0].alive, vitals[1].alive];
   const winner = sim.winner;
   const winnerTeam = winner === 0 || winner === 1 ? winner : null;
   const winnerLabel = winner === 0 ? "T0" : winner === 1 ? "T1" : winner === -1 ? "draw" : "cap";
@@ -275,6 +297,7 @@ function runFixture(
     winnerTeam,
     leftTeam,
     timeS: sim.timeElapsed,
+    vitals,
     alive,
     powerShare: [share0, share1],
     leftShare: leftTeam === 0 ? share0 : share1,
@@ -290,6 +313,21 @@ function runFixture(
 
 function pad(value: string | number, width: number): string {
   return String(value).padEnd(width);
+}
+
+function printRun(row: BenchRunResult): void {
+  const v0 = row.vitals[0];
+  const v1 = row.vitals[1];
+  console.log(
+    `${pad(row.fixture, 24)} seed=${pad(row.seed, 4)} swap=${pad(row.swapped ? "y" : "n", 1)} ` +
+      `winner=${pad(row.winnerLabel, 4)} side=${pad(row.winnerSide, 5)} ` +
+      `t=${pad(row.timeS.toFixed(1), 6)} alive=${pad(`${row.alive[0]}/${row.alive[1]}`, 7)} ` +
+      `hp=${pad(`${Math.round(v0.hp)}/${Math.round(v1.hp)}`, 11)} ` +
+      `arm=${pad(`${Math.round(v0.armor)}/${Math.round(v1.armor)}`, 11)} ` +
+      `sh=${pad(`${Math.round(v0.shield)}/${Math.round(v1.shield)}`, 11)} ` +
+      `share=${pad(`${row.leftShare.toFixed(1)}%`, 6)} ` +
+      `upd=${row.updateAvgMs.toFixed(2)}/${row.updateP95Ms.toFixed(2)}/${row.updateMaxMs.toFixed(2)}`,
+  );
 }
 
 function summarize(
@@ -311,6 +349,10 @@ function summarize(
     avgTimeS: 0,
     avgLeftShare: 0,
     avgTeam0Share: 0,
+    avgAlive: [0, 0],
+    avgHp: [0, 0],
+    avgArmor: [0, 0],
+    avgShield: [0, 0],
     avgUpdateMs: 0,
     maxUpdateMs: 0,
     determinismOk,
@@ -325,6 +367,14 @@ function summarize(
     summary.avgTimeS += row.timeS;
     summary.avgLeftShare += row.leftShare;
     summary.avgTeam0Share += row.powerShare[0];
+    summary.avgAlive[0] += row.alive[0];
+    summary.avgAlive[1] += row.alive[1];
+    summary.avgHp[0] += row.vitals[0].hp;
+    summary.avgHp[1] += row.vitals[1].hp;
+    summary.avgArmor[0] += row.vitals[0].armor;
+    summary.avgArmor[1] += row.vitals[1].armor;
+    summary.avgShield[0] += row.vitals[0].shield;
+    summary.avgShield[1] += row.vitals[1].shield;
     summary.avgUpdateMs += row.updateAvgMs;
     summary.maxUpdateMs = Math.max(summary.maxUpdateMs, row.updateMaxMs);
   }
@@ -332,19 +382,16 @@ function summarize(
   summary.avgTimeS /= count;
   summary.avgLeftShare /= count;
   summary.avgTeam0Share /= count;
+  summary.avgAlive[0] /= count;
+  summary.avgAlive[1] /= count;
+  summary.avgHp[0] /= count;
+  summary.avgHp[1] /= count;
+  summary.avgArmor[0] /= count;
+  summary.avgArmor[1] /= count;
+  summary.avgShield[0] /= count;
+  summary.avgShield[1] /= count;
   summary.avgUpdateMs /= count;
   return summary;
-}
-
-function printRun(row: BenchRunResult): void {
-  console.log(
-    `${pad(row.fixture, 24)} seed=${pad(row.seed, 4)} swap=${pad(row.swapped ? "y" : "n", 1)} ` +
-      `winner=${pad(row.winnerLabel, 4)} side=${pad(row.winnerSide, 5)} ` +
-      `t=${pad(row.timeS.toFixed(1), 6)} alive=${pad(`${row.alive[0]}/${row.alive[1]}`, 7)} ` +
-      `leftShare=${pad(`${row.leftShare.toFixed(1)}%`, 6)} ` +
-      `upd=${pad(`${row.updateAvgMs.toFixed(2)}/${row.updateP95Ms.toFixed(2)}/${row.updateMaxMs.toFixed(2)}`, 16)} ` +
-      `chk=${row.checksum}`,
-  );
 }
 
 function printSummary(summary: FixtureSummary): void {
@@ -352,10 +399,13 @@ function printSummary(summary: FixtureSummary): void {
     `${pad(summary.fixture, 24)} runs=${pad(summary.runs, 3)} leftW=${pad(summary.leftWins, 2)} ` +
       `rightW=${pad(summary.rightWins, 2)} T0W=${pad(summary.team0Wins, 2)} T1W=${pad(summary.team1Wins, 2)} ` +
       `draw=${pad(summary.draws, 2)} cap=${pad(summary.caps, 2)} ` +
-      `avgT=${summary.avgTimeS.toFixed(1)}s avgLeftShare=${summary.avgLeftShare.toFixed(1)}% ` +
-      `avgT0Share=${summary.avgTeam0Share.toFixed(1)}% ` +
+      `avgT=${summary.avgTimeS.toFixed(1)}s avgShareT0=${summary.avgTeam0Share.toFixed(1)}% ` +
+      `alive=${summary.avgAlive[0].toFixed(1)}/${summary.avgAlive[1].toFixed(1)} ` +
+      `hp=${Math.round(summary.avgHp[0])}/${Math.round(summary.avgHp[1])} ` +
+      `arm=${Math.round(summary.avgArmor[0])}/${Math.round(summary.avgArmor[1])} ` +
+      `sh=${Math.round(summary.avgShield[0])}/${Math.round(summary.avgShield[1])} ` +
       `upd=${summary.avgUpdateMs.toFixed(2)}/${summary.maxUpdateMs.toFixed(2)}ms ` +
-      `determinism=${summary.determinismOk === null ? "n/a" : summary.determinismOk ? "OK" : "FAIL"}`,
+      `det=${summary.determinismOk === null ? "n/a" : summary.determinismOk ? "OK" : "FAIL"}`,
   );
 }
 

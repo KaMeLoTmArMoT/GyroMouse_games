@@ -1183,28 +1183,39 @@ export function updateShipNavigation(
         }
       }
     }
-  } else if (
-    !brokePursuit &&
-    context.intelEnabled &&
-    context.teamIntel &&
-    context.teamIntel.getCoarseClusterPos(
-      ship.team,
-      context.tickCount ?? 0,
-      aliveShips,
-      coarseClusterScratch,
-    )
-  ) {
-    laneClusterScratch[0] = coarseClusterScratch[0];
-    laneClusterScratch[1] = ship.pos[1] * 0.75 + coarseClusterScratch[1] * 0.25;
-    const toCluster = vecSub(laneClusterScratch, ship.pos);
-    const clusterDist = Math.hypot(toCluster[0], toCluster[1]);
-    if (clusterDist > 1e-6) {
-      const moveDir: Vector2 = [toCluster[0] / clusterDist, toCluster[1] / clusterDist];
-      thrusterVelocity = limitVelocity(
-        vecAdd(vecScale(moveDir, ship.maxSpeed), separation(ship, aliveShips)),
-        ship.maxSpeed,
-      );
-      targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+  } else if (!brokePursuit && ship.hullClass !== "strike_craft") {
+    const idleOrder = resolveGroupOrder(context, ship.team, ship.groupId, "nearest", "optimal_range");
+    const waypoint = idleOrder.waypoint;
+    if (waypoint && (idleOrder.taskState === "form" || idleOrder.taskState === "engage")) {
+      const dx = waypoint[0] - ship.pos[0];
+      const dy = waypoint[1] - ship.pos[1];
+      const dist = Math.hypot(dx, dy);
+      if (dist > 120) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+        thrusterVelocity = limitVelocity(
+          vecAdd(vecScale([nx, ny], ship.maxSpeed), separation(ship, aliveShips)),
+          ship.maxSpeed,
+        );
+        targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+      }
+    } else if (
+      context.intelEnabled &&
+      context.teamIntel &&
+      context.teamIntel.getCoarseClusterPos(ship.team, context.tickCount ?? 0, aliveShips, coarseClusterScratch)
+    ) {
+      laneClusterScratch[0] = coarseClusterScratch[0];
+      laneClusterScratch[1] = ship.pos[1] * 0.75 + coarseClusterScratch[1] * 0.25;
+      const toCluster = vecSub(laneClusterScratch, ship.pos);
+      const clusterDist = Math.hypot(toCluster[0], toCluster[1]);
+      if (clusterDist > 1e-6) {
+        const moveDir: Vector2 = [toCluster[0] / clusterDist, toCluster[1] / clusterDist];
+        thrusterVelocity = limitVelocity(
+          vecAdd(vecScale(moveDir, ship.maxSpeed), separation(ship, aliveShips)),
+          ship.maxSpeed,
+        );
+        targetHeading = Math.atan2(thrusterVelocity[1], thrusterVelocity[0]);
+      }
     }
   } else if (
     brokePursuit ||
