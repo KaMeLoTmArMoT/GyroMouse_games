@@ -162,9 +162,9 @@ Wave 2 (forced waypoint/retreat geometry) regressed (slower, less stable) and st
 
 ## 8. Revised Roadmap
 
-- **A1 (in progress):** fix benchmark metrics/reporting (survivors + HP/armor/shield), add same-vs-same/cross fixtures, extend command schema with goal/budget, add focus budget and "out of combat" routing primitives, document and test.
-- **B1:** use A1 primitives for real coordination in 5-7 ship symmetric fights: focus budget, anti-overkill, pull idle groups into useful flank/support positions, role-aware group tasks.
-- **B2:** validate with step-over-step benchmarks (A baseline -> A1/B1 -> B2), keep only changes that improve survivors/remaining force without regressions or side bias.
+- **A1 (done):** benchmark reports survivors + remaining HP/armor/shield (time diagnostic only); added same-vs-same and cross-composition control fixtures; command schema extended with goal/budget fields; focus-budget and idle-group front routing primitives added.
+- **B1 (done, mixed result):** wave 1 commander + A1 primitives benchmarked vs baseline (300 s, seeds 42/7/1, side-swap). `capital_5v5` same-vs-same: survivors 1.7/1.7 vs 1.3/1.3 baseline, HP 25432 vs 23767, armor 18464 vs 13208 (small improvement), same 2/4 side bias as baseline. `capital_7v7_same`: survivors 1.8/1.8 vs 2.0/2.0, HP/armor/shield lower than baseline (regression). `asym_capital_vs_swarm`: survivors 3.7/3.7 vs 3.3/3.3, HP 65730 vs 65096, shield 17026 vs 13990 (improvement).
+- **B2 (next):** fix symmetric regression by making focus budget/idle routing role-aware (do not pull engaged groups off good local fights; cap focus only when alternatives exist), then re-run same benchmark matrix and keep only survivor/remaining-force gains.
 - **C (later):** richer role packages, formations/slots, portfolio planning, UI/manual command packets.
 
 ## 9. Known Limits / Follow-ups
