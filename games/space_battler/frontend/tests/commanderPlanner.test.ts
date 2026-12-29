@@ -110,6 +110,34 @@ describe("CommanderPlanner", () => {
     expect(sim.commands.listActive(sim.timeElapsed)).toEqual([]);
   });
 
+  it("issues retreat geometry for an outnumbered fleet even in wave 1", () => {
+    const sim = new ClientCombatSimulation("empty_void", {
+      commanderEnabled: true,
+      commanderWave: 1,
+    });
+    const own = buildFleetFromSlots(
+      [{ id: "0", hullClass: "cruiser" as const, groupId: 1 }],
+      0,
+      -1500,
+      0,
+    );
+    const enemySlots = Array.from({ length: 5 }, (_, index) => ({
+      id: String(index + 1),
+      hullClass: "cruiser" as const,
+      groupId: 1,
+    }));
+    const enemies = buildFleetFromSlots(enemySlots, 1, 1500, Math.PI);
+    for (const ship of own) sim.addShip(ship);
+    for (const ship of enemies) sim.addShip(ship);
+    advance(sim, 1.2);
+    const command = sim.getActiveTeamCommand(0, 1);
+    expect(command?.directive).toBe("withdraw");
+    expect(command?.taskState).toBe("withdraw");
+    expect(command?.retreatPoint).not.toBeNull();
+    expect(command?.waypoint).toEqual(command?.retreatPoint);
+    expect(command?.goal?.kind).toBe("retreat");
+  });
+
   it("uses a focus target when the resolved command provides one", () => {
     const sim = buildSmallBattle({ commandLayerEnabled: true });
     const own = sim.ships.find((ship) => ship.team === 0 && ship.groupId === 1)!;

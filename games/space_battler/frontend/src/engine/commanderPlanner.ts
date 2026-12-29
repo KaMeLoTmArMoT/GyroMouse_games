@@ -369,14 +369,16 @@ export class CommanderPlanner {
 
       let waypoint: Vector2 | null = null;
       let retreatPoint: Vector2 | null = null;
+      // B3: fleet/local withdrawal falls back behind the own line; flank geometry stays opt-in.
+      if (taskState === "withdraw") {
+        retreatPoint = clampWaypoint([
+          assessment.ownCentroid[0] - assessment.frontAxis[0] * 1400,
+          assessment.ownCentroid[1] - assessment.frontAxis[1] * 1400,
+        ]);
+        waypoint = retreatPoint;
+      }
       if (this.wave >= 2) {
-        if (taskState === "withdraw") {
-          retreatPoint = clampWaypoint([
-            assessment.ownCentroid[0] - assessment.frontAxis[0] * 1400,
-            assessment.ownCentroid[1] - assessment.frontAxis[1] * 1400,
-          ]);
-          waypoint = retreatPoint;
-        } else if (directive === "flank" && taskState === "engage") {
+        if (directive === "flank" && taskState === "engage") {
           const sign = role === "capital" || groupId % 2 === 0 ? 1 : -1;
           const offset = Math.min(assessment.frontDistance * 0.3, 1500) * sign;
           waypoint = clampWaypoint([
