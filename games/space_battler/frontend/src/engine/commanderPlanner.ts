@@ -37,6 +37,7 @@ const GROUP_TTL = 2;
 const GROUP_NEAR_RADIUS = 2400;
 const FOCUS_REACH = 4200;
 const FOCUS_HYSTERESIS = 1.5;
+const SHARED_FOCUS_MAX_GROUPS = 2;
 const ENERGY_DROP_TRIGGER = 0.25;
 
 function roleForGroup(contacts: readonly CommanderContact[]): GroupRole {
@@ -141,6 +142,7 @@ export class CommanderPlanner {
   private readonly nextCoordinatorTick: [number, number];
   private readonly lastDecisionPower = [0, 0];
   private readonly lastFocus = new Map<string, { id: string; time: number }>();
+  private readonly hadManyGroups = [false, false];
   private nextDecisionSequence = 1;
 
   constructor(options: CommanderOptions = {}) {
@@ -327,6 +329,11 @@ export class CommanderPlanner {
     }
     const now = sim.timeElapsed;
     const assignedFocus = new Map<string, number>();
+    // Small fleets (<=2 maneuver groups) share one fleet-wide focus ranking and may stack
+    // up to the target's overload budget; larger fleets keep local per-group focus even
+    // after losses so dispersed groups handle their own sectors.
+    if (groups.size > SHARED_FOCUS_MAX_GROUPS) this.hadManyGroups[team] = true;
+    const sharedFocus = !this.hadManyGroups[team] && groups.size <= SHARED_FOCUS_MAX_GROUPS;
     for (const groupId of [...groups.keys()].sort((a, b) => a - b)) {
       const active = sim.getActiveTeamCommand(team, groupId);
       // Manual admiral orders outrank autonomous group tasks.
@@ -363,7 +370,16 @@ export class CommanderPlanner {
 
       const focusTargetId =
         taskState === "form" || (taskState === "engage" && nearbyEnemyPower < power * 1.5)
-          ? this.selectFocus(team, groupId, assessment, centroid, directive, now, assignedFocus)
+          ? this.selectFocus(
+              team,
+              groupId,
+              assessment,
+              centroid,
+              directive,
+              now,
+              assignedFocus,
+              sharedFocus,
+            )
           : undefined;
       if (focusTargetId) assignedFocus.set(focusTargetId, (assignedFocus.get(focusTargetId) ?? 0) + 1);
 
@@ -467,9 +483,11 @@ export class CommanderPlanner {
     directive: FleetDirective,
     now: number,
     assignedFocus: ReadonlyMap<string, number>,
+    sharedFocus: boolean,
   ): string | undefined {
     const key = `${team}:${groupId}`;
     const previous = this.lastFocus.get(key);
+    const scoreOrigin = sharedFocus ? assessment.ownCentroid : origin;
     let bestId: string | undefined;
     let bestScore = -Infinity;
     for (const candidate of assessment.focusCandidates) {
@@ -479,8 +497,14 @@ export class CommanderPlanner {
       if (directive === "flank" && !candidate.isCapital) continue;
       const overload = assignedFocus.get(candidate.id) ?? 0;
       const budget = candidate.isCapital ? 3 : 2;
-      const overloadPenalty = overload >= budget ? overload * 2.5 : overload * 0.6;
-      const score = focusScore(candidate, origin) - overloadPenalty;
+      const overloadPenalty = sharedFocus
+        ? overload >= budget
+          ? overload * 2.5
+          : 0
+        : overload >= budget
+          ? overload * 2.5
+          : overload * 0.6;
+      const score = focusScore(candidate, scoreOrigin) - overloadPenalty;
       if (score > bestScore) {
         bestScore = score;
         bestId = candidate.id;
@@ -496,7 +520,7 @@ export class CommanderPlanner {
         FOCUS_REACH &&
       (directive !== "anti_screen" || previousCandidate.isScreen) &&
       (directive !== "flank" || previousCandidate.isCapital) &&
-      focusScore(previousCandidate, origin) + FOCUS_HYSTERESIS >= bestScore
+      focusScore(previousCandidate, scoreOrigin) + FOCUS_HYSTERESIS >= bestScore
     ) {
       this.lastFocus.set(key, { id: previousCandidate.id, time: now });
       return previousCandidate.id;

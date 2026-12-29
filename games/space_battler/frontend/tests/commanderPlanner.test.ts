@@ -138,6 +138,26 @@ describe("CommanderPlanner", () => {
     expect(command?.goal?.kind).toBe("retreat");
   });
 
+  it("shares one focus target across a small two-group fleet", () => {
+    const sim = new ClientCombatSimulation("empty_void", {
+      commanderEnabled: true,
+      commanderWave: 1,
+    });
+    const slots = [
+      { id: "0", hullClass: "cruiser" as const, groupId: 1 },
+      { id: "1", hullClass: "cruiser" as const, groupId: 1 },
+      { id: "2", hullClass: "cruiser" as const, groupId: 2 },
+      { id: "3", hullClass: "cruiser" as const, groupId: 2 },
+    ];
+    for (const ship of buildFleetFromSlots(slots, 0, -1500, 0)) sim.addShip(ship);
+    for (const ship of buildFleetFromSlots(slots, 1, 1500, Math.PI)) sim.addShip(ship);
+    advance(sim, 1.2);
+    const focus1 = sim.getActiveTeamCommand(0, 1)?.focusTargetId;
+    const focus2 = sim.getActiveTeamCommand(0, 2)?.focusTargetId;
+    expect(focus1).toBeTruthy();
+    expect(focus2).toBe(focus1);
+  });
+
   it("uses a focus target when the resolved command provides one", () => {
     const sim = buildSmallBattle({ commandLayerEnabled: true });
     const own = sim.ships.find((ship) => ship.team === 0 && ship.groupId === 1)!;
