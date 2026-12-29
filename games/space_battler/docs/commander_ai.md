@@ -184,3 +184,59 @@ Wave 2 (forced waypoint/retreat geometry) regressed (slower, less stable) and st
 - Command goal/budget fields exist in schema but are not yet fully enforced by runtime completion/failure checks.
 - `TARGET_OVERRIDE` worker command is still unsupported; remnant continuation/worker UI routing for team commands is not implemented.
 - No calibrated combat/simulation hyperparameters were changed.
+
+## 10. Research Notes and Recommended Next Steps
+
+Literature scan performed via OpenAlex/arXiv metadata and abstracts (external web search was unavailable). Findings informed the next iteration plan; no code or simulation hyperparameters were changed by this scan.
+
+### 10.1 What the literature says
+
+- **RTS AI is primarily hierarchical, scripted/utility-driven, with bounded search**, not pure MCTS/RL. Domain knowledge and composable specialist components consistently outperform monolithic search in RTS ([Ontañón et al., 2013](https://doi.org/10.1109/TCIAIG.2013.2286295)).
+- **MCTS in RTS requires scripts/domain priors**: the action space grows combinatorially with unit count, so unguided search struggles ([Informed MCTS for RTS, 2016](https://doi.org/10.1109/CIG.2016.7860394); [Guiding MCTS by Scripts in RTS, 2019](https://doi.org/10.1609/aiide.v15i1.5231)).
+- **RTS lookahead uses abstract combat/forward models** rather than a full per-turret simulation ([Combat Models for RTS Games, 2017](https://doi.org/10.1109/TCIAIG.2017.2669895)).
+- **Influence maps are an established technique for kiting/attack-and-flee and spatial control** ([Kiting in RTS Games Using Influence Maps, 2012](https://doi.org/10.1609/aiide.v8i3.12544)); combining influence maps with potential fields has been demonstrated for StarCraft 2 navigation.
+- **Squad/commander-level planning** has strong precedents in HTN squad planning ([SquadSmart, 2007](https://doi.org/10.1609/aiide.v3i1.18775)), GOAP in space tactics ([Tactical Planning in Space Game using GOAP, 2018](https://doi.org/10.12962/j25796216.v2.i1.32)), GOAP+utility+behavior-tree hybrids ([GOBT, 2023](https://doi.org/10.33851/jmis.2023.10.4.321)), and utility scoring ([Infinite Axis Utility System, 2024](https://doi.org/10.1201/9781003775362-8)).
+- **SOTA in StarCraft II is reinforcement learning** (AlphaStar, [2019](https://doi.org/10.1038/s41586-019-1724-z)), which requires large offline training compute and yields non-deterministic policies; it does not fit the deterministic in-core, default-off constraints. Recent hierarchical RL work still combines influence maps and cluster scripts rather than pure end-to-end search (arXiv 2606.30092).
+- **Wargaming AI emphasizes simulation-based evaluation of courses of action against a thinking opponent** ([AI and Wargaming, 2020](https://doi.org/10.48550/arxiv.2009.08922); [Applying DRL to Wargaming, 2024](https://doi.org/10.1109/SoutheastCon52093.2024.10500249)), supporting plan-portfolio + rollout evaluation at commander cadence.
+
+### 10.2 What this means for Space Battler
+
+The last iteration series produced one kept feature (B4 small-fleet shared focus) and five dropped candidates, which indicates local parameter tuning of the current heuristics is near saturation. The main remaining gaps are:
+
+1. **Observability/tooling:** the harness reports only final survivors and HP/armor/shield. It does not expose idle-group time, focus damage share, overkill, target-switch counts, group death timings, or directive durations, so the weaker 10v10 one-sided leverage cannot be diagnosed from outcomes alone.
+2. **Spatial awareness:** the planner currently uses centroids, `frontAxis`, distance, and aggregate power/condition. It has no local spatial map of threat, firepower, or vulnerable sectors to detect pile-ups, undefended lanes, or advantageous local fights.
+3. **Prediction:** directives, focus targets, and task states are chosen by hand-written rules with no evaluation of short-horizon outcomes.
+4. **Contract completeness:** fire-control focus/overkill and runtime command goal/budget completion remain partially enforced, as listed in Section 9.
+
+### 10.3 On a simplified "chess engine" for the commander
+
+A full chess-style alpha-beta/MCTS over individual ships is not practical: the branching factor across ship/group orders is enormous, moves are simultaneous, the environment is partially observable under fog, and cloning/running the full 60 Hz simulation for rollouts is too expensive. The research above confirms that RTS search needs strong script/plan priors and abstract models.
+
+A **simplified, deterministic search variant** is still valuable as a later stage:
+
+- At coordinator cadence (every 3 s), generate a portfolio of 3–5 candidate plans (current directive plus `assault`/`standoff`/`flank`/`anti_screen`, optionally with alternative focus assignments).
+- Roll each candidate forward 5–10 s through a cheap **group-level abstract combat model** (positions, ranges, aggregate HP/armor/shield, DPS/kill-time estimates), not a full simulation.
+- Score candidates by remaining force/objective/risk, apply hysteresis, and commit the best plan with deterministic tie-breaking.
+- Optionally extend to 2-ply minimax (our plan vs the opponent's best portfolio response) only after the abstract evaluator is validated against full-simulation outcomes.
+
+Prerequisites: deterministic budgeted operation, own/target state derived only from `TeamIntel`/known contacts, and validation that the abstract rollout score correlates with full-sim benchmark results before relying on it.
+
+### 10.4 Recommended order of work
+
+1. **Tools and tactical telemetry first (highest ROI).**
+   - Single-command A/B harness comparing baseline vs candidate on paired seeds/fixtures, with paired deltas and stability summaries; fast 2-seed screening mode before the full 6-seed x side-swap matrix.
+   - Telemetry: per-group idle/out-of-combat time, time to first contact, losses by group, focus target switches, focus damage share, overkill share, directive durations.
+   - Component ablation flags in `CommanderOptions` and invariant tests (fog isolation, deterministic ordering, TTL/preemption, no 60 Hz full-population scans).
+   - Success criterion: one run produces a decisive diagnosis of where 10v10/12v12 participation or focus breaks down.
+2. **Command contract hardening (small).**
+   - Implement runtime goal completion (dead target, budget/time exhausted) and enforce `budget` fields.
+   - Diagnose whether focus actually changes fire control or only navigation range, and measure overkill before changing focus hooks.
+3. **Influence map v1 (core tactical fundamentals).**
+   - Low-frequency grid over the arena (e.g. 12x12 or 16x16, updated 2–4 Hz from known contacts only), holding friendly/enemy firepower, threat, and vulnerability.
+   - Use it for retreat/standoff/flank waypoint selection and idle-group routing to reduce pile-ups and improve participation in 10v10/12v12.
+   - Success criterion: both-both force preservation not worse than `ba0d9ab`, one-sided leverage improves (especially 10v10), planner overhead stays within budget.
+4. **Lite lookahead / plan portfolio (Stage D).**
+   - Implement the abstract-rollout plan portfolio from Section 10.3 after telemetry and spatial maps exist; add 2-ply minimax only if the evaluator correlates with full sim.
+   - Success criterion: rollout score correlates with full-sim outcomes, overhead remains small, and paired 6-seed x side-swap deltas are stable.
+
+Avoid a wholesale rewrite to a behavior-tree/HTN framework now: the existing coordinator -> group -> executor hierarchy already matches the literature, and the expected gains are from spatial awareness, observability, and bounded prediction rather than a new architecture.
