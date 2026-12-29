@@ -321,11 +321,27 @@ export class ShipWeaponSystem {
       if (rawDamage <= 0) return;
     }
     if (!context.observer && !context.onWeaponImpact) {
-      this.applyDamageInternal(ship, rawDamage, weapon, attackerTeam, channel, impactOrigin);
+      this.applyDamageInternal(
+        ship,
+        rawDamage,
+        weapon,
+        attackerTeam,
+        attackerId,
+        channel,
+        impactOrigin,
+      );
       return;
     }
     const before = [ship.shieldCurrent, ship.armorCurrent, ship.hullCurrent];
-    this.applyDamageInternal(ship, rawDamage, weapon, attackerTeam, channel, impactOrigin);
+    this.applyDamageInternal(
+      ship,
+      rawDamage,
+      weapon,
+      attackerTeam,
+      attackerId,
+      channel,
+      impactOrigin,
+    );
     context.observer?.onDamage(ship, attackerId, mountId, weapon.weaponType, before);
     if (impactOrigin) {
       const shield = ship.shieldCurrent < before[0];
@@ -370,6 +386,7 @@ export class ShipWeaponSystem {
     rawDamage: number,
     weapon: WeaponDefinition,
     attackerTeam?: number,
+    attackerId?: string,
     channel?: BeamChannel,
     impactOrigin?: Vector2,
   ): void {
@@ -447,8 +464,12 @@ export class ShipWeaponSystem {
         }
         const isCrit = critChance > 0 && this.deterministicRoll(ship, sectorIndex + 8) < critChance;
         const hullDmg = remaining * weapon.hullMultiplier * (isCrit ? critMultiplier : 1);
-        totalAbsorbedOrDealt += Math.min(ship.hullCurrent, hullDmg);
-        ship.hullCurrent = Math.max(0, ship.hullCurrent - hullDmg);
+        const hullBefore = ship.hullCurrent;
+        totalAbsorbedOrDealt += Math.min(hullBefore, hullDmg);
+        ship.hullCurrent = Math.max(0, hullBefore - hullDmg);
+        if (hullBefore > 0 && hullDmg > hullBefore) {
+          this.context.observer?.onOverkill?.(ship, attackerId, hullDmg - hullBefore);
+        }
         if (ship.subsystems && hullDmg > 0) {
           const hullFrac = hullDmg / Math.max(ship.hullMax, 1);
           const damageRatio = hullFrac * (isCrit ? 1.8 : 0.7);
@@ -498,8 +519,12 @@ export class ShipWeaponSystem {
     }
     if (remaining > 0) {
       const hullDmg = remaining * weapon.hullMultiplier;
-      totalAbsorbedOrDealt += Math.min(ship.hullCurrent, hullDmg);
-      ship.hullCurrent = Math.max(0, ship.hullCurrent - hullDmg);
+      const hullBefore = ship.hullCurrent;
+      totalAbsorbedOrDealt += Math.min(hullBefore, hullDmg);
+      ship.hullCurrent = Math.max(0, hullBefore - hullDmg);
+      if (hullBefore > 0 && hullDmg > hullBefore) {
+        this.context.observer?.onOverkill?.(ship, attackerId, hullDmg - hullBefore);
+      }
       if (ship.hullCurrent <= 0) this.destroyShip(ship, attackerTeam);
     }
     this.recordAttackerDamage(attackerTeam, totalAbsorbedOrDealt);

@@ -2,11 +2,14 @@
 // Run: npx tsx games/space_battler/frontend/bench/commanderBench.ts [--fixtures ...]
 //      [--seeds 42,7,1] [--max-time 120] [--format table|json] [--no-swap]
 //      [--command-layer] [--no-verify]
+//      [--telemetry] [--ab] [--fast] [--compare <previous-bench.json>]
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { configureArena, DEFAULT_ARENA_RADIUS } from "../src/engine/arenaBoundary";
 import { CommanderPlanner } from "../src/engine/commanderPlanner";
 import { fleetAdvantage } from "../src/engine/fleetAdvantage";
 import { ClientCombatSimulation } from "../src/engine/simulation";
+import { compareRunSets, type ComparableRun, type RunSetComparison } from "./commanderCompare";
 import {
   auditSymmetricFleet,
   buildCommanderFixture,
@@ -15,6 +18,10 @@ import {
   isCommanderFixtureId,
   swapFixtureTeams,
 } from "./commanderFixtures";
+import {
+  CommanderBattleTelemetry,
+  type CommanderBattleTelemetryReport,
+} from "./commanderTelemetry";
 
 const FIXED_STEP = 1 / 60;
 const DEFAULT_SEEDS = [42, 7, 1];
@@ -31,6 +38,10 @@ interface CliOptions {
   commanderWave: 1 | 2;
   commanderSide: "both" | "team0" | "team1";
   verify: boolean;
+  telemetry: boolean;
+  ab: boolean;
+  fast: boolean;
+  compareFile?: string;
 }
 
 interface TeamVitals {
@@ -66,6 +77,7 @@ interface BenchRunResult {
   updateAvgMs: number;
   updateP95Ms: number;
   updateMaxMs: number;
+  telemetry?: CommanderBattleTelemetryReport;
 }
 
 interface FixtureSummary {
@@ -101,6 +113,11 @@ function parseArgs(argv: string[]): CliOptions {
   let commanderWave: 1 | 2 = 1;
   let commanderSide: "both" | "team0" | "team1" = "both";
   let verify = true;
+  let telemetry = false;
+  let ab = false;
+  let fast = false;
+  let compareFile: string | undefined;
+  let seedsExplicit = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -120,6 +137,7 @@ function parseArgs(argv: string[]): CliOptions {
         throw new Error(`Invalid --seeds "${next}". Expected comma-separated integers.`);
       }
       seeds = parsed;
+      seedsExplicit = true;
       i++;
     } else if (arg === "--max-time" && next) {
       const parsed = Number(next);
@@ -158,11 +176,39 @@ function parseArgs(argv: string[]): CliOptions {
       i++;
     } else if (arg === "--no-verify") {
       verify = false;
+    } else if (arg === "--telemetry") {
+      telemetry = true;
+    } else if (arg === "--ab") {
+      ab = true;
+    } else if (arg === "--fast") {
+      fast = true;
+    } else if (arg === "--compare" && next) {
+      compareFile = next;
+      i++;
     } else {
       throw new Error(`Unknown or incomplete argument "${arg}".`);
     }
   }
-  return { fixtures, seeds, maxTime, format, sideSwap, commandLayer, commander, commanderWave, commanderSide, verify };
+  if (ab && compareFile) throw new Error("Use either --ab or --compare, not both.");
+  if (ab) telemetry = true;
+  if (fast && !seedsExplicit) seeds = [42, 7];
+  if (fast) verify = false;
+  return {
+    fixtures,
+    seeds,
+    maxTime,
+    format,
+    sideSwap,
+    commandLayer,
+    commander,
+    commanderWave,
+    commanderSide,
+    verify,
+    telemetry,
+    ab,
+    fast,
+    ...(compareFile ? { compareFile } : {}),
+  };
 }
 
 function stateChecksum(sim: ClientCombatSimulation): string {
@@ -212,7 +258,10 @@ function runFixture(
   seed: number,
   swapped: boolean,
   maxTime: number,
-  options: Pick<CliOptions, "commandLayer" | "commander" | "commanderWave" | "commanderSide">,
+  options: Pick<
+    CliOptions,
+    "commandLayer" | "commander" | "commanderWave" | "commanderSide" | "telemetry"
+  >,
 ): BenchRunResult {
   configureArena(DEFAULT_ARENA_RADIUS);
   const ships = buildCommanderFixture(fixture, seed);
@@ -232,6 +281,12 @@ function runFixture(
     options.commander && options.commanderSide !== "both"
       ? new CommanderPlanner({ wave: options.commanderWave })
       : undefined;
+  const plannerForTelemetry = singlePlanner ?? sim.commander;
+  const plannerTeams: readonly (0 | 1)[] = singlePlanner
+    ? [options.commanderSide === "team0" ? 0 : 1]
+    : [0, 1];
+  const telemetry = options.telemetry ? new CommanderBattleTelemetry(sim) : undefined;
+  if (telemetry) sim.observer = telemetry;
 
   const maxTicks = Math.round(maxTime / FIXED_STEP);
   const durations: number[] = [];
@@ -244,9 +299,11 @@ function runFixture(
       singlePlanner.update(sim);
       sim.issueTeamCommand = original;
     }
+    telemetry?.beginTick(sim);
     const start = performance.now();
     sim.update(FIXED_STEP);
     durations.push(performance.now() - start);
+    telemetry?.endTick(sim, plannerForTelemetry, FIXED_STEP, plannerTeams);
     ticks++;
     if (sim.winner !== null) break;
   }
@@ -308,6 +365,7 @@ function runFixture(
     updateAvgMs: avg,
     updateP95Ms: p95,
     updateMaxMs: max,
+    ...(telemetry ? { telemetry: telemetry.report() } : {}),
   };
 }
 
@@ -409,9 +467,96 @@ function printSummary(summary: FixtureSummary): void {
   );
 }
 
+function loadComparableRuns(path: string): ComparableRun[] {
+  let parsed: unknown;
+  try {
+    const raw = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(
+      `Failed to read --compare file "${path}": ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  const rows = Array.isArray(parsed) ? parsed : (parsed as { runs?: unknown })?.runs;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error(`Invalid --compare file "${path}": expected non-empty runs array`);
+  }
+  for (const row of rows) {
+    const candidate = row as Partial<ComparableRun> | null;
+    if (
+      !candidate ||
+      typeof candidate.fixture !== "string" ||
+      typeof candidate.seed !== "number" ||
+      typeof candidate.swapped !== "boolean" ||
+      !Array.isArray(candidate.vitals) ||
+      candidate.vitals.length !== 2 ||
+      !Array.isArray(candidate.alive) ||
+      candidate.alive.length !== 2 ||
+      !Array.isArray(candidate.powerShare) ||
+      candidate.powerShare.length !== 2 ||
+      typeof candidate.timeS !== "number"
+    ) {
+      throw new Error(`Invalid --compare file "${path}": malformed run row`);
+    }
+  }
+  return rows as ComparableRun[];
+}
+
+function formatSigned(value: number, digits = 1): string {
+  const rounded = Number(value.toFixed(digits));
+  const sign = rounded > 0 ? "+" : "";
+  return `${sign}${rounded.toFixed(digits)}`;
+}
+
+function printComparison(
+  comparison: RunSetComparison,
+  controlLabel: string,
+  candidateLabel: string,
+): void {
+  console.log("");
+  console.log(
+    `=== PAIRED COMPARISON (${controlLabel} -> ${candidateLabel}) pairs=${comparison.pairs}` +
+      (comparison.unmatchedControl || comparison.unmatchedCandidate
+        ? ` unmatched control=${comparison.unmatchedControl} candidate=${comparison.unmatchedCandidate}`
+        : "") +
+      " ===",
+  );
+  console.log("stability counts are candidate better/worse/equal vs control on paired runs");
+  for (const entry of comparison.fixtures) {
+    for (const team of [0, 1] as const) {
+      const d = entry.delta;
+      const s = entry.stability[team];
+      console.log(
+        `${pad(entry.fixture, 24)} pairs=${pad(entry.pairs, 3)} T${team} ` +
+          `dAlive=${formatSigned(d.alive[team], 2)} dHP=${formatSigned(d.hp[team], 0)} ` +
+          `dArm=${formatSigned(d.armor[team], 0)} dSh=${formatSigned(d.shield[team], 0)} ` +
+          `dShare=${formatSigned(d.powerShare[team], 1)} ` +
+          `wins=${entry.control.wins[team]}->${entry.candidate.wins[team]} ` +
+          `alive=${s.aliveBetter}/${s.aliveWorse}/${s.aliveEqual} ` +
+          `structure=${s.structureBetter}/${s.structureWorse}/${s.structureEqual}`,
+      );
+    }
+    if (entry.telemetryDelta) {
+      const t = entry.telemetryDelta;
+      for (const team of [0, 1] as const) {
+        console.log(
+          `  T${team} telemetry delta outOfCombat%=${formatSigned(t.outOfCombatShare[team], 1)} ` +
+            `focusDmg%=${formatSigned(t.focusDamageShare[team], 1)} ` +
+            `overkill%=${formatSigned(t.overkillShare[team], 1)} ` +
+            `focusSwitches=${formatSigned(t.focusSwitches[team], 1)} ` +
+            `formS=${formatSigned(t.formS[team], 1)} ` +
+            `directiveChanges=${formatSigned(t.directiveChanges[team], 1)}`,
+        );
+      }
+    }
+  }
+}
+
 function main(): void {
   const options = parseArgs(process.argv.slice(2));
+  const previousRows = options.compareFile ? loadComparableRuns(options.compareFile) : undefined;
   const runs: BenchRunResult[] = [];
+  const controlRuns: BenchRunResult[] = [];
   const summaries: FixtureSummary[] = [];
   const audit: Array<{ fixture: CommanderFixtureId; ok: boolean; detail: string }> = [];
 
@@ -451,6 +596,17 @@ function main(): void {
         runs.push(result);
         fixtureRows.push(result);
         if (options.format === "table") printRun(result);
+        if (options.ab) {
+          controlRuns.push(
+            runFixture(fixture, seed, swapped, options.maxTime, {
+              commandLayer: false,
+              commander: false,
+              commanderWave: options.commanderWave,
+              commanderSide: "both",
+              telemetry: options.telemetry,
+            }),
+          );
+        }
 
         if (options.verify && determinismOk === null) {
           const repeat = runFixture(fixture, seed, swapped, options.maxTime, options);
@@ -473,6 +629,10 @@ function main(): void {
     }
   }
 
+  let comparison: RunSetComparison | undefined;
+  if (options.ab) comparison = compareRunSets(controlRuns, runs);
+  else if (previousRows) comparison = compareRunSets(previousRows, runs);
+
   if (options.format === "json") {
     console.log(
       JSON.stringify(
@@ -484,16 +644,29 @@ function main(): void {
             sideSwap: options.sideSwap,
             commandLayer: options.commandLayer,
             verify: options.verify,
+            telemetry: options.telemetry,
+            ab: options.ab,
+            fast: options.fast,
+            ...(options.compareFile ? { compareFile: options.compareFile } : {}),
           },
           audit,
           runs,
           summaries,
+          ...(comparison ? { comparison } : {}),
         },
         null,
         2,
       ),
     );
     return;
+  }
+
+  if (comparison) {
+    printComparison(
+      comparison,
+      options.ab ? "commander-off control" : (options.compareFile ?? "previous"),
+      options.ab ? "candidate" : "current",
+    );
   }
 
   console.log("=== SUMMARY ===");

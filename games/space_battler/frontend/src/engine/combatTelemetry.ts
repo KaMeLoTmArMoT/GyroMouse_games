@@ -11,6 +11,12 @@ export interface CombatObserver {
     weapon: WeaponType | "ram" | "radiation",
     before: readonly number[],
   ): void;
+  /** Optional diagnostics hook: hull damage on a killing hit beyond remaining hull. */
+  onOverkill?(
+    target: Readonly<ShipState>,
+    sourceId: string | undefined,
+    excessHullDamage: number,
+  ): void;
   onShieldRegen(ship: Readonly<ShipState>, amount: number): void;
   onMountDecision(
     ship: Readonly<ShipState>,

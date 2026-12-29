@@ -181,6 +181,7 @@ Wave 2 (forced waypoint/retreat geometry) regressed (slower, less stable) and st
 
 - Side/map bias investigation: baseline 10-seed same-vs-same 5v5 was 6/4 left/right (small-sample), with T0/T1 balanced by side-swap. Root cause was fixture ID tie-break order attached to physical ships; fixed by balanced alternating ID assignment and ID swap on side-swap. Larger-seed baseline should be rerun before claiming symmetric superiority.
 - Focus target is currently a navigation/fighter-mission hook; fire-control focus and overkill budget are not fully enforced.
+- `CommanderPlanner.update` currently re-evaluates the coordinator every tick: `lastDecisionPower` stores fleet power (`assessment.ownPower`) but `shipDrop` subtracts the alive ship count, so the acceleration condition is effectively always true. A naive 3 s + loss-event cadence fix was benchmarked full-matrix and regressed larger-fleet force preservation (10v10 both-both survivors 4.75 -> 3.66 per run, 12v12 4.75 -> 3.75), so it was reverted; this needs a behavior-preserving optimization (e.g. cached assessment consumed with identical timing) and a separate benchmark.
 - Command goal/budget fields exist in schema but are not yet fully enforced by runtime completion/failure checks.
 - `TARGET_OVERRIDE` worker command is still unsupported; remnant continuation/worker UI routing for team commands is not implemented.
 - No calibrated combat/simulation hyperparameters were changed.
@@ -223,11 +224,11 @@ Prerequisites: deterministic budgeted operation, own/target state derived only f
 
 ### 10.4 Recommended order of work
 
-1. **Tools and tactical telemetry first (highest ROI).**
+1. **Tools and tactical telemetry first (highest ROI) — core implemented, see Section 10.5.**
    - Single-command A/B harness comparing baseline vs candidate on paired seeds/fixtures, with paired deltas and stability summaries; fast 2-seed screening mode before the full 6-seed x side-swap matrix.
    - Telemetry: per-group idle/out-of-combat time, time to first contact, losses by group, focus target switches, focus damage share, overkill share, directive durations.
-   - Component ablation flags in `CommanderOptions` and invariant tests (fog isolation, deterministic ordering, TTL/preemption, no 60 Hz full-population scans).
-   - Success criterion: one run produces a decisive diagnosis of where 10v10/12v12 participation or focus breaks down.
+   - Component ablation flags in `CommanderOptions` and invariant tests (fog isolation, deterministic ordering, TTL/preemption, no 60 Hz full-population scans). Fog isolation and existing TTL/preemption/determinism tests are green; ablation flags and the behavior-preserving 60 Hz scan fix remain follow-ups.
+   - Success criterion: one run produces a decisive diagnosis of where 10v10/12v12 participation or focus breaks down. Satisfied for seed 42 (see Section 10.5).
 2. **Command contract hardening (small).**
    - Implement runtime goal completion (dead target, budget/time exhausted) and enforce `budget` fields.
    - Diagnose whether focus actually changes fire control or only navigation range, and measure overkill before changing focus hooks.
@@ -240,3 +241,32 @@ Prerequisites: deterministic budgeted operation, own/target state derived only f
    - Success criterion: rollout score correlates with full-sim outcomes, overhead remains small, and paired 6-seed x side-swap deltas are stable.
 
 Avoid a wholesale rewrite to a behavior-tree/HTN framework now: the existing coordinator -> group -> executor hierarchy already matches the literature, and the expected gains are from spatial awareness, observability, and bounded prediction rather than a new architecture.
+
+### 10.5 Step 1 implementation: tools and tactical telemetry
+
+Core Step 1 tooling is implemented in the benchmark harness without changing commander or combat behavior by default:
+
+- `frontend/bench/commanderTelemetry.ts`: deterministic `CommanderBattleTelemetry` observer. It samples active commands once per fixed step (begin/end tick), records damage/overkill events through `CombatObserver`, and never mutates simulation state. The optional `CombatObserver.onOverkill` hook in `combatTelemetry.ts` is called from the two hull-damage paths in `shipWeaponSystem.ts`; observers that omit it see no behavioral change. Re-running the `capital_5v5` seed 42 control reproduced the predecessor checksum (`26007ee6795a0d74`) exactly.
+- `frontend/bench/commanderCompare.ts`: pairs control and candidate runs by `(fixture, seed, side-swap)` and reports per-fixture paired deltas, win counts, and stability counts (`aliveBetter/Worse/Equal`, `structureBetter/Worse/Equal`) for survivors, HP/armor/shield, and power share, plus telemetry deltas.
+- `frontend/bench/commanderBench.ts`: new flags `--telemetry`, `--ab` (runs commander-off control alongside the candidate in one command), `--compare <bench.json>` (pairs against a previous result file), and `--fast` (defaults to seeds `42,7` and disables determinism reruns when no explicit `--seeds` is given). Default behavior remains commander-off unless `--commander` is passed.
+
+Metric definitions:
+
+- `firstContactS` per team and per group: simulation time of the first hostile damage event involving that team/group.
+- `losses`, `lossTimesS`: per-group destroyed ships and their destruction times; `damageDealt`/`damageTaken` include applied shield + armor + hull damage.
+- `focusDamage` / `focusDamageShare`: applied damage dealt to the target that matches the attacker group's active `focusTargetId` at the start of the tick, divided by all applied damage.
+- `focusSwitches`: count of non-null group focus-target changes between samples.
+- `overkillShare`: excess hull damage on killing blows (over and above remaining hull) divided by `applied hull damage + excess hull damage`. This isolates wasted damage from the killing shot; it is not part of `sim.stats`.
+- `outOfCombatS` / `outOfCombatShare`: accumulated fixed-step time after the team's first contact during which an alive group has neither dealt nor received damage for more than 2.5 s, divided by its alive-after-contact time. `formS` is accumulated time with active task state `form` over the same denominator.
+- `directiveChanges` and `directiveDurationsS`: coordinator directive duration in simulation seconds, computed from `CommanderPlanner.decisions` (filtered to the commanded side in one-sided runs).
+
+Tests added: `tests/commanderTelemetry.test.ts` (focus/overkill attribution, group losses/contact, directive durations, determinism, state-unchanged check), `tests/commanderCompare.test.ts` (paired deltas/stability/unmatched-input errors), and a fog-isolation test in `tests/commanderPlanner.test.ts` proving `assessTeams` ignores unseen enemy state and reads only `TeamIntel` positions/neutral ghost condition.
+
+Initial validation runs (seed 42, 300 s, side-swap, wave 1, one-sided `--commander-side team0 --ab --telemetry`, team0 vs commander-off team1 baseline):
+
+- `mixed_10v10_same`: team0 wins 2/2. Team0 `outOfCombatShare` is 37.5%/22.6% (delta +7.15 points vs control), driven by group 4 (4 corvettes): 76.6%/68.6% out of combat, only 852-1,879 damage dealt (vs group 6 cruisers 115k-141k), and all 4 corvettes lost at 35-88 s. Focus damage share is 44.7-54.6%, focus switches 9-25, overkill 3.3-5.1%, form time 268-344 s. Diagnosis: the corvette screen group's participation/damage is the bottleneck; overkill is minor.
+- `mixed_12v12_same`: team0 wins 2/2. Group 4 corvettes are 71.8%/35.3% out of combat and group 3 torpedo bombers 57.4%/53.1% out of combat; both groups die early with ~1.0k-1.7k damage each. Focus damage share is 53.0-55.8%, overkill 4.4-6.3%, focus switches 6-7, form time 242-304 s. Diagnosis: screen/strike participation is again the main gap, while overkill is not the primary loss driver.
+
+Detected follow-up (not kept): the planner's `shipDrop` condition compares stored fleet power with alive ship count, so the coordinator runs a full assessment every tick. A correct 3 s cadence + loss-event trigger was benchmarked full-matrix (6 seeds x side-swap, 4 fixtures, both-both and one-sided) and lowered 12v12 update overhead (~0.57 -> 0.51 ms both-both), but regressed force preservation (both-both total survivors per run: 10v10 4.75 -> 3.66, 12v12 4.75 -> 3.75) and one-sided leverage on 7v7/12v12. It was reverted. Keep the telemetry diagnosis, fix the scan later with behavior-preserving caching/timing, and benchmark it as a separate step.
+
+Remaining Step 1 tools: expose per-component ablation flags in `CommanderOptions`/harness once a component's diagnosis is actionable; telemetry and paired A/B screening are ready now. Suggested immediate use: run `--fast` screens on 10v10/12v12 to confirm the screen-group participation hypothesis before implementing the influence-map/idle routing work in Step 3.

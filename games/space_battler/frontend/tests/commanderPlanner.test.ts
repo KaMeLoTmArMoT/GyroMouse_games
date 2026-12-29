@@ -4,6 +4,7 @@ import { CommanderPlanner } from "../src/engine/commanderPlanner";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
 import { findNavigationTarget } from "../src/engine/shipNavigationSystem";
 import { ClientCombatSimulation } from "../src/engine/simulation";
+import { INTEL_GHOST, INTEL_SPOTTED, TeamIntel } from "../src/engine/teamIntel";
 import { buildCommanderFixture } from "../bench/commanderFixtures";
 
 const FIXED_STEP = 1 / 60;
@@ -40,6 +41,45 @@ describe("commander assessment", () => {
     expect(team0.frontAxis[0]).toBeGreaterThan(0);
     expect(team1.frontAxis[0]).toBeLessThan(0);
     expect(team0.focusCandidates[0]?.id).toBeTruthy();
+  });
+
+  it("uses only TeamIntel contacts and never hidden enemy state under fog", () => {
+    const sim = new ClientCombatSimulation("empty_void", { intelEnabled: true });
+    for (const ship of buildCommanderFixture("capital_5v5", 42)) sim.addShip(ship);
+    const intel = sim.teamIntel;
+    const [hidden] = assessTeams(sim.ships, true, intel);
+    expect(hidden.enemyContacts).toHaveLength(0);
+    expect(hidden.enemyPower).toBe(0);
+
+    const enemy = sim.ships.find((ship) => ship.team === 1);
+    expect(enemy).toBeDefined();
+    if (!enemy) return;
+    const enemySlot = enemy.shipSlot;
+    expect(enemySlot).toBeDefined();
+    if (enemySlot === undefined) return;
+    enemy.pos = [4900, -1234];
+    enemy.hullCurrent = 1;
+    enemy.shieldCurrent = 0;
+    const [stillHidden] = assessTeams(sim.ships, true, intel);
+    expect(stillHidden).toEqual(hidden);
+
+    intel.teams[0].status[enemySlot] = INTEL_GHOST;
+    intel.teams[0].lastX[enemySlot] = 777;
+    intel.teams[0].lastY[enemySlot] = -888;
+    const [ghostView] = assessTeams(sim.ships, true, intel);
+    expect(ghostView.enemyContacts).toHaveLength(1);
+    expect(ghostView.enemyContacts[0].pos).toEqual([777, -888]);
+    expect(ghostView.enemyContacts[0].condition).toBe(1);
+    expect(ghostView.enemyContacts[0].spotted).toBe(false);
+
+    intel.teams[0].status[enemySlot] = INTEL_SPOTTED;
+    const [spottedView] = assessTeams(sim.ships, true, intel);
+    expect(spottedView.enemyContacts[0].pos).toEqual(enemy.pos);
+    expect(spottedView.enemyContacts[0].condition).toBe(1);
+    expect(spottedView.enemyContacts[0].spotted).toBe(true);
+
+    const [noIntelView] = assessTeams(sim.ships, false, new TeamIntel());
+    expect(noIntelView.enemyContacts).toHaveLength(5);
   });
 });
 
