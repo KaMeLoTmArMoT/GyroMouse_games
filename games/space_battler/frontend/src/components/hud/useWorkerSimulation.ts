@@ -13,17 +13,20 @@ export function useWorkerSimulation(
   intelEnabled = false,
   reworkPresetId?: string,
   reworkSeed = 42,
+  commandLayerEnabled = false,
 ) {
   const [workerClient, setWorkerClient] = useState<SimulationWorkerClient>();
   const workerPresenter = useRef<SimulationPresenter | null>(null);
   const onTickRef = useRef(onTick);
   const intelEnabledRef = useRef(intelEnabled);
+  const commandLayerEnabledRef = useRef(commandLayerEnabled);
   const reworkPresetIdRef = useRef(reworkPresetId);
   const reworkSeedRef = useRef(reworkSeed);
 
   useLayoutEffect(() => {
     onTickRef.current = onTick;
     intelEnabledRef.current = intelEnabled;
+    commandLayerEnabledRef.current = commandLayerEnabled;
     reworkPresetIdRef.current = reworkPresetId;
     reworkSeedRef.current = reworkSeed;
   });
@@ -37,6 +40,7 @@ export function useWorkerSimulation(
       ships: sim.ships,
       orders: [...sim.orders.values()],
       intelEnabled: intelEnabledRef.current,
+      commandLayerEnabled: commandLayerEnabledRef.current,
       reworkPresetId: reworkPresetIdRef.current,
       reworkSeed: reworkSeedRef.current,
     });

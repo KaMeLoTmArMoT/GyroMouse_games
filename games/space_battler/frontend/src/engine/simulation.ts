@@ -90,7 +90,7 @@ export class ClientCombatSimulation {
   mapObstacles: MapObstacle[];
   readonly selectedMap: BattleMapId;
   intelEnabled: boolean;
-  readonly commandLayerEnabled: boolean;
+  commandLayerEnabled: boolean;
   readonly commanderEnabled: boolean;
   readonly commandTelemetry: CommandTelemetry;
   readonly commands: TeamCommandLayer;
@@ -151,6 +151,18 @@ export class ClientCombatSimulation {
       );
     } else {
       this.teamIntel.clear();
+    }
+  }
+
+  setCommandLayerEnabled(enabled: boolean): void {
+    if (this.commandLayerEnabled === enabled) return;
+    this.commandLayerEnabled = enabled;
+    if (enabled) {
+      if (!this.commander) this.commander = new CommanderPlanner({ wave: this.commanderWave });
+    } else {
+      for (const cmd of this.commands.listActive(this.timeElapsed)) {
+        this.commands.revoke(cmd.team, cmd.groupId, this.timeElapsed);
+      }
     }
   }
   readonly shieldHaven = new ShieldHavenSystem();

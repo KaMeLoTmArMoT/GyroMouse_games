@@ -196,6 +196,32 @@ describe("simulation worker host and client", () => {
     expect(await stepped).toBe(2);
     await client.dispose();
   });
+
+  it("toggles commandLayerEnabled on and off via SET_COMMAND_LAYER", async () => {
+    vi.stubGlobal("Worker", TransferWorker);
+    const client = new SimulationWorkerClient(config);
+    await client.ready;
+    const authoritative = TransferWorker.instances[0].host.simulation;
+    expect(authoritative?.commandLayerEnabled).toBe(false);
+    expect(authoritative?.commander).toBeUndefined();
+    expect(client.latestSnapshot?.presentation?.activeCommands).toBeUndefined();
+
+    await client.command({ kind: "SET_COMMAND_LAYER", commandLayerEnabled: true });
+    expect(authoritative?.commandLayerEnabled).toBe(true);
+    expect(authoritative?.commander).toBeDefined();
+
+    const stepped = client.step(2);
+    await vi.runAllTimersAsync();
+    await stepped;
+    expect(authoritative?.getActiveTeamCommands().length).toBeGreaterThan(0);
+    expect(client.latestSnapshot?.presentation?.activeCommands?.length).toBeGreaterThan(0);
+
+    await client.command({ kind: "SET_COMMAND_LAYER", commandLayerEnabled: false });
+    expect(authoritative?.commandLayerEnabled).toBe(false);
+    expect(authoritative?.commands.listActive(authoritative.timeElapsed)).toHaveLength(0);
+    expect(client.latestSnapshot?.presentation?.activeCommands).toBeUndefined();
+    await client.dispose();
+  });
   it("runs the production worker entry on an OS thread with snapshot and event parity", async () => {
     vi.useRealTimers();
     class ThreadWorker {

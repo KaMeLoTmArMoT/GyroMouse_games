@@ -38,7 +38,8 @@ export type SimulationWorkerCommand =
   | { kind: "STANCE"; groupId: number; stance: EngagementStance }
   | { kind: "TARGET_PRIORITY"; groupId: number; priority: TargetPriority }
   | { kind: "TARGET_OVERRIDE"; shipId: string; targetId: string | null }
-  | { kind: "SET_INTEL"; intelEnabled: boolean };
+  | { kind: "SET_INTEL"; intelEnabled: boolean }
+  | { kind: "SET_COMMAND_LAYER"; commandLayerEnabled: boolean };
 
 export type SimulationWorkerRequest =
   | { type: "INIT"; epoch: number; config: SimulationWorkerConfig; buffers: ArrayBuffer[] }

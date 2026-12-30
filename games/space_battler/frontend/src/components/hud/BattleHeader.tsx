@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Film,
+  Flag,
   RotateCcw,
   SkipForward,
   Swords,
@@ -27,6 +28,8 @@ interface BattleHeaderProps {
   onTogglePerformance: () => void;
   fogOfWar: boolean;
   onToggleFogOfWar: () => void;
+  commandLayerEnabled: boolean;
+  onToggleCommandLayer: () => void;
   intelView: IntelView;
   onSelectIntelView: (view: IntelView) => void;
   muted: boolean;
@@ -48,6 +51,8 @@ export function BattleHeader({
   onTogglePerformance,
   fogOfWar,
   onToggleFogOfWar,
+  commandLayerEnabled,
+  onToggleCommandLayer,
   intelView,
   onSelectIntelView,
   muted,
@@ -155,6 +160,19 @@ export function BattleHeader({
             }`}
           >
             {fogOfWar ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} Fog
+          </button>
+          <button
+            type="button"
+            onClick={onToggleCommandLayer}
+            aria-pressed={commandLayerEnabled}
+            title="Toggle Commander AI"
+            className={`px-2 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 cursor-pointer ${
+              commandLayerEnabled
+                ? "border-cyan-700 text-cyan-400 bg-cyan-950/40"
+                : "border-zinc-800 text-zinc-400 bg-zinc-900 hover:text-zinc-200"
+            }`}
+          >
+            <Flag className="w-3.5 h-3.5" /> CMD
           </button>
           <div
             className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-0.5"

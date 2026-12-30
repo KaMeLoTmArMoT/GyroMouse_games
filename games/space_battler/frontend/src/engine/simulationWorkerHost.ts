@@ -213,6 +213,10 @@ export class SimulationWorkerHost {
       sim.setIntelEnabled(command.intelEnabled);
       return;
     }
+    if (command.kind === "SET_COMMAND_LAYER") {
+      sim.setCommandLayerEnabled(command.commandLayerEnabled);
+      return;
+    }
     if (command.kind === "GROUP_ORDER") {
       sim.setGroupOrder({ ...command.order });
       return;

@@ -58,10 +58,15 @@ export function assembleSimulation(
   crewVeterancy: Record<"blue" | "red", CrewVeterancy>,
   intelEnabled = false,
   reworkPresetId?: ReworkPresetId,
+  commandLayerEnabled = false,
 ): ClientCombatSimulation {
   if (reworkPresetId) {
     configureArena(DEFAULT_ARENA_RADIUS);
-    const s = new ClientCombatSimulation(selectedMap, { intelEnabled });
+    const s = new ClientCombatSimulation(selectedMap, {
+      intelEnabled,
+      commandLayerEnabled,
+      commanderEnabled: commandLayerEnabled,
+    });
     s.crewVeterancy = { 0: crewVeterancy.blue, 1: crewVeterancy.red };
     const reinforcements = getReworkPreset(reworkPresetId).reinforcements;
     if (reinforcements) {
@@ -78,7 +83,11 @@ export function assembleSimulation(
   const arenaRadius = computeDynamicArenaRadius(blueSlots, redSlots);
   configureArena(arenaRadius);
   const baseX = Math.round(1100 * (arenaRadius / DEFAULT_ARENA_RADIUS));
-  const s = new ClientCombatSimulation(selectedMap, { intelEnabled });
+  const s = new ClientCombatSimulation(selectedMap, {
+    intelEnabled,
+    commandLayerEnabled,
+    commanderEnabled: commandLayerEnabled,
+  });
   s.crewVeterancy = { 0: crewVeterancy.blue, 1: crewVeterancy.red };
 
   for (const ship of buildFleetFromSlots(blueSlots, 0, -baseX, 0, false, s.mapObstacles))
@@ -105,6 +114,7 @@ export default function App() {
   const [ingressRevision, setIngressRevision] = useState(0);
   const [showPerformance, setShowPerformance] = useState(loadInitialPerformanceHud);
   const [fogOfWar, setFogOfWar] = useState(loadInitialFogOfWar);
+  const [commandLayerEnabled, setCommandLayerEnabled] = useState(false);
   const [intelView, setIntelView] = useState<IntelView>(loadInitialIntelView);
   const performanceSamples = useRef(new PerformanceSamples());
   const [tick, setTick] = useState<number>(0);
@@ -196,6 +206,8 @@ export default function App() {
     () => setTick((tick) => (tick + 1) % 10000),
     fogOfWar,
     parseReworkPresetId(enemyPresetId),
+    42,
+    commandLayerEnabled,
   );
 
   useEffect(() => {
@@ -226,6 +238,7 @@ export default function App() {
         crewVeterancy,
         fogOfWar,
         reworkPresetId,
+        commandLayerEnabled,
       );
       setSim(s);
       setSelectedShipId(s.ships[0]?.id ?? null);
@@ -265,6 +278,7 @@ export default function App() {
       crewVeterancy,
       fogOfWar,
       parseReworkPresetId(enemyPresetId),
+      commandLayerEnabled,
     );
     setSim(s);
     setSelectedShipId(s.ships[0]?.id ?? null);
@@ -311,7 +325,11 @@ export default function App() {
 
   const continueBattle = () => {
     if (!canContinueWithRemnants) return;
-    const next = new ClientCombatSimulation(sim.selectedMap, { intelEnabled: fogOfWar });
+    const next = new ClientCombatSimulation(sim.selectedMap, {
+      intelEnabled: fogOfWar,
+      commandLayerEnabled,
+      commanderEnabled: commandLayerEnabled,
+    });
     next.crewVeterancy = { ...sim.crewVeterancy };
     for (const ship of structuredClone(sim.ships)) next.addShip(ship);
     for (const order of sim.orders.values()) next.setGroupOrder({ ...order });
@@ -392,6 +410,15 @@ export default function App() {
           sim.setIntelEnabled(next);
           if (workerClient) {
             void workerClient.command({ kind: "SET_INTEL", intelEnabled: next });
+          }
+        }}
+        commandLayerEnabled={commandLayerEnabled}
+        onToggleCommandLayer={() => {
+          const next = !commandLayerEnabled;
+          setCommandLayerEnabled(next);
+          sim.setCommandLayerEnabled(next);
+          if (workerClient) {
+            void workerClient.command({ kind: "SET_COMMAND_LAYER", commandLayerEnabled: next });
           }
         }}
         intelView={intelView}
