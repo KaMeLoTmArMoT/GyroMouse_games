@@ -5,7 +5,8 @@ import type { PerformanceSamples } from "../components/PerformanceHud";
 import { spaceAudio } from "../engine/audioEngine";
 import type { ClientCombatSimulation } from "../engine/simulation";
 import type { SimulationWorkerClient } from "../engine/simulationWorkerClient";
-import type { IntelView } from "../types/combat";
+import type { CommandOverlayEntry } from "../engine/simulationPresentationMetadata";
+import type { IntelView, ShipState } from "../types/combat";
 import { VisualEffectsManager } from "./effects";
 import type { RangeLegendKey } from "./shipRenderer";
 import { SimulationPresenter } from "./simulationPresenter";
@@ -27,6 +28,11 @@ import {
   panCameraToWorldPoint,
   renderTacticalMinimap,
 } from "./tacticalMinimap";
+import {
+  commandWaypointLabel,
+  hitTestCommandCircle,
+  type SelectedCommandGroup,
+} from "./tacticalOverlays";
 import { dispatchWorkerPresentationEvents } from "./workerPresentationEvents";
 
 export { clampCameraPitch, pitchVerticalScale, screenToWorldPoint };
@@ -39,6 +45,74 @@ const RANGE_LEGEND_ITEMS: ReadonlyArray<{ key: RangeLegendKey; label: string; co
   { key: "torp", label: "Torp", color: "#fb7185" },
   { key: "shield", label: "Shield", color: "#67e8f9" },
 ];
+
+interface CommandGroupBadgeInfo {
+  team: number;
+  groupId: number;
+  directive?: string;
+  priority?: string;
+  taskState?: string;
+  membersSummary: string;
+  memberCount: number;
+  focusTargetLabel: string | null;
+  destinationLabel: string | null;
+}
+
+function summarizeGroupMembers(ships: readonly ShipState[], team: number, groupId: number): {
+  summary: string;
+  count: number;
+} {
+  const counts = new Map<string, number>();
+  let total = 0;
+  for (let i = 0; i < ships.length; i++) {
+    const ship = ships[i];
+    if (!ship.isAlive || ship.isDocked || ship.isDebris) continue;
+    if (ship.team !== team || ship.groupId !== groupId) continue;
+    const key = ship.hullClass.replaceAll("_", " ");
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    total++;
+  }
+  if (total === 0) return { summary: "no active ships", count: 0 };
+  const parts: string[] = [];
+  for (const [hull, n] of counts.entries()) {
+    parts.push(`${n} ${hull}${n === 1 ? "" : "s"}`);
+  }
+  return { summary: parts.join(", "), count: total };
+}
+
+function buildCommandBadgeInfo(
+  group: SelectedCommandGroup,
+  commands: readonly CommandOverlayEntry[] | undefined,
+  ships: readonly ShipState[],
+): CommandGroupBadgeInfo | null {
+  if (!commands) return null;
+  const cmd = commands.find((c) => c.team === group.team && c.groupId === group.groupId);
+  if (!cmd) return null;
+  const members = summarizeGroupMembers(ships, group.team, group.groupId);
+  const focusTarget = cmd.focusTargetId
+    ? ships.find((s) => s.id === cmd.focusTargetId && s.isAlive)
+    : undefined;
+  const focusTargetLabel = focusTarget
+    ? `${focusTarget.name} (${focusTarget.hullClass.replaceAll("_", " ")})`
+    : cmd.focusTargetId;
+  const destinationLabel = cmd.retreatPoint
+    ? "RETREAT"
+    : cmd.waypoint
+      ? commandWaypointLabel(cmd)
+      : null;
+
+  return {
+    team: group.team,
+    groupId: group.groupId,
+    directive: cmd.directive?.replaceAll("_", " "),
+    priority: cmd.priority?.replaceAll("_", " "),
+    taskState: cmd.taskState,
+    membersSummary: members.summary,
+    memberCount: members.count,
+    focusTargetLabel,
+    destinationLabel,
+  };
+}
 
 interface TacticalCanvasProps {
   sim: ClientCombatSimulation;
@@ -77,6 +151,19 @@ export function TacticalCanvas({
   const minimapDraggingRef = useRef(false);
   const [hoveredLegendKey, setHoveredLegendKey] = useState<RangeLegendKey | null>(null);
   const hoveredLegendKeyRef = useRef<RangeLegendKey | null>(null);
+  const [selectedCommandState, setSelectedCommandState] = useState<{
+    sim: ClientCombatSimulation;
+    ingressRevision: number;
+    group: SelectedCommandGroup;
+  } | null>(null);
+  const selectedCommandGroup =
+    selectedCommandState &&
+    selectedCommandState.sim === sim &&
+    selectedCommandState.ingressRevision === ingressRevision
+      ? selectedCommandState.group
+      : null;
+  const selectedCommandGroupRef = useRef<SelectedCommandGroup | null>(null);
+  const [commandBadge, setCommandBadge] = useState<CommandGroupBadgeInfo | null>(null);
   const intelViewRef = useRef(intelView);
   const fogOfWarRef = useRef(fogOfWarEnabled);
   const selectedShipIdRef = useRef(selectedShipId);
@@ -85,6 +172,20 @@ export function TacticalCanvas({
     fogOfWarRef.current = fogOfWarEnabled;
     selectedShipIdRef.current = selectedShipId;
   }, [intelView, fogOfWarEnabled, selectedShipId]);
+  useEffect(() => {
+    selectedCommandGroupRef.current = selectedCommandGroup;
+  }, [selectedCommandGroup]);
+
+  const updateSelectedCommandGroup = (group: SelectedCommandGroup | null) => {
+    if (!group) {
+      setSelectedCommandState(null);
+      setCommandBadge(null);
+      return;
+    }
+    setSelectedCommandState({ sim, ingressRevision, group });
+    const state = presenter.state;
+    setCommandBadge(buildCommandBadgeInfo(group, state.getActiveTeamCommands?.(), state.ships));
+  };
   const effectsRef = useRef<VisualEffectsManager>(new VisualEffectsManager());
   const pendingIngressRef = useRef(false);
   const pendingWarpIngressRef = useRef(false);
@@ -120,10 +221,27 @@ export function TacticalCanvas({
   }, [sim, ingressRevision]);
 
   useEffect(() => {
+    if (!selectedCommandGroup) return;
+    const refresh = () => {
+      const state = presenter.state;
+      const info = buildCommandBadgeInfo(
+        selectedCommandGroup,
+        state.getActiveTeamCommands?.(),
+        state.ships,
+      );
+      setCommandBadge(info);
+      if (!info) {
+        setSelectedCommandState(null);
+      }
+    };
+    const timer = window.setInterval(refresh, 250);
+    return () => window.clearInterval(timer);
+  }, [selectedCommandGroup, presenter]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target;
       if (
-        e.key.toLowerCase() !== "f" ||
         e.repeat ||
         e.ctrlKey ||
         e.metaKey ||
@@ -131,6 +249,14 @@ export function TacticalCanvas({
         (target instanceof HTMLElement &&
           (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))
       ) {
+        return;
+      }
+      if (e.key === "Escape") {
+        setSelectedCommandState(null);
+        setCommandBadge(null);
+        return;
+      }
+      if (e.key.toLowerCase() !== "f") {
         return;
       }
       const ship = presentation.ships.find((s) => s.id === selectedShipId && s.isAlive);
@@ -295,6 +421,7 @@ export function TacticalCanvas({
           intelView,
           fogOfWarEnabled,
           hoveredLegendKeyRef.current,
+          selectedCommandGroupRef.current,
         );
         const minimapCanvas = minimapCanvasRef.current;
         if (minimapCanvas) {
@@ -376,8 +503,38 @@ export function TacticalCanvas({
     if (!mode) return;
     dragModeRef.current = null;
     if (mode === "pan" && !hasDraggedRef.current && canvasRef.current) {
+      const canvas = canvasRef.current;
+      const activeCommands = presentation.getActiveTeamCommands?.();
+      if (activeCommands && activeCommands.length > 0) {
+        const rect = canvas.getBoundingClientRect();
+        const clickX = ((e.clientX - rect.left) * canvas.clientWidth) / rect.width;
+        const clickY = ((e.clientY - rect.top) * canvas.clientHeight) / rect.height;
+        const [worldX, worldY] = screenToWorldPoint(
+          clickX,
+          clickY,
+          canvas.clientWidth,
+          canvas.clientHeight,
+          cameraRef.current,
+        );
+        const hitGroup = hitTestCommandCircle(
+          worldX,
+          worldY,
+          activeCommands,
+          cameraRef.current.zoom,
+          intelView,
+          fogOfWarEnabled,
+          16,
+          pitchVerticalScale(cameraRef.current.pitchDeg),
+        );
+        if (hitGroup) {
+          followRef.current = false;
+          updateSelectedCommandGroup(hitGroup);
+          onSelectShip?.(null);
+          return;
+        }
+      }
       const clickedShip = pickShipAtClientPoint(
-        canvasRef.current,
+        canvas,
         e.clientX,
         e.clientY,
         cameraRef.current,
@@ -386,7 +543,7 @@ export function TacticalCanvas({
         fogOfWarEnabled,
       );
       const projectile = pickProjectileAtClientPoint(
-        canvasRef.current,
+        canvas,
         e.clientX,
         e.clientY,
         cameraRef.current,
@@ -396,6 +553,7 @@ export function TacticalCanvas({
         intelView,
         fogOfWarEnabled,
       );
+      updateSelectedCommandGroup(null);
       if (projectile) {
         followRef.current = false;
         onSelectProjectile?.(projectile);
@@ -576,6 +734,69 @@ export function TacticalCanvas({
           );
         })}
       </div>
+      {selectedCommandGroup && commandBadge && (
+        <div
+          aria-label="Selected command group"
+          onMouseDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          className="absolute top-3 left-3 max-w-[300px] rounded-lg border border-zinc-700/90 bg-zinc-950/90 backdrop-blur-sm shadow-lg px-3 py-2 font-mono text-[11px] leading-snug text-zinc-200 pointer-events-auto"
+        >
+          <div className="flex items-center justify-between gap-3 mb-1">
+            <span
+              className="font-semibold tracking-wide"
+              style={{ color: commandBadge.team === 0 ? "#38bdf8" : "#f87171" }}
+            >
+              {commandBadge.team === 0 ? "BLUE" : "RED"} · GROUP {commandBadge.groupId}
+            </span>
+            <button
+              type="button"
+              aria-label="Close command group overlay"
+              onClick={() => updateSelectedCommandGroup(null)}
+              className="text-zinc-400 hover:text-white px-1 cursor-pointer leading-none"
+            >
+              ×
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-zinc-300">
+            {commandBadge.directive && (
+              <span>
+                DIR: <span className="text-white uppercase">{commandBadge.directive}</span>
+              </span>
+            )}
+            {commandBadge.priority && (
+              <span>
+                PRI: <span className="text-white uppercase">{commandBadge.priority}</span>
+              </span>
+            )}
+            {commandBadge.taskState && (
+              <span>
+                STATE: <span className="text-white uppercase">{commandBadge.taskState}</span>
+              </span>
+            )}
+          </div>
+          <div className="text-zinc-400 mt-1">
+            SHIPS ({commandBadge.memberCount}):{" "}
+            <span className="text-zinc-200">{commandBadge.membersSummary}</span>
+          </div>
+          {commandBadge.focusTargetLabel && (
+            <div className="text-zinc-400">
+              FOCUS: <span className="text-rose-300">{commandBadge.focusTargetLabel}</span>
+            </div>
+          )}
+          {commandBadge.destinationLabel && (
+            <div className="text-zinc-400">
+              DEST:{" "}
+              <span
+                className={
+                  commandBadge.destinationLabel === "RETREAT" ? "text-amber-300" : "text-cyan-300"
+                }
+              >
+                {commandBadge.destinationLabel}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
       {pitchDeg < 89.5 && (
         <button
           type="button"

@@ -39,6 +39,7 @@ import {
   drawRadiationWarning,
   drawTacticalGrid,
   drawTacticalTrajectory,
+  type SelectedCommandGroup,
 } from "./tacticalOverlays";
 import { discVisible, unpitchedStrokeContext, worldViewport } from "./viewport";
 
@@ -196,6 +197,7 @@ export function renderTacticalFrame(
   intelView: IntelView = "god",
   fogOfWarEnabled = false,
   hoveredLegendKey: RangeLegendKey | null = null,
+  selectedCommandGroup: SelectedCommandGroup | null = null,
 ): void {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -329,6 +331,7 @@ export function renderTacticalFrame(
       camera.zoom,
       intelView,
       fogOfWarEnabled,
+      selectedCommandGroup,
     );
   }
 

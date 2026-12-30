@@ -33,8 +33,68 @@ interface GroupCentroidScratch {
   count: number;
 }
 
+export interface SelectedCommandGroup {
+  team: number;
+  groupId: number;
+}
+
+export function commandWaypointLabel(cmd: CommandOverlayEntry): "FLANK" | "MOVE" {
+  return cmd.directive === "flank" ? "FLANK" : "MOVE";
+}
+
+/**
+ * Screen-space hit test for visible command waypoint and retreat circles.
+ * Returns the nearest matching (team, groupId) within `hitRadiusPx`, or null.
+ */
+export function hitTestCommandCircle(
+  worldX: number,
+  worldY: number,
+  commands: readonly CommandOverlayEntry[],
+  zoom: number,
+  intelView: IntelView = "god",
+  fogOfWarEnabled = false,
+  hitRadiusPx = 16,
+  verticalScale = 1,
+): SelectedCommandGroup | null {
+  if (commands.length === 0 || zoom <= 0) return null;
+  const viewerTeam = intelView === "blue" ? 0 : intelView === "red" ? 1 : -1;
+  const yScale = Math.max(0.01, verticalScale);
+  let best: SelectedCommandGroup | null = null;
+  let bestDist = hitRadiusPx;
+
+  for (let i = 0; i < commands.length; i++) {
+    const cmd = commands[i];
+    if (fogOfWarEnabled && viewerTeam !== -1 && cmd.team !== viewerTeam) continue;
+
+    if (cmd.retreatPoint) {
+      const dist = Math.hypot(
+        (worldX - cmd.retreatPoint[0]) * zoom,
+        (worldY - cmd.retreatPoint[1]) * zoom * yScale,
+      );
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = { team: cmd.team, groupId: cmd.groupId };
+      }
+    }
+
+    if (cmd.waypoint && !samePoint2D(cmd.waypoint, cmd.retreatPoint)) {
+      const dist = Math.hypot(
+        (worldX - cmd.waypoint[0]) * zoom,
+        (worldY - cmd.waypoint[1]) * zoom * yScale,
+      );
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = { team: cmd.team, groupId: cmd.groupId };
+      }
+    }
+  }
+
+  return best;
+}
+
 const commandCentroidScratch = new Map<number, GroupCentroidScratch>();
 const commandShipByIdScratch = new Map<string, ShipState>();
+const selectedGroupShipsScratch: ShipState[] = [];
 
 function samePoint2D(
   a: readonly [number, number] | null,
@@ -44,9 +104,51 @@ function samePoint2D(
   return Math.abs(a[0] - b[0]) < 1 && Math.abs(a[1] - b[1]) < 1;
 }
 
+function drawFocusArrow(
+  ctx: CanvasRenderingContext2D,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  targetSize: number,
+  verticalScale: number,
+  arrowLen: number,
+  arrowHalfW: number,
+  dashed: boolean,
+): number {
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const dist = Math.hypot(dx, dy);
+  if (dist <= 1) return 0;
+
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const inset = Math.min(targetSize + 8, dist * 0.35);
+  const tx = toX - ux * inset;
+  const ty = toY - uy * inset;
+
+  ctx.setLineDash(dashed ? [8 * (arrowLen / 8), 6 * (arrowLen / 8)] : []);
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY);
+  ctx.lineTo(tx, ty);
+  strokeWithoutPitch(ctx, verticalScale);
+
+  ctx.setLineDash([]);
+  const px = -uy;
+  const py = ux;
+  ctx.beginPath();
+  ctx.moveTo(tx, ty);
+  ctx.lineTo(tx - ux * arrowLen + px * arrowHalfW, ty - uy * arrowLen + py * arrowHalfW);
+  ctx.lineTo(tx - ux * arrowLen - px * arrowHalfW, ty - uy * arrowLen - py * arrowHalfW);
+  ctx.closePath();
+  ctx.fill();
+  return dist;
+}
+
 /**
  * Total War-style tactical command overlay for live Commander AI / TeamCommandLayer orders.
  * Renders semi-transparent focus-fire arrows and dashed waypoint / retreat routes.
+ * When a command group is selected, highlights every member ship and draws lines from each ship.
  */
 export function drawCommandOverlays(
   ctx: CanvasRenderingContext2D,
@@ -56,12 +158,14 @@ export function drawCommandOverlays(
   zoom: number,
   intelView: IntelView = "god",
   fogOfWarEnabled = false,
+  selectedGroup: SelectedCommandGroup | null = null,
 ): void {
   if (commands.length === 0 || ships.length === 0) return;
 
   const viewerTeam = intelView === "blue" ? 0 : intelView === "red" ? 1 : -1;
   commandCentroidScratch.clear();
   commandShipByIdScratch.clear();
+  selectedGroupShipsScratch.length = 0;
 
   for (let i = 0; i < ships.length; i++) {
     const ship = ships[i];
@@ -76,12 +180,21 @@ export function drawCommandOverlays(
     bucket.x += ship.pos[0];
     bucket.y += ship.pos[1];
     bucket.count++;
+    if (
+      selectedGroup &&
+      ship.team === selectedGroup.team &&
+      ship.groupId === selectedGroup.groupId
+    ) {
+      selectedGroupShipsScratch.push(ship);
+    }
   }
 
   const scale = Math.min(3.5, Math.max(0.75, 1 / Math.max(0.2, zoom)));
   const arrowLen = 8 * scale;
   const arrowHalfW = 4.5 * scale;
   const markerRadius = 4 * scale;
+  const hasSelection = selectedGroup !== null;
+  const labelFont = `${Math.round(9 * scale)}px monospace`;
 
   ctx.save();
   for (let i = 0; i < commands.length; i++) {
@@ -90,52 +203,118 @@ export function drawCommandOverlays(
 
     const bucket = commandCentroidScratch.get(cmd.team * 65536 + cmd.groupId);
     if (!bucket || bucket.count === 0) continue;
+    const isSelected =
+      selectedGroup !== null &&
+      cmd.team === selectedGroup.team &&
+      cmd.groupId === selectedGroup.groupId;
     const cx = bucket.x / bucket.count;
     const cy = bucket.y / bucket.count;
     const teamColor = cmd.team === 0 ? "#38bdf8" : "#f87171";
+    const dimFactor = hasSelection && !isSelected ? 0.5 : 1;
 
-    // 1. Retreat route (amber/orange dashed line + ring marker)
+    // 0. Selected group member highlight rings
+    if (isSelected && selectedGroupShipsScratch.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = teamColor;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 1.8 * scale;
+      ctx.setLineDash([]);
+      for (let m = 0; m < selectedGroupShipsScratch.length; m++) {
+        const member = selectedGroupShipsScratch[m];
+        ctx.beginPath();
+        ctx.arc(member.pos[0], member.pos[1], member.size * 1.45 + 3 * scale, 0, Math.PI * 2);
+        strokeWithoutPitch(ctx, verticalScale);
+      }
+      ctx.restore();
+    }
+
+    // 1. Retreat route (amber/orange dashed line + ring marker + label)
     if (cmd.retreatPoint) {
       const [rx, ry] = cmd.retreatPoint;
       ctx.save();
       ctx.strokeStyle = "#fbbf24";
       ctx.fillStyle = "#fbbf24";
-      ctx.globalAlpha = 0.5;
-      ctx.lineWidth = 1.5 * scale;
+      ctx.globalAlpha = (isSelected ? 0.82 : 0.5) * dimFactor;
+      ctx.lineWidth = (isSelected ? 1.8 : 1.5) * scale;
       ctx.setLineDash([5 * scale, 5 * scale]);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(rx, ry);
-      strokeWithoutPitch(ctx, verticalScale);
+      if (isSelected && selectedGroupShipsScratch.length > 0) {
+        for (let m = 0; m < selectedGroupShipsScratch.length; m++) {
+          const member = selectedGroupShipsScratch[m];
+          ctx.beginPath();
+          ctx.moveTo(member.pos[0], member.pos[1]);
+          ctx.lineTo(rx, ry);
+          strokeWithoutPitch(ctx, verticalScale);
+        }
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(rx, ry);
+        strokeWithoutPitch(ctx, verticalScale);
+      }
 
       ctx.setLineDash([]);
+      if (isSelected) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, markerRadius * 1.85, 0, Math.PI * 2);
+        strokeWithoutPitch(ctx, verticalScale);
+      }
       ctx.beginPath();
       ctx.arc(rx, ry, markerRadius * 1.15, 0, Math.PI * 2);
       strokeWithoutPitch(ctx, verticalScale);
       ctx.beginPath();
       ctx.arc(rx, ry, markerRadius * 0.45, 0, Math.PI * 2);
       ctx.fill();
+
+      const labelY = ry - markerRadius * 1.8 - 4 * scale;
+      counterPitch(ctx, rx, labelY, verticalScale);
+      ctx.globalAlpha = (isSelected ? 0.95 : 0.72) * dimFactor;
+      ctx.font = labelFont;
+      ctx.textAlign = "center";
+      ctx.fillText("RETREAT", rx, labelY);
       ctx.restore();
     }
 
-    // 2. Waypoint route (team-colored dashed line + small circle marker; skip if same as retreatPoint)
+    // 2. Waypoint route (team-colored dashed line + small circle marker + label; skip if same as retreatPoint)
     if (cmd.waypoint && !samePoint2D(cmd.waypoint, cmd.retreatPoint)) {
       const [wx, wy] = cmd.waypoint;
+      const wpLabel = commandWaypointLabel(cmd);
       ctx.save();
       ctx.strokeStyle = teamColor;
       ctx.fillStyle = teamColor;
-      ctx.globalAlpha = 0.36;
-      ctx.lineWidth = 1.35 * scale;
+      ctx.globalAlpha = (isSelected ? 0.78 : 0.36) * dimFactor;
+      ctx.lineWidth = (isSelected ? 1.65 : 1.35) * scale;
       ctx.setLineDash([7 * scale, 6 * scale]);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(wx, wy);
-      strokeWithoutPitch(ctx, verticalScale);
+      if (isSelected && selectedGroupShipsScratch.length > 0) {
+        for (let m = 0; m < selectedGroupShipsScratch.length; m++) {
+          const member = selectedGroupShipsScratch[m];
+          ctx.beginPath();
+          ctx.moveTo(member.pos[0], member.pos[1]);
+          ctx.lineTo(wx, wy);
+          strokeWithoutPitch(ctx, verticalScale);
+        }
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(wx, wy);
+        strokeWithoutPitch(ctx, verticalScale);
+      }
 
       ctx.setLineDash([]);
+      if (isSelected) {
+        ctx.beginPath();
+        ctx.arc(wx, wy, markerRadius * 1.75, 0, Math.PI * 2);
+        strokeWithoutPitch(ctx, verticalScale);
+      }
       ctx.beginPath();
       ctx.arc(wx, wy, markerRadius, 0, Math.PI * 2);
       strokeWithoutPitch(ctx, verticalScale);
+
+      const labelY = wy - markerRadius * 1.7 - 4 * scale;
+      counterPitch(ctx, wx, labelY, verticalScale);
+      ctx.globalAlpha = (isSelected ? 0.95 : 0.65) * dimFactor;
+      ctx.font = labelFont;
+      ctx.textAlign = "center";
+      ctx.fillText(wpLabel, wx, labelY);
       ctx.restore();
     }
 
@@ -143,51 +322,61 @@ export function drawCommandOverlays(
     if (cmd.focusTargetId) {
       const target = commandShipByIdScratch.get(cmd.focusTargetId);
       if (target) {
-        const dx = target.pos[0] - cx;
-        const dy = target.pos[1] - cy;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 1) {
-          const ux = dx / dist;
-          const uy = dy / dist;
-          const inset = Math.min(target.size + 8, dist * 0.35);
-          const tx = target.pos[0] - ux * inset;
-          const ty = target.pos[1] - uy * inset;
-          const isPriorityScreen =
-            cmd.directive === "anti_screen" || cmd.priority === "strike_craft";
+        const isPriorityScreen =
+          cmd.directive === "anti_screen" || cmd.priority === "strike_craft";
 
-          ctx.save();
-          ctx.strokeStyle = teamColor;
-          ctx.fillStyle = teamColor;
-          ctx.globalAlpha = 0.42;
-          ctx.lineWidth = 1.6 * scale;
-          ctx.setLineDash(isPriorityScreen ? [8 * scale, 6 * scale] : []);
-          ctx.beginPath();
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(tx, ty);
-          strokeWithoutPitch(ctx, verticalScale);
+        ctx.save();
+        ctx.strokeStyle = teamColor;
+        ctx.fillStyle = teamColor;
+        ctx.globalAlpha = (isSelected ? 0.78 : 0.42) * dimFactor;
+        ctx.lineWidth = (isSelected ? 1.8 : 1.6) * scale;
 
-          ctx.setLineDash([]);
-          const px = -uy;
-          const py = ux;
-          ctx.beginPath();
-          ctx.moveTo(tx, ty);
-          ctx.lineTo(tx - ux * arrowLen + px * arrowHalfW, ty - uy * arrowLen + py * arrowHalfW);
-          ctx.lineTo(tx - ux * arrowLen - px * arrowHalfW, ty - uy * arrowLen - py * arrowHalfW);
-          ctx.closePath();
-          ctx.fill();
-
+        if (isSelected && selectedGroupShipsScratch.length > 0) {
+          for (let m = 0; m < selectedGroupShipsScratch.length; m++) {
+            const member = selectedGroupShipsScratch[m];
+            drawFocusArrow(
+              ctx,
+              member.pos[0],
+              member.pos[1],
+              target.pos[0],
+              target.pos[1],
+              target.size,
+              verticalScale,
+              arrowLen,
+              arrowHalfW,
+              isPriorityScreen,
+            );
+          }
+        } else {
+          const dist = drawFocusArrow(
+            ctx,
+            cx,
+            cy,
+            target.pos[0],
+            target.pos[1],
+            target.size,
+            verticalScale,
+            arrowLen,
+            arrowHalfW,
+            isPriorityScreen,
+          );
           if (isPriorityScreen && dist > 60 * scale) {
+            const ux = (target.pos[0] - cx) / dist;
+            const uy = (target.pos[1] - cy) / dist;
+            const inset = Math.min(target.size + 8, dist * 0.35);
+            const tx = target.pos[0] - ux * inset;
+            const ty = target.pos[1] - uy * inset;
             const mx = (cx + tx) * 0.5;
             const my = (cy + ty) * 0.5;
             const label = cmd.directive === "anti_screen" ? "ANTI-SCREEN" : "STRIKE";
             counterPitch(ctx, mx, my - 6 * scale, verticalScale);
-            ctx.globalAlpha = 0.55;
-            ctx.font = `${Math.round(9 * scale)}px monospace`;
+            ctx.globalAlpha = 0.55 * dimFactor;
+            ctx.font = labelFont;
             ctx.textAlign = "center";
             ctx.fillText(label, mx, my - 6 * scale);
           }
-          ctx.restore();
         }
+        ctx.restore();
       }
     }
   }
@@ -195,6 +384,7 @@ export function drawCommandOverlays(
 
   commandCentroidScratch.clear();
   commandShipByIdScratch.clear();
+  selectedGroupShipsScratch.length = 0;
 }
 
 export function drawEchelonIndicators(

@@ -311,9 +311,9 @@ export function ReworkPresetDropdown({ value, onChange }: ReworkPresetDropdownPr
           aria-label="Rework Phase 1 Presets"
           tabIndex={-1}
           onKeyDown={handleKeyDown}
-          className="absolute bottom-full left-0 mb-1.5 z-50 w-max min-w-full max-w-[min(94vw,680px)] max-h-[min(65vh,500px)] overflow-y-auto rounded-xl border border-zinc-700/80 bg-zinc-950/95 backdrop-blur-sm shadow-2xl shadow-black/80"
+          className="absolute bottom-full left-0 mb-1.5 z-50 w-max min-w-full max-w-[min(96vw,1360px)] max-h-[min(65vh,500px)] overflow-y-auto overflow-x-auto rounded-xl border border-zinc-700/80 bg-zinc-950/95 backdrop-blur-sm shadow-2xl shadow-black/80"
         >
-          <div className="sticky top-0 z-10 px-3 py-1.5 grid grid-cols-[225px_1fr_auto_1fr] items-center gap-x-2.5 border-l-2 border-transparent border-b border-b-zinc-800 bg-zinc-950 text-[10px] font-mono font-semibold uppercase tracking-wider tabular-nums">
+          <div className="sticky top-0 z-10 px-3 py-1.5 grid grid-cols-[296px_1fr_auto_1fr] items-center gap-x-3 border-l-2 border-transparent border-b border-b-zinc-800 bg-zinc-950 text-[10px] font-mono font-semibold uppercase tracking-wider tabular-nums">
             <span className="text-left text-zinc-500">SCENARIO</span>
             <span className="text-right text-cyan-400">BLUE (T0)</span>
             <span className="text-zinc-600">VS</span>
@@ -344,7 +344,7 @@ export function ReworkPresetDropdown({ value, onChange }: ReworkPresetDropdownPr
                         data-preset-id={`rework:${id}`}
                         onMouseEnter={() => setActiveIndex(index)}
                         onClick={() => selectPreset(id)}
-                        className={`w-full px-3 py-1.5 grid grid-cols-[225px_1fr_auto_1fr] items-center gap-x-2.5 text-xs font-mono tabular-nums cursor-pointer border-l-2 transition-colors ${
+                        className={`w-full px-3 py-1.5 grid grid-cols-[296px_1fr_auto_1fr] items-center gap-x-3 text-xs font-mono tabular-nums cursor-pointer border-l-2 transition-colors ${
                           isSelected
                             ? "border-cyan-400 bg-cyan-500/12"
                             : isHighlighted

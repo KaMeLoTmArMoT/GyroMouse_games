@@ -615,7 +615,7 @@ export function renderFleetBuilderFooter({
 
   return (
     <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 shrink-0 select-text">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(0,2fr)_minmax(180px,1fr)_auto] lg:grid-cols-[minmax(0,2.8fr)_minmax(180px,0.85fr)_220px] gap-2 items-end">
         <ReworkPresetDropdown
           value={selectedRework ? enemyPresetId : `rework:${REWORK_PRESETS[0]}`}
           onChange={onSelectEnemyPreset}
@@ -643,7 +643,7 @@ export function renderFleetBuilderFooter({
               ? `Reduce fleet cost to ${budgetLimit.toLocaleString("en-US")} CR or less to engage`
               : undefined
           }
-          className={`w-full py-3 rounded-xl font-semibold text-xs tracking-wide uppercase flex items-center justify-center gap-2 transition-all ${
+          className={`w-full py-3 px-4 whitespace-nowrap rounded-xl font-semibold text-xs tracking-wide uppercase flex items-center justify-center gap-2 transition-all ${
             canStart
               ? activeTeam === "red"
                 ? "bg-red-700 hover:bg-red-600 text-white shadow-lg shadow-red-950/40 cursor-pointer"

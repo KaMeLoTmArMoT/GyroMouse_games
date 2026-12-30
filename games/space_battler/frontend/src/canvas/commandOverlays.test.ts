@@ -3,7 +3,11 @@ import { SimulationPresentationMetadataPacker } from "../engine/simulationPresen
 import type { CommandOverlayEntry } from "../engine/simulationPresentationMetadata";
 import { ClientCombatSimulation } from "../engine/simulation";
 import type { ShipState } from "../types/combat";
-import { drawCommandOverlays } from "./tacticalOverlays";
+import {
+  commandWaypointLabel,
+  drawCommandOverlays,
+  hitTestCommandCircle,
+} from "./tacticalOverlays";
 
 function mockCtx() {
   const calls: Array<{ op: string; args: unknown[] }> = [];
@@ -91,7 +95,95 @@ describe("drawCommandOverlays", () => {
     // Duplicate waypoint matching retreatPoint should only draw one route line + one focus arrow
     const arcs = calls.filter((c) => c.op === "arc");
     expect(arcs).toHaveLength(2); // retreat ring + inner dot
+    expect(calls.some((c) => c.op === "fillText" && c.args[0] === "RETREAT")).toBe(true);
     expect(calls.some((c) => c.op === "fillText" && c.args[0] === "ANTI-SCREEN")).toBe(true);
+  });
+
+  it("labels waypoint circles as FLANK for flank directive and MOVE otherwise", () => {
+    const flankCmd: CommandOverlayEntry = {
+      team: 0,
+      groupId: 1,
+      focusTargetId: null,
+      waypoint: [100, 100],
+      retreatPoint: null,
+      directive: "flank",
+    };
+    const moveCmd: CommandOverlayEntry = {
+      team: 0,
+      groupId: 2,
+      focusTargetId: null,
+      waypoint: [200, 200],
+      retreatPoint: null,
+      directive: "assault",
+    };
+    expect(commandWaypointLabel(flankCmd)).toBe("FLANK");
+    expect(commandWaypointLabel(moveCmd)).toBe("MOVE");
+
+    const { ctx, calls } = mockCtx();
+    const ships = [
+      makeShip({ id: "a1", team: 0, groupId: 1, pos: [0, 0] }),
+      makeShip({ id: "a2", team: 0, groupId: 2, pos: [0, 50] }),
+    ];
+    drawCommandOverlays(ctx, [flankCmd, moveCmd], ships, 1, 1);
+    expect(calls.some((c) => c.op === "fillText" && c.args[0] === "FLANK")).toBe(true);
+    expect(calls.some((c) => c.op === "fillText" && c.args[0] === "MOVE")).toBe(true);
+  });
+
+  it("draws highlight rings and per-ship lines for a selected command group", () => {
+    const { ctx, calls } = mockCtx();
+    const ships = [
+      makeShip({ id: "b1", team: 0, groupId: 1, pos: [10, 20] }),
+      makeShip({ id: "b2", team: 0, groupId: 1, pos: [40, 80] }),
+      makeShip({ id: "b3", team: 0, groupId: 1, pos: [999, 999], isDocked: true }),
+      makeShip({ id: "e1", team: 1, groupId: 1, pos: [400, 50], size: 20 }),
+    ];
+    const commands: CommandOverlayEntry[] = [
+      {
+        team: 0,
+        groupId: 1,
+        focusTargetId: "e1",
+        waypoint: [250, 200],
+        retreatPoint: null,
+        directive: "flank",
+      },
+    ];
+    expect(() =>
+      drawCommandOverlays(ctx, commands, ships, 1, 1, "god", false, { team: 0, groupId: 1 }),
+    ).not.toThrow();
+
+    const moveTos = calls.filter((c) => c.op === "moveTo").map((c) => c.args);
+    // Both alive non-docked members emit lines to waypoint and focus target (never docked b3)
+    expect(moveTos.filter((p) => p[0] === 10 && p[1] === 20).length).toBeGreaterThanOrEqual(2);
+    expect(moveTos.filter((p) => p[0] === 40 && p[1] === 80).length).toBeGreaterThanOrEqual(2);
+    expect(moveTos.some((p) => p[0] === 999 && p[1] === 999)).toBe(false);
+    // Highlight rings + outer selection ring + waypoint circle
+    const arcs = calls.filter((c) => c.op === "arc");
+    expect(arcs.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("handles missing target on selected group and respects fog of war", () => {
+    const { ctx, calls } = mockCtx();
+    const ships = [
+      makeShip({ id: "e1", team: 1, groupId: 2, pos: [100, 100] }),
+      makeShip({ id: "e2", team: 1, groupId: 2, pos: [140, 100] }),
+    ];
+    const commands: CommandOverlayEntry[] = [
+      {
+        team: 1,
+        groupId: 2,
+        focusTargetId: "missing",
+        waypoint: [300, 300],
+        retreatPoint: null,
+      },
+    ];
+    expect(() =>
+      drawCommandOverlays(ctx, commands, ships, 1, 1, "red", true, { team: 1, groupId: 2 }),
+    ).not.toThrow();
+    expect(calls.some((c) => c.op === "stroke")).toBe(true);
+
+    const hidden = mockCtx();
+    drawCommandOverlays(hidden.ctx, commands, ships, 1, 1, "blue", true, { team: 1, groupId: 2 });
+    expect(hidden.calls.filter((c) => c.op === "stroke")).toHaveLength(0);
   });
 
   it("hides enemy commands when fogOfWarEnabled is on", () => {
@@ -110,6 +202,52 @@ describe("drawCommandOverlays", () => {
       true,
     );
     expect(calls.filter((c) => c.op === "stroke")).toHaveLength(0);
+  });
+});
+
+describe("hitTestCommandCircle", () => {
+  const commands: CommandOverlayEntry[] = [
+    {
+      team: 0,
+      groupId: 1,
+      focusTargetId: null,
+      waypoint: [100, 100],
+      retreatPoint: null,
+      directive: "flank",
+    },
+    {
+      team: 1,
+      groupId: 3,
+      focusTargetId: null,
+      waypoint: [200, 200],
+      retreatPoint: [260, 200],
+    },
+  ];
+
+  it("picks the nearest visible command circle within screen-space hit radius", () => {
+    expect(hitTestCommandCircle(110, 100, commands, 1)).toEqual({ team: 0, groupId: 1 });
+    expect(hitTestCommandCircle(258, 202, commands, 1)).toEqual({ team: 1, groupId: 3 });
+    expect(hitTestCommandCircle(150, 150, commands, 1)).toBeNull();
+  });
+
+  it("scales hit radius by zoom and pitch verticalScale", () => {
+    // At zoom 0.5, 28 world units = 14 screen pixels (inside 16px hit radius)
+    expect(hitTestCommandCircle(128, 100, commands, 0.5)).toEqual({ team: 0, groupId: 1 });
+    // At zoom 1, 28 world units = 28 screen pixels (outside 16px hit radius)
+    expect(hitTestCommandCircle(128, 100, commands, 1)).toBeNull();
+    // With verticalScale 0.5, 24 world Y units = 12 screen pixels (inside 16px hit radius)
+    expect(hitTestCommandCircle(100, 124, commands, 1, "god", false, 16, 0.5)).toEqual({
+      team: 0,
+      groupId: 1,
+    });
+  });
+
+  it("ignores enemy command circles when fogOfWarEnabled is on", () => {
+    expect(hitTestCommandCircle(260, 200, commands, 1, "blue", true)).toBeNull();
+    expect(hitTestCommandCircle(260, 200, commands, 1, "red", true)).toEqual({
+      team: 1,
+      groupId: 3,
+    });
   });
 });
 
