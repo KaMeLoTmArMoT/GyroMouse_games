@@ -49,6 +49,7 @@ const RANGE_LEGEND_ITEMS: ReadonlyArray<{ key: RangeLegendKey; label: string; co
 interface CommandGroupBadgeInfo {
   team: number;
   groupId: number;
+  role?: string;
   directive?: string;
   priority?: string;
   taskState?: string;
@@ -104,6 +105,7 @@ function buildCommandBadgeInfo(
   return {
     team: group.team,
     groupId: group.groupId,
+    role: cmd.role?.replaceAll("_", " "),
     directive: cmd.directive?.replaceAll("_", " "),
     priority: cmd.priority?.replaceAll("_", " "),
     taskState: cmd.taskState,
@@ -747,6 +749,7 @@ export function TacticalCanvas({
               style={{ color: commandBadge.team === 0 ? "#38bdf8" : "#f87171" }}
             >
               {commandBadge.team === 0 ? "BLUE" : "RED"} · GROUP {commandBadge.groupId}
+              {commandBadge.role ? ` · ${commandBadge.role.toUpperCase()}` : ""}
             </span>
             <button
               type="button"

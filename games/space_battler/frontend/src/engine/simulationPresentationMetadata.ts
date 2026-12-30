@@ -11,7 +11,7 @@ import { FleetBreakdown } from "./fleetBreakdown";
 import type { PendingWarpWave } from "./reworkPresets";
 import type { ShieldHavenLease } from "./shieldHaven";
 import type { ClientCombatSimulation, FighterWingVisual } from "./simulation";
-import type { FleetDirective, GroupTaskState } from "./teamCommandLayer";
+import type { FleetDirective, GroupRole, GroupTaskState } from "./teamCommandLayer";
 
 export interface CommandOverlayEntry {
   team: number;
@@ -19,6 +19,7 @@ export interface CommandOverlayEntry {
   focusTargetId: string | null;
   waypoint: Vector2 | null;
   retreatPoint: Vector2 | null;
+  role?: GroupRole;
   directive?: FleetDirective;
   priority?: TargetPriority;
   taskState?: GroupTaskState;
@@ -298,6 +299,7 @@ export class SimulationPresentationMetadataPacker {
               ? [cmd.retreatPoint[0], cmd.retreatPoint[1]]
               : cmd.retreatPoint
             : null,
+          role: cmd.role,
           directive: cmd.directive,
           priority: cmd.order.priority,
           taskState: cmd.taskState,
