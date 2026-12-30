@@ -1,7 +1,20 @@
 import type { HullClass, ShipState, Vector2 } from "../types/combat";
+import { ARENA_RADIUS } from "./arenaBoundary";
 import { FLEET_POWER, shipCondition } from "./fleetAdvantage";
 import { INTEL_GHOST, INTEL_SPOTTED, type TeamIntel } from "./teamIntel";
 import { isCapitalShip } from "./shieldGeometry";
+
+export const INFLUENCE_MAP_SIZE = 16;
+const INFLUENCE_CELL_COUNT = INFLUENCE_MAP_SIZE * INFLUENCE_MAP_SIZE;
+
+export interface TeamInfluenceMap {
+  readonly size: number;
+  arenaRadius: number;
+  cellSize: number;
+  friendlyPower: Float32Array;
+  enemyThreat: Float32Array;
+  sample(grid: Float32Array, x: number, y: number): number;
+}
 
 export interface CommanderContact {
   id: string;
@@ -33,10 +46,111 @@ export interface TeamAssessment {
   frontAxis: Vector2;
   frontDistance: number;
   focusCandidates: CommanderContact[];
+  influence?: TeamInfluenceMap;
 }
 
 const GHOST_POS_SCRATCH: Vector2 = [0, 0];
 const FOCUS_RANGE = 6200;
+
+const friendlyPowerBuffers: [Float32Array, Float32Array] = [
+  new Float32Array(INFLUENCE_CELL_COUNT),
+  new Float32Array(INFLUENCE_CELL_COUNT),
+];
+const enemyThreatBuffers: [Float32Array, Float32Array] = [
+  new Float32Array(INFLUENCE_CELL_COUNT),
+  new Float32Array(INFLUENCE_CELL_COUNT),
+];
+const blurScratch = new Float32Array(INFLUENCE_CELL_COUNT);
+
+function makeInfluenceMap(team: 0 | 1): TeamInfluenceMap {
+  const map: TeamInfluenceMap = {
+    size: INFLUENCE_MAP_SIZE,
+    arenaRadius: ARENA_RADIUS,
+    cellSize: (2 * ARENA_RADIUS) / INFLUENCE_MAP_SIZE,
+    friendlyPower: friendlyPowerBuffers[team],
+    enemyThreat: enemyThreatBuffers[team],
+    sample(grid: Float32Array, x: number, y: number): number {
+      const invCell = 1 / map.cellSize;
+      const cx = Math.max(
+        0,
+        Math.min(INFLUENCE_MAP_SIZE - 1, Math.floor((x + map.arenaRadius) * invCell)),
+      );
+      const cy = Math.max(
+        0,
+        Math.min(INFLUENCE_MAP_SIZE - 1, Math.floor((y + map.arenaRadius) * invCell)),
+      );
+      return grid[cy * INFLUENCE_MAP_SIZE + cx];
+    },
+  };
+  return map;
+}
+
+const teamInfluenceMaps: [TeamInfluenceMap, TeamInfluenceMap] = [
+  makeInfluenceMap(0),
+  makeInfluenceMap(1),
+];
+
+function blurInfluenceGrid(grid: Float32Array): void {
+  const size = INFLUENCE_MAP_SIZE;
+  const last = size - 1;
+  // Horizontal pass: grid -> blurScratch
+  for (let y = 0; y < size; y++) {
+    const row = y * size;
+    for (let x = 0; x < size; x++) {
+      const xl = x > 0 ? x - 1 : 0;
+      const xr = x < last ? x + 1 : last;
+      blurScratch[row + x] = 0.25 * grid[row + xl] + 0.5 * grid[row + x] + 0.25 * grid[row + xr];
+    }
+  }
+  // Vertical pass: blurScratch -> grid
+  for (let y = 0; y < size; y++) {
+    const yu = (y > 0 ? y - 1 : 0) * size;
+    const ym = y * size;
+    const yd = (y < last ? y + 1 : last) * size;
+    for (let x = 0; x < size; x++) {
+      grid[ym + x] =
+        0.25 * blurScratch[yu + x] + 0.5 * blurScratch[ym + x] + 0.25 * blurScratch[yd + x];
+    }
+  }
+}
+
+function updateInfluenceMap(
+  team: 0 | 1,
+  own: readonly CommanderContact[],
+  enemies: readonly CommanderContact[],
+  arenaRadius: number,
+): TeamInfluenceMap {
+  const map = teamInfluenceMaps[team];
+  const safeRadius = Math.max(1, arenaRadius);
+  const cellSize = (2 * safeRadius) / INFLUENCE_MAP_SIZE;
+  const invCell = 1 / cellSize;
+  const last = INFLUENCE_MAP_SIZE - 1;
+  map.arenaRadius = safeRadius;
+  map.cellSize = cellSize;
+
+  const friendly = map.friendlyPower;
+  const threat = map.enemyThreat;
+  friendly.fill(0);
+  threat.fill(0);
+
+  for (let i = 0; i < own.length; i++) {
+    const c = own[i];
+    const cx = Math.max(0, Math.min(last, Math.floor((c.pos[0] + safeRadius) * invCell)));
+    const cy = Math.max(0, Math.min(last, Math.floor((c.pos[1] + safeRadius) * invCell)));
+    friendly[cy * INFLUENCE_MAP_SIZE + cx] += c.power;
+  }
+  for (let i = 0; i < enemies.length; i++) {
+    const c = enemies[i];
+    const cx = Math.max(0, Math.min(last, Math.floor((c.pos[0] + safeRadius) * invCell)));
+    const cy = Math.max(0, Math.min(last, Math.floor((c.pos[1] + safeRadius) * invCell)));
+    threat[cy * INFLUENCE_MAP_SIZE + cx] +=
+      c.power * (c.isCapital ? 1.35 : 1) * (c.spotted ? 1 : 0.7);
+  }
+
+  blurInfluenceGrid(friendly);
+  blurInfluenceGrid(threat);
+  return map;
+}
 
 function isScreenHull(hull: HullClass): boolean {
   return (
@@ -97,6 +211,7 @@ function buildTeamAssessment(
   team: 0 | 1,
   own: CommanderContact[],
   enemies: CommanderContact[],
+  arenaRadius: number,
 ): TeamAssessment {
   let ownPower = 0;
   let enemyPower = 0;
@@ -136,6 +251,8 @@ function buildTeamAssessment(
       return compareContacts(a, b);
     });
 
+  const influence = updateInfluenceMap(team, own, enemies, arenaRadius);
+
   return {
     team,
     ownContacts: own,
@@ -153,6 +270,7 @@ function buildTeamAssessment(
     frontAxis,
     frontDistance,
     focusCandidates,
+    influence,
   };
 }
 
@@ -165,6 +283,7 @@ export function assessTeams(
   ships: readonly ShipState[],
   intelEnabled: boolean,
   teamIntel?: TeamIntel,
+  arenaRadius: number = ARENA_RADIUS,
 ): [TeamAssessment, TeamAssessment] {
   const own: [CommanderContact[], CommanderContact[]] = [[], []];
   const visible: [CommanderContact[], CommanderContact[]] = [[], []];
@@ -174,6 +293,8 @@ export function assessTeams(
     const condition = shipCondition(ship);
     own[ship.team].push(makeContact(ship, ship.pos, condition, true));
   }
+  own[0].sort(compareContacts);
+  own[1].sort(compareContacts);
   for (const team of [0, 1] as const) {
     const enemyTeam: 0 | 1 = team === 0 ? 1 : 0;
     if (!intelEnabled || !teamIntel) {
@@ -193,5 +314,8 @@ export function assessTeams(
     }
     visible[team].sort(compareContacts);
   }
-  return [buildTeamAssessment(0, own[0], visible[0]), buildTeamAssessment(1, own[1], visible[1])];
+  return [
+    buildTeamAssessment(0, own[0], visible[0], arenaRadius),
+    buildTeamAssessment(1, own[1], visible[1], arenaRadius),
+  ];
 }

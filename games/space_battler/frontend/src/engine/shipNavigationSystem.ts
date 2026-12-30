@@ -883,6 +883,44 @@ function safeNavigationTarget(
   return true;
 }
 
+function shipMaxWeaponRange(ship: ShipState): number {
+  let maxRange = 0;
+  const turrets = ship.turrets;
+  for (let i = 0; i < turrets.length; i++) {
+    const range = turrets[i].weapon.range;
+    if (range > maxRange) maxRange = range;
+  }
+  return maxRange;
+}
+
+function hasCloseEnemyCapital(
+  ship: ShipState,
+  aliveShips: ShipState[],
+  context: NavigationContext | undefined,
+  radius: number,
+): boolean {
+  const radiusSq = radius * radius;
+  const enemyCapitals = context?.teamEnemyCapitals.get(ship.team);
+  if (enemyCapitals) {
+    for (let i = 0; i < enemyCapitals.length; i++) {
+      const cap = enemyCapitals[i];
+      if (!isCombatAlive(cap)) continue;
+      const dx = cap.pos[0] - ship.pos[0];
+      const dy = cap.pos[1] - ship.pos[1];
+      if (dx * dx + dy * dy <= radiusSq) return true;
+    }
+    return false;
+  }
+  for (let i = 0; i < aliveShips.length; i++) {
+    const enemy = aliveShips[i];
+    if (enemy.team === ship.team || !isCombatAlive(enemy) || !isCapitalShip(enemy)) continue;
+    const dx = enemy.pos[0] - ship.pos[0];
+    const dy = enemy.pos[1] - ship.pos[1];
+    if (dx * dx + dy * dy <= radiusSq) return true;
+  }
+  return false;
+}
+
 export function computeEffectiveTurnRate(
   baseTurnRate: number,
   speed: number,
@@ -1054,6 +1092,23 @@ export function updateShipNavigation(
     }
     const sep = separation(ship, aliveShips);
     const squadCtx = navContext ?? navigationContext(aliveShips);
+    const corvetteOrder = resolveGroupOrder(context, ship.team, ship.groupId, "nearest", "optimal_range");
+    if (
+      corvetteOrder.waypoint &&
+      (corvetteOrder.taskState === "engage" || corvetteOrder.taskState === "form") &&
+      (!target || safeNavigationTarget(target, aliveShips, squadCtx)) &&
+      !hasCloseEnemyCapital(ship, aliveShips, squadCtx, Math.max(shipMaxWeaponRange(ship) * 1.1, 900))
+    ) {
+      const wpDx = corvetteOrder.waypoint[0] - ship.pos[0];
+      const wpDy = corvetteOrder.waypoint[1] - ship.pos[1];
+      const wpDist = Math.hypot(wpDx, wpDy);
+      if (wpDist > 240) {
+        const w = target ? clamp(wpDist / 1800, 0.15, 0.4) : 1.0;
+        const wpVx = (wpDx / wpDist) * ship.maxSpeed;
+        const wpVy = (wpDy / wpDist) * ship.maxSpeed;
+        orbit = [orbit[0] * (1 - w) + wpVx * w, orbit[1] * (1 - w) + wpVy * w];
+      }
+    }
     orbit = blendMediumSquadVelocity(ship, orbit, sep, squadCtx?.mediumSquads, squadCtx?.byId);
     const sepMag = Math.hypot(sep[0], sep[1]);
     if (sepMag > 1e-6) {
@@ -1100,6 +1155,20 @@ export function updateShipNavigation(
           Math.sin(maneuver.heading) * desiredSpeed,
         ];
         targetHeading = Math.atan2(aimDy, aimDx);
+      }
+    } else if (ship.fighterPhase === "staging") {
+      const fighterOrder = resolveGroupOrder(context, ship.team, ship.groupId, "nearest", "optimal_range");
+      if (fighterOrder.waypoint && safeNavigationTarget(target, aliveShips, resolvedNav)) {
+        const wpDx = fighterOrder.waypoint[0] - ship.pos[0];
+        const wpDy = fighterOrder.waypoint[1] - ship.pos[1];
+        const wpDist = Math.hypot(wpDx, wpDy);
+        if (wpDist > 300) {
+          const blendX = Math.cos(targetHeading) * 0.7 + (wpDx / wpDist) * 0.3;
+          const blendY = Math.sin(targetHeading) * 0.7 + (wpDy / wpDist) * 0.3;
+          if (blendX * blendX + blendY * blendY > 1e-6) {
+            targetHeading = Math.atan2(blendY, blendX);
+          }
+        }
       }
     }
   } else if (target) {
@@ -1164,6 +1233,36 @@ export function updateShipNavigation(
     }
     rangePhase = intent.rangePhase;
     evadingOrdnance = intent.evadingOrdnance ?? false;
+    if (
+      !retreatPoint &&
+      !evadingOrdnance &&
+      thrusterVelocity &&
+      order.waypoint &&
+      order.taskState === "engage"
+    ) {
+      const wpDx = order.waypoint[0] - ship.pos[0];
+      const wpDy = order.waypoint[1] - ship.pos[1];
+      const distToWp = Math.hypot(wpDx, wpDy);
+      if (distToWp > 240) {
+        const maxRange = shipMaxWeaponRange(ship);
+        if (
+          safeNavigationTarget(target, aliveShips, resolvedNav) &&
+          !hasCloseEnemyCapital(ship, aliveShips, resolvedNav, maxRange * 1.1)
+        ) {
+          const w = clamp(distToWp / 1800, 0.15, 0.35);
+          const wpVx = (wpDx / distToWp) * ship.maxSpeed;
+          const wpVy = (wpDy / distToWp) * ship.maxSpeed;
+          thrusterVelocity = limitVelocity(
+            [
+              thrusterVelocity[0] * (1 - w) + wpVx * w,
+              thrusterVelocity[1] * (1 - w) + wpVy * w,
+            ],
+            ship.maxSpeed,
+          );
+          targetHeading = Math.atan2(target.pos[1] - ship.pos[1], target.pos[0] - ship.pos[0]);
+        }
+      }
+    }
     // Translational escape must not be clipped by the focused target's bow-ingress envelope.
     maintainingStandoff = ship.hullClass === "carrier";
     if (!maintainingStandoff) {

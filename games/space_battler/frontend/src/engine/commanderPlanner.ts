@@ -1,4 +1,5 @@
 import type { EngagementStance, ShipState, TargetPriority, Vector2 } from "../types/combat";
+import { activeArenaRadius } from "./arenaBoundary";
 import {
   type CommanderContact,
   type TeamAssessment,
@@ -6,6 +7,7 @@ import {
   focusScore,
 } from "./commanderAssessment";
 import { FLEET_POWER, shipCondition } from "./fleetAdvantage";
+import { clamp } from "./math2d";
 import type { ClientCombatSimulation } from "./simulation";
 import type {
   FleetDirective,
@@ -93,10 +95,55 @@ function baseOrder(
   }
 }
 
-function clampWaypoint(pos: Vector2): Vector2 {
+function clampWaypoint(pos: Vector2, maxRadius = 5800): Vector2 {
   const magnitude = Math.hypot(pos[0], pos[1]);
-  if (magnitude <= 5800) return [pos[0], pos[1]];
-  return [(pos[0] / magnitude) * 5800, (pos[1] / magnitude) * 5800];
+  if (magnitude <= maxRadius) return [pos[0], pos[1]];
+  return [(pos[0] / magnitude) * maxRadius, (pos[1] / magnitude) * maxRadius];
+}
+
+const FLANK_MIN_FLEET_SHIPS = 20;
+const FLANK_SIDES = [-1, 1] as const;
+const FLANK_LAT_FACTORS = [0.28, 0.42] as const;
+
+function chooseFlankWaypoint(
+  assessment: TeamAssessment,
+  centroid: Vector2,
+  arenaRadius: number,
+): Vector2 | null {
+  const influence = assessment.influence;
+  if (!influence || assessment.enemyContacts.length === 0) return null;
+  const maxRadius = arenaRadius * 0.82;
+  const enemyCx = assessment.enemyCentroid[0];
+  const enemyCy = assessment.enemyCentroid[1];
+  const axisX = assessment.frontAxis[0];
+  const axisY = assessment.frontAxis[1];
+  const fwd = -300;
+  let bestPoint: Vector2 | null = null;
+  let bestScore = -Infinity;
+
+  for (let si = 0; si < FLANK_SIDES.length; si++) {
+    const side = FLANK_SIDES[si];
+    for (let li = 0; li < FLANK_LAT_FACTORS.length; li++) {
+      const lat = clamp(assessment.frontDistance * FLANK_LAT_FACTORS[li], 900, 2200) * side;
+      const p = clampWaypoint(
+        [enemyCx + axisX * fwd - axisY * lat, enemyCy + axisY * fwd + axisX * lat],
+        maxRadius,
+      );
+      const midX = (centroid[0] + p[0]) * 0.5;
+      const midY = (centroid[1] + p[1]) * 0.5;
+      const dist = Math.hypot(p[0] - centroid[0], p[1] - centroid[1]);
+      const score =
+        -influence.sample(influence.enemyThreat, p[0], p[1]) -
+        0.5 * influence.sample(influence.enemyThreat, midX, midY) +
+        0.35 * influence.sample(influence.friendlyPower, p[0], p[1]) -
+        0.0002 * dist;
+      if (score > bestScore) {
+        bestScore = score;
+        bestPoint = p;
+      }
+    }
+  }
+  return bestPoint;
 }
 
 function samePoint(a: Vector2 | null | undefined, b: Vector2 | null | undefined): boolean {
@@ -213,10 +260,12 @@ export class CommanderPlanner {
     ] as const;
     if (!coordinatorDue[0] && !coordinatorDue[1] && !groupDue[0] && !groupDue[1]) return;
 
+    const arenaRadius = activeArenaRadius(now);
     const assessments = assessTeams(
       sim.ships,
       sim.intelEnabled,
       sim.intelEnabled ? sim.teamIntel : undefined,
+      arenaRadius,
     );
     for (const team of this.enabledTeams) {
       const assessment = assessments[team];
@@ -252,7 +301,7 @@ export class CommanderPlanner {
         );
       }
       if (groupDue[team] || coordinatorDue[team]) {
-        this.updateGroupCommanders(sim, assessment, directive ?? "assault");
+        this.updateGroupCommanders(sim, assessment, directive ?? "assault", arenaRadius);
       }
     }
   }
@@ -307,6 +356,7 @@ export class CommanderPlanner {
     sim: ClientCombatSimulation,
     assessment: TeamAssessment,
     directive: FleetDirective,
+    arenaRadius: number,
   ): void {
     const team = assessment.team;
     const groups = new Map<number, CommanderContact[]>();
@@ -408,7 +458,15 @@ export class CommanderPlanner {
         ]);
         waypoint = retreatPoint;
       }
-      if (this.wave >= 2) {
+      if (
+        waypoint === null &&
+        assessment.ownContacts.length >= FLANK_MIN_FLEET_SHIPS &&
+        (role === "screen" || role === "strike" || directive === "flank") &&
+        (taskState === "engage" || taskState === "form")
+      ) {
+        waypoint = chooseFlankWaypoint(assessment, centroid, arenaRadius);
+      }
+      if (waypoint === null && this.wave >= 2) {
         if (directive === "flank" && taskState === "engage") {
           const sign = role === "capital" || groupId % 2 === 0 ? 1 : -1;
           const offset = Math.min(assessment.frontDistance * 0.3, 1500) * sign;

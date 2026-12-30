@@ -95,6 +95,36 @@ describe("commander assessment", () => {
     const [noIntelView] = assessTeams(sim.ships, false, new TeamIntel());
     expect(noIntelView.enemyContacts).toHaveLength(5);
   });
+
+  it("keeps influence map fog-honest, deterministic, and buffer-reusing", () => {
+    const sim = new ClientCombatSimulation("empty_void", { intelEnabled: true });
+    for (const ship of buildCommanderFixture("capital_5v5", 42)) sim.addShip(ship);
+    const intel = sim.teamIntel;
+    const [hidden] = assessTeams(sim.ships, true, intel, 7000);
+    expect(hidden.influence).toBeDefined();
+    const friendlyBuf = hidden.influence!.friendlyPower;
+    const threatBuf = hidden.influence!.enemyThreat;
+    expect(threatBuf.every((v) => v === 0)).toBe(true);
+    const hiddenSnapshot = Array.from(friendlyBuf);
+
+    // Move an unspotted enemy: threat must remain 0 and friendly values identical.
+    const enemy = sim.ships.find((ship) => ship.team === 1)!;
+    enemy.pos = [3200, -1400];
+    const [stillHidden] = assessTeams(sim.ships, true, intel, 7000);
+    expect(stillHidden.influence!.friendlyPower).toBe(friendlyBuf);
+    expect(stillHidden.influence!.enemyThreat).toBe(threatBuf);
+    expect(Array.from(stillHidden.influence!.friendlyPower)).toEqual(hiddenSnapshot);
+    expect(stillHidden.influence!.enemyThreat.every((v) => v === 0)).toBe(true);
+
+    // Spot the enemy: threat becomes > 0 and repeated calls produce identical values.
+    intel.teams[0].status[enemy.shipSlot!] = INTEL_SPOTTED;
+    const [spottedA] = assessTeams(sim.ships, true, intel, 7000);
+    const threatA = Array.from(spottedA.influence!.enemyThreat);
+    expect(threatA.some((v) => v > 0)).toBe(true);
+    const [spottedB] = assessTeams(sim.ships, true, intel, 7000);
+    expect(Array.from(spottedB.influence!.enemyThreat)).toEqual(threatA);
+    expect(spottedB.influence!.enemyThreat).toBe(threatBuf);
+  });
 });
 
 describe("CommanderPlanner", () => {
@@ -627,5 +657,55 @@ describe("CommanderPlanner", () => {
     const assaultCmd = sim.getActiveTeamCommand(0, 2);
     expect(assaultCmd?.directive).toBe("assault");
     expect(assaultCmd?.order.priority).toBe("capitals");
+  });
+
+  it("gates influence-map flank waypoints to fleets with >= 20 ships", () => {
+    const buildScenario = (ownCount: number) => {
+      const sim = new ClientCombatSimulation("empty_void", {
+        commandLayerEnabled: true,
+        commanderEnabled: false,
+      });
+      const planner = new CommanderPlanner({ teams: [0], minDirectiveHoldS: 0 });
+      sim.commander = planner;
+
+      const ownSlots = Array.from({ length: ownCount }, (_, i) => ({
+        id: `o_c${i + 1}`,
+        hullClass: "corvette" as const,
+        groupId: 1,
+      }));
+      const own = buildFleetFromSlots(ownSlots, 0, -900, 0);
+      // Heavy enemy dreadnoughts parked on the south (+Y) flank, empty north (-Y) flank.
+      const enemies = buildFleetFromSlots(
+        [
+          { id: "e_d1", hullClass: "dreadnought" as const, groupId: 1 },
+          { id: "e_d2", hullClass: "dreadnought" as const, groupId: 1 },
+          { id: "e_f1", hullClass: "cruiser" as const, groupId: 2 },
+        ],
+        1,
+        1100,
+        Math.PI,
+      );
+      enemies[0].pos = [1200, 1100];
+      enemies[1].pos = [1400, 1300];
+      enemies[2].pos = [1100, 0];
+      for (const ship of own) sim.addShip(ship);
+      for (const ship of enemies) sim.addShip(ship);
+      planner.update(sim);
+      return sim.getActiveTeamCommand(0, 1);
+    };
+
+    // Small fleet (< 20 ships) must NOT emit a flank waypoint.
+    const smallCmd = buildScenario(19);
+    expect(smallCmd?.retreatPoint).toBeNull();
+    expect(smallCmd?.waypoint).toBeNull();
+
+    // Large fleet (>= 20 ships) selects the low-threat north (-Y) flank lane deterministically.
+    const largeCmd = buildScenario(20);
+    expect(largeCmd?.retreatPoint).toBeNull();
+    expect(largeCmd?.waypoint).not.toBeNull();
+    expect(largeCmd!.waypoint![1]).toBeLessThan(0);
+
+    const largeCmdRepeat = buildScenario(20);
+    expect(largeCmdRepeat?.waypoint).toEqual(largeCmd?.waypoint);
   });
 });
