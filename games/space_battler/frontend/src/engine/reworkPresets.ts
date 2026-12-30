@@ -45,6 +45,7 @@ export const REWORK_PRESETS = [
   "dreadnought_armada_vs_carrier_swarm",
   "alien_siege_vs_human_relief_waves",
   "twin_carrier_taskforce_vs_mosquito_tempest",
+  "drill_cruiser_frigate_2_3",
 ] as const;
 
 export type ReworkPresetId = (typeof REWORK_PRESETS)[number];
@@ -1337,6 +1338,25 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
 
       storeCarrierAuxiliaries(ships);
       return ships;
+    }
+
+    case "drill_cruiser_frigate_2_3": {
+      const bCruisers = [0, 1].map((i) => createCruiser(0, [0, 0], 0, `cruiser_0_${i}`));
+      const bFrigates = [0, 1, 2].map((i) => createFrigate(0, [0, 0], 0, `frigate_0_${i}`));
+      const rCruisers = [0, 1].map((i) => createCruiser(1, [0, 0], Math.PI, `cruiser_1_${i}`));
+      const rFrigates = [0, 1, 2].map((i) => createFrigate(1, [0, 0], Math.PI, `frigate_1_${i}`));
+
+      const frontX = 1450;
+      const rearOffset = Math.max(
+        columnClearance(bCruisers, bFrigates, 60),
+        columnClearance(rCruisers, rFrigates, 60),
+      );
+      placeVerticalLine(bCruisers, -frontX, 80);
+      placeVerticalLine(bFrigates, -(frontX + rearOffset), 60);
+      placeVerticalLine(rCruisers, frontX, 80);
+      placeVerticalLine(rFrigates, frontX + rearOffset, 60);
+
+      return [...bCruisers, ...bFrigates, ...rCruisers, ...rFrigates];
     }
   }
 }

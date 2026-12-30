@@ -1,6 +1,14 @@
 import type { EngagementStance, ShipState, TargetPriority, Vector2 } from "../types/combat";
 import { activeArenaRadius } from "./arenaBoundary";
 import {
+  CADENCE,
+  FLANKING,
+  FOCUS_SCORING,
+  HYSTERESIS_AND_EPSILON,
+  ROLE_AND_WITHDRAW,
+  SPATIAL_DISTANCES,
+} from "./commanderConfig";
+import {
   type CommanderContact,
   type TeamAssessment,
   assessTeams,
@@ -37,18 +45,8 @@ export interface CommanderOptions {
   teams?: readonly (0 | 1)[];
 }
 
-const DECISION_LIMIT = 64;
-const GROUP_TTL = 2;
-const GROUP_NEAR_RADIUS = 2400;
-const FOCUS_REACH = 4200;
-const FOCUS_HYSTERESIS = 1.5;
-const FOCUS_LOCK_S = 3.0;
-const SHARED_FOCUS_MAX_GROUPS = 2;
-const ENERGY_DROP_TRIGGER = 0.25;
-const ANTI_SCREEN_ENTER_SHARE = 0.45;
-const ANTI_SCREEN_EXIT_SHARE = 0.35;
-export const COMMAND_POINT_EPSILON = 25;
-export const WAYPOINT_EPSILON = 140;
+export const COMMAND_POINT_EPSILON: number = HYSTERESIS_AND_EPSILON.COMMAND_POINT_EPSILON;
+export const WAYPOINT_EPSILON: number = HYSTERESIS_AND_EPSILON.WAYPOINT_EPSILON;
 
 function isStrikeOrScout(contact: CommanderContact): boolean {
   return contact.hullClass === "strike_craft" || contact.hullClass === "scout";
@@ -97,15 +95,14 @@ function baseOrder(
   }
 }
 
-function clampWaypoint(pos: Vector2, maxRadius = 5800): Vector2 {
+function clampWaypoint(
+  pos: Vector2,
+  maxRadius: number = SPATIAL_DISTANCES.DEFAULT_WAYPOINT_MAX_RADIUS,
+): Vector2 {
   const magnitude = Math.hypot(pos[0], pos[1]);
   if (magnitude <= maxRadius) return [pos[0], pos[1]];
   return [(pos[0] / magnitude) * maxRadius, (pos[1] / magnitude) * maxRadius];
 }
-
-const FLANK_MIN_FLEET_SHIPS = 20;
-const FLANK_SIDES = [-1, 1] as const;
-const FLANK_LAT_FACTORS = [0.28, 0.42] as const;
 
 function chooseFlankWaypoint(
   assessment: TeamAssessment,
@@ -114,19 +111,21 @@ function chooseFlankWaypoint(
 ): Vector2 | null {
   const influence = assessment.influence;
   if (!influence || assessment.enemyContacts.length === 0) return null;
-  const maxRadius = arenaRadius * 0.82;
+  const maxRadius = arenaRadius * FLANKING.ARENA_RADIUS_FACTOR;
   const enemyCx = assessment.enemyCentroid[0];
   const enemyCy = assessment.enemyCentroid[1];
   const axisX = assessment.frontAxis[0];
   const axisY = assessment.frontAxis[1];
-  const fwd = -300;
+  const fwd = FLANKING.FORWARD_OFFSET;
   let bestPoint: Vector2 | null = null;
   let bestScore = -Infinity;
 
-  for (let si = 0; si < FLANK_SIDES.length; si++) {
-    const side = FLANK_SIDES[si];
-    for (let li = 0; li < FLANK_LAT_FACTORS.length; li++) {
-      const lat = clamp(assessment.frontDistance * FLANK_LAT_FACTORS[li], 900, 2200) * side;
+  for (let si = 0; si < FLANKING.SIDES.length; si++) {
+    const side = FLANKING.SIDES[si];
+    for (let li = 0; li < FLANKING.LAT_FACTORS.length; li++) {
+      const lat =
+        clamp(assessment.frontDistance * FLANKING.LAT_FACTORS[li], FLANKING.LAT_MIN, FLANKING.LAT_MAX) *
+        side;
       const p = clampWaypoint(
         [enemyCx + axisX * fwd - axisY * lat, enemyCy + axisY * fwd + axisX * lat],
         maxRadius,
@@ -136,9 +135,9 @@ function chooseFlankWaypoint(
       const dist = Math.hypot(p[0] - centroid[0], p[1] - centroid[1]);
       const score =
         -influence.sample(influence.enemyThreat, p[0], p[1]) -
-        0.5 * influence.sample(influence.enemyThreat, midX, midY) +
-        0.35 * influence.sample(influence.friendlyPower, p[0], p[1]) -
-        0.0002 * dist;
+        FLANKING.SCORE_MID_THREAT_WEIGHT * influence.sample(influence.enemyThreat, midX, midY) +
+        FLANKING.SCORE_FRIENDLY_POWER_WEIGHT * influence.sample(influence.friendlyPower, p[0], p[1]) -
+        FLANKING.SCORE_DIST_WEIGHT * dist;
       if (score > bestScore) {
         bestScore = score;
         bestPoint = p;
@@ -152,20 +151,24 @@ function avoidFriendlyCapitals(
   point: Vector2,
   ownContacts: readonly CommanderContact[],
   frontAxis: Vector2,
-  maxRadius = 5800,
+  maxRadius: number = SPATIAL_DISTANCES.DEFAULT_WAYPOINT_MAX_RADIUS,
 ): Vector2 {
   const axisLen = Math.hypot(frontAxis[0], frontAxis[1]);
-  const dirX = axisLen > 1e-6 ? -frontAxis[0] / axisLen : -1;
-  const dirY = axisLen > 1e-6 ? -frontAxis[1] / axisLen : 0;
+  const dirX = axisLen > HYSTERESIS_AND_EPSILON.AXIS_EPSILON ? -frontAxis[0] / axisLen : -1;
+  const dirY = axisLen > HYSTERESIS_AND_EPSILON.AXIS_EPSILON ? -frontAxis[1] / axisLen : 0;
   let px = point[0];
   let py = point[1];
 
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < SPATIAL_DISTANCES.AVOID_CAPITAL_PASSES; pass++) {
     let nudged = false;
     for (let i = 0; i < ownContacts.length; i++) {
       const contact = ownContacts[i];
       if (contact.hullClass !== "carrier" && !contact.isCapital) continue;
-      const clearance = 220 + (contact.hullClass === "carrier" ? 260 : 280);
+      const clearance =
+        SPATIAL_DISTANCES.AVOID_CAPITAL_BASE_CLEARANCE +
+        (contact.hullClass === "carrier"
+          ? SPATIAL_DISTANCES.AVOID_CARRIER_EXTRA_RADIUS
+          : SPATIAL_DISTANCES.AVOID_CAPITAL_EXTRA_RADIUS);
       const dx = px - contact.pos[0];
       const dy = py - contact.pos[1];
       const dist2 = dx * dx + dy * dy;
@@ -173,7 +176,7 @@ function avoidFriendlyCapitals(
 
       const dot = dx * dirX + dy * dirY;
       const disc = dot * dot - (dist2 - clearance * clearance);
-      const t = -dot + Math.sqrt(Math.max(0, disc)) + 10;
+      const t = -dot + Math.sqrt(Math.max(0, disc)) + SPATIAL_DISTANCES.AVOID_CAPITAL_NUDGE_PAD;
       const candidate = clampWaypoint([px + dirX * t, py + dirY * t], maxRadius);
       const cdx = candidate[0] - contact.pos[0];
       const cdy = candidate[1] - contact.pos[1];
@@ -184,12 +187,13 @@ function avoidFriendlyCapitals(
         // Arena boundary is directly behind this contact: nudge tangentially instead.
         const tangX = -dirY;
         const tangY = dirX;
+        const pad = clearance + SPATIAL_DISTANCES.AVOID_CAPITAL_NUDGE_PAD;
         const p1 = clampWaypoint(
-          [contact.pos[0] + tangX * (clearance + 10), contact.pos[1] + tangY * (clearance + 10)],
+          [contact.pos[0] + tangX * pad, contact.pos[1] + tangY * pad],
           maxRadius,
         );
         const p2 = clampWaypoint(
-          [contact.pos[0] - tangX * (clearance + 10), contact.pos[1] - tangY * (clearance + 10)],
+          [contact.pos[0] - tangX * pad, contact.pos[1] - tangY * pad],
           maxRadius,
         );
         const d1 = (p1[0] - px) * (p1[0] - px) + (p1[1] - py) * (p1[1] - py);
@@ -245,14 +249,16 @@ function focusOverloadPenalty(
   sharedFocus: boolean,
 ): number {
   const overload = assignedFocus.get(candidate.id) ?? 0;
-  const budget = candidate.isCapital ? 3 : 2;
+  const budget = candidate.isCapital
+    ? FOCUS_SCORING.OVERLOAD_BUDGET_CAPITAL
+    : FOCUS_SCORING.OVERLOAD_BUDGET_DEFAULT;
   return sharedFocus
     ? overload >= budget
-      ? overload * 2.5
+      ? overload * FOCUS_SCORING.OVERLOAD_HARD_PENALTY
       : 0
     : overload >= budget
-      ? overload * 2.5
-      : overload * 0.6;
+      ? overload * FOCUS_SCORING.OVERLOAD_HARD_PENALTY
+      : overload * FOCUS_SCORING.OVERLOAD_SOFT_PENALTY;
 }
 
 /**
@@ -287,11 +293,19 @@ export class CommanderPlanner {
   constructor(options: CommanderOptions = {}) {
     this.enabledTeams = options.teams ? [...options.teams] : [0, 1];
     this.coordinatorTicks = Math.max(
-      30,
-      Math.round((options.coordinatorIntervalS ?? 3) * 60),
+      CADENCE.MIN_COORDINATOR_TICKS,
+      Math.round(
+        (options.coordinatorIntervalS ?? CADENCE.DEFAULT_COORDINATOR_INTERVAL_S) *
+          CADENCE.TICK_RATE_HZ,
+      ),
     );
-    this.groupTicks = Math.max(10, Math.round((options.groupIntervalS ?? 0.5) * 60));
-    this.minHoldS = options.minDirectiveHoldS ?? 6;
+    this.groupTicks = Math.max(
+      CADENCE.MIN_GROUP_TICKS,
+      Math.round(
+        (options.groupIntervalS ?? CADENCE.DEFAULT_GROUP_INTERVAL_S) * CADENCE.TICK_RATE_HZ,
+      ),
+    );
+    this.minHoldS = options.minDirectiveHoldS ?? CADENCE.DEFAULT_MIN_DIRECTIVE_HOLD_S;
     this.wave = options.wave ?? 1;
     // Same cadence for both teams; evaluation order is fixed (team 0 then 1) each due tick.
     this.nextCoordinatorTick = [0, 0];
@@ -310,9 +324,9 @@ export class CommanderPlanner {
         !cadenceDue &&
         this.lastDecisionPower[team] > 0 &&
         this.directives[team] !== undefined &&
-        now - this.directiveChangedAt[team] >= 1 &&
+        now - this.directiveChangedAt[team] >= CADENCE.POWER_DROP_MIN_HOLD_S &&
         this.lastDecisionPower[team] - this.currentOwnPower(sim.ships, team) >=
-          this.lastDecisionPower[team] * ENERGY_DROP_TRIGGER;
+          this.lastDecisionPower[team] * HYSTERESIS_AND_EPSILON.ENERGY_DROP_TRIGGER;
       if (cadenceDue || powerDrop) {
         coordinatorDue[team] = true;
         this.nextCoordinatorTick[team] = tick + this.coordinatorTicks;
@@ -353,8 +367,8 @@ export class CommanderPlanner {
             reason: this.explainDirective(directive, assessment),
           };
           this.decisions.push(decision);
-          if (this.decisions.length > DECISION_LIMIT) {
-            this.decisions.splice(0, this.decisions.length - DECISION_LIMIT);
+          if (this.decisions.length > CADENCE.DECISION_LIMIT) {
+            this.decisions.splice(0, this.decisions.length - CADENCE.DECISION_LIMIT);
           }
         }
         sim.blackboard.set(
@@ -362,7 +376,7 @@ export class CommanderPlanner {
           `directive:${team}`,
           { directive, forceRatio: assessment.forceRatio, since: now },
           now,
-          8,
+          CADENCE.DIRECTIVE_BLACKBOARD_TTL_S,
         );
       }
       if (groupDue[team] || coordinatorDue[team]) {
@@ -402,15 +416,23 @@ export class CommanderPlanner {
   private chooseDirective(team: 0 | 1, a: TeamAssessment, now: number): FleetDirective {
     const screenThreat = a.enemyScreenPower / Math.max(1, a.ownCapitalPower);
     let target: FleetDirective;
-    if (a.ownPower <= 0 || a.forceRatio < 0.65) target = "withdraw";
-    else if (a.forceRatio < 0.95 && (a.ownCondition < 0.8 || a.ownCapitalPower > 0))
-      target = "standoff";
-    else if (screenThreat > 0.55 && a.enemyScreenPower > a.ownScreenPower * 1.15)
-      target = "anti_screen";
-    else if (a.forceRatio > 1.2) target = "assault";
+    if (a.ownPower <= 0 || a.forceRatio < ROLE_AND_WITHDRAW.DIRECTIVE_WITHDRAW_FORCE_RATIO)
+      target = "withdraw";
     else if (
-      a.enemyCapitalPower > a.ownCapitalPower * 1.2 &&
-      a.ownScreenPower > a.enemyScreenPower * 0.8
+      a.forceRatio < ROLE_AND_WITHDRAW.DIRECTIVE_STANDOFF_FORCE_RATIO &&
+      (a.ownCondition < ROLE_AND_WITHDRAW.DIRECTIVE_STANDOFF_MIN_CONDITION ||
+        a.ownCapitalPower > 0)
+    )
+      target = "standoff";
+    else if (
+      screenThreat > ROLE_AND_WITHDRAW.DIRECTIVE_ANTI_SCREEN_THREAT &&
+      a.enemyScreenPower > a.ownScreenPower * ROLE_AND_WITHDRAW.DIRECTIVE_ANTI_SCREEN_RATIO
+    )
+      target = "anti_screen";
+    else if (a.forceRatio > ROLE_AND_WITHDRAW.DIRECTIVE_ASSAULT_FORCE_RATIO) target = "assault";
+    else if (
+      a.enemyCapitalPower > a.ownCapitalPower * ROLE_AND_WITHDRAW.DIRECTIVE_FLANK_ENEMY_CAP_RATIO &&
+      a.ownScreenPower > a.enemyScreenPower * ROLE_AND_WITHDRAW.DIRECTIVE_FLANK_OWN_SCREEN_RATIO
     )
       target = "flank";
     else target = "assault";
@@ -461,9 +483,9 @@ export class CommanderPlanner {
         ? enemyScreenCount / assessment.enemyContacts.length
         : 0;
     let strikeAntiScreen = this.antiScreenActive[team];
-    if (enemyScreenCount === 0 || enemyScreenShare < ANTI_SCREEN_EXIT_SHARE) {
+    if (enemyScreenCount === 0 || enemyScreenShare < HYSTERESIS_AND_EPSILON.ANTI_SCREEN_EXIT_SHARE) {
       strikeAntiScreen = false;
-    } else if (enemyScreenShare >= ANTI_SCREEN_ENTER_SHARE) {
+    } else if (enemyScreenShare >= HYSTERESIS_AND_EPSILON.ANTI_SCREEN_ENTER_SHARE) {
       strikeAntiScreen = true;
     }
     this.antiScreenActive[team] = strikeAntiScreen;
@@ -472,8 +494,9 @@ export class CommanderPlanner {
     // Small fleets (<=2 maneuver groups) share one fleet-wide focus ranking and may stack
     // up to the target's overload budget; larger fleets keep local per-group focus even
     // after losses so dispersed groups handle their own sectors.
-    if (groups.size > SHARED_FOCUS_MAX_GROUPS) this.hadManyGroups[team] = true;
-    const sharedFocus = !this.hadManyGroups[team] && groups.size <= SHARED_FOCUS_MAX_GROUPS;
+    if (groups.size > FOCUS_SCORING.SHARED_FOCUS_MAX_GROUPS) this.hadManyGroups[team] = true;
+    const sharedFocus =
+      !this.hadManyGroups[team] && groups.size <= FOCUS_SCORING.SHARED_FOCUS_MAX_GROUPS;
     for (const groupId of [...groups.keys()].sort((a, b) => a - b)) {
       const active = sim.getActiveTeamCommand(team, groupId);
       // Manual admiral orders outrank autonomous group tasks.
@@ -490,28 +513,39 @@ export class CommanderPlanner {
         const dx = enemy.pos[0] - centroid[0];
         const dy = enemy.pos[1] - centroid[1];
         const d2 = dx * dx + dy * dy;
-        if (d2 <= GROUP_NEAR_RADIUS * GROUP_NEAR_RADIUS) {
+        if (d2 <= SPATIAL_DISTANCES.GROUP_NEAR_RADIUS * SPATIAL_DISTANCES.GROUP_NEAR_RADIUS) {
           nearbyEnemyPower += enemy.power;
           hasEnemyInReach = true;
-        } else if (d2 <= FOCUS_REACH * FOCUS_REACH) {
+        } else if (d2 <= SPATIAL_DISTANCES.FOCUS_REACH * SPATIAL_DISTANCES.FOCUS_REACH) {
           hasEnemyInReach = true;
         }
       }
       const localRatio = power / Math.max(1, nearbyEnemyPower);
-      const severeLocalDisadvantage = localRatio < 0.5 && nearbyEnemyPower > 0;
-      const fleetRout = directive === "withdraw" && assessment.forceRatio < 0.35;
-      const groupDamaged = condition < 0.45;
+      const severeLocalDisadvantage =
+        localRatio < ROLE_AND_WITHDRAW.LOCAL_DISADVANTAGE_RATIO && nearbyEnemyPower > 0;
+      const fleetRout =
+        directive === "withdraw" && assessment.forceRatio < ROLE_AND_WITHDRAW.FLEET_ROUT_FORCE_RATIO;
+      const groupDamaged = condition < ROLE_AND_WITHDRAW.GROUP_DAMAGED_CONDITION;
       let taskState: GroupTaskState;
       if (
         fleetRout ||
         (directive === "withdraw" && (groupDamaged || severeLocalDisadvantage)) ||
-        (condition < 0.4 && localRatio < 0.9)
+        (condition < ROLE_AND_WITHDRAW.GROUP_CRITICAL_CONDITION &&
+          localRatio < ROLE_AND_WITHDRAW.GROUP_WITHDRAW_LOCAL_RATIO)
       )
         taskState = "withdraw";
-      else if (condition < 0.55 && localRatio < 0.65) taskState = "regroup";
+      else if (
+        condition < ROLE_AND_WITHDRAW.GROUP_REGROUP_CONDITION &&
+        localRatio < ROLE_AND_WITHDRAW.GROUP_REGROUP_LOCAL_RATIO
+      )
+        taskState = "regroup";
       else if (
         nearbyEnemyPower === 0 &&
-        !(role === "capital" && condition >= 0.6 && hasEnemyInReach)
+        !(
+          role === "capital" &&
+          condition >= ROLE_AND_WITHDRAW.CAPITAL_ENGAGE_MIN_CONDITION &&
+          hasEnemyInReach
+        )
       )
         taskState = "form";
       else taskState = "engage";
@@ -532,7 +566,8 @@ export class CommanderPlanner {
       }
 
       const focusTargetId =
-        taskState === "form" || (taskState === "engage" && nearbyEnemyPower < power * 1.5)
+        taskState === "form" ||
+        (taskState === "engage" && nearbyEnemyPower < power * FOCUS_SCORING.ENGAGE_POWER_FACTOR)
           ? this.selectFocus(
               team,
               groupId,
@@ -553,8 +588,8 @@ export class CommanderPlanner {
       // B3: fleet/local withdrawal falls back behind the own line; flank geometry stays opt-in.
       if (taskState === "withdraw") {
         const rawRetreat = clampWaypoint([
-          assessment.ownCentroid[0] - assessment.frontAxis[0] * 1400,
-          assessment.ownCentroid[1] - assessment.frontAxis[1] * 1400,
+          assessment.ownCentroid[0] - assessment.frontAxis[0] * ROLE_AND_WITHDRAW.RETREAT_LINE_OFFSET,
+          assessment.ownCentroid[1] - assessment.frontAxis[1] * ROLE_AND_WITHDRAW.RETREAT_LINE_OFFSET,
         ]);
         retreatPoint = avoidFriendlyCapitals(
           rawRetreat,
@@ -565,7 +600,7 @@ export class CommanderPlanner {
       }
       if (
         waypoint === null &&
-        assessment.ownContacts.length >= FLANK_MIN_FLEET_SHIPS &&
+        assessment.ownContacts.length >= FLANKING.MIN_FLEET_SHIPS &&
         (role === "screen" || role === "strike" || directive === "flank") &&
         (taskState === "engage" || taskState === "form")
       ) {
@@ -574,7 +609,9 @@ export class CommanderPlanner {
       if (waypoint === null && this.wave >= 2) {
         if (directive === "flank" && taskState === "engage") {
           const sign = role === "capital" || groupId % 2 === 0 ? 1 : -1;
-          const offset = Math.min(assessment.frontDistance * 0.3, 1500) * sign;
+          const offset =
+            Math.min(assessment.frontDistance * FLANKING.WAVE2_FRONT_FACTOR, FLANKING.WAVE2_OFFSET_MAX) *
+            sign;
           waypoint = clampWaypoint([
             assessment.enemyCentroid[0] - assessment.frontAxis[1] * offset,
             assessment.enemyCentroid[1] + assessment.frontAxis[0] * offset,
@@ -590,12 +627,25 @@ export class CommanderPlanner {
         waypoint === null &&
         taskState === "form" &&
         nearbyEnemyPower === 0 &&
-        distToEnemyCentroid > 2800
+        distToEnemyCentroid > ROLE_AND_WITHDRAW.FORM_MIN_ENEMY_DIST
       ) {
         const lane =
-          role === "screen" ? 1400 : role === "strike" ? 1000 : role === "capital" ? 350 : 700;
-        const lateral = (groupId % 2 === 0 ? 1 : -1) * Math.min(lane, assessment.frontDistance * 0.25);
-        const standoff = role === "capital" ? 1200 : role === "screen" ? 700 : 900;
+          role === "screen"
+            ? ROLE_AND_WITHDRAW.FORM_LANE_SCREEN
+            : role === "strike"
+              ? ROLE_AND_WITHDRAW.FORM_LANE_STRIKE
+              : role === "capital"
+                ? ROLE_AND_WITHDRAW.FORM_LANE_CAPITAL
+                : ROLE_AND_WITHDRAW.FORM_LANE_DEFAULT;
+        const lateral =
+          (groupId % 2 === 0 ? 1 : -1) *
+          Math.min(lane, assessment.frontDistance * ROLE_AND_WITHDRAW.FORM_LANE_FRONT_FACTOR);
+        const standoff =
+          role === "capital"
+            ? ROLE_AND_WITHDRAW.FORM_STANDOFF_CAPITAL
+            : role === "screen"
+              ? ROLE_AND_WITHDRAW.FORM_STANDOFF_SCREEN
+              : ROLE_AND_WITHDRAW.FORM_STANDOFF_DEFAULT;
         waypoint = clampWaypoint([
           assessment.enemyCentroid[0] - assessment.frontAxis[0] * standoff - assessment.frontAxis[1] * lateral,
           assessment.enemyCentroid[1] - assessment.frontAxis[1] * standoff + assessment.frontAxis[0] * lateral,
@@ -614,7 +664,7 @@ export class CommanderPlanner {
       if (
         active &&
         sameCommandSignature(active, signature) &&
-        active.expiresAt > now + GROUP_TTL * 0.5
+        active.expiresAt > now + CADENCE.GROUP_TTL_S * CADENCE.GROUP_COMMAND_REFRESH_FACTOR
       ) {
         continue;
       }
@@ -626,12 +676,18 @@ export class CommanderPlanner {
         waypoint: waypoint ? [...waypoint] : null,
         retreatPoint: retreatPoint ? [...retreatPoint] : null,
       };
-      sim.blackboard.setGroupTask(team, groupId, task, now, GROUP_TTL * 1.5);
+      sim.blackboard.setGroupTask(
+        team,
+        groupId,
+        task,
+        now,
+        CADENCE.GROUP_TTL_S * CADENCE.GROUP_BLACKBOARD_TTL_MULTIPLIER,
+      );
       const issued = sim.issueTeamCommand({
         team,
         groupId,
         source: "group",
-        ttlS: GROUP_TTL,
+        ttlS: CADENCE.GROUP_TTL_S,
         order,
         focusTargetId,
         waypoint,
@@ -672,7 +728,7 @@ export class CommanderPlanner {
     let bestNonStrikeScore = -Infinity;
     for (const candidate of assessment.focusCandidates) {
       const distance = Math.hypot(candidate.pos[0] - origin[0], candidate.pos[1] - origin[1]);
-      if (distance > FOCUS_REACH) continue;
+      if (distance > SPATIAL_DISTANCES.FOCUS_REACH) continue;
       if (strikeAntiScreenMode && !isStrikeOrScout(candidate)) continue;
       if (directive === "anti_screen" && !candidate.isScreen) continue;
       if (directive === "flank" && !strikeAntiScreenMode && !candidate.isCapital) continue;
@@ -698,7 +754,11 @@ export class CommanderPlanner {
       bestId = bestNonStrikeId;
       bestScore = bestNonStrikeScore;
     }
-    if (previous && now - previous.time < FOCUS_LOCK_S && previous.id === bestId) {
+    if (
+      previous &&
+      now - previous.time < HYSTERESIS_AND_EPSILON.FOCUS_LOCK_S &&
+      previous.id === bestId
+    ) {
       return previous.id;
     }
     const previousCandidate = previous
@@ -707,17 +767,18 @@ export class CommanderPlanner {
     const previousValid =
       previousCandidate !== undefined &&
       Math.hypot(previousCandidate.pos[0] - origin[0], previousCandidate.pos[1] - origin[1]) <=
-        FOCUS_REACH &&
+        SPATIAL_DISTANCES.FOCUS_REACH &&
       (!strikeAntiScreenMode || isStrikeOrScout(previousCandidate)) &&
       (!useNonStrikeOnly || !isStrikeOrScout(previousCandidate)) &&
       (directive !== "anti_screen" || previousCandidate.isScreen) &&
       (directive !== "flank" || strikeAntiScreenMode || previousCandidate.isCapital);
-    if (previous && previousValid && now - previous.time < FOCUS_LOCK_S) {
+    if (previous && previousValid && now - previous.time < HYSTERESIS_AND_EPSILON.FOCUS_LOCK_S) {
       return previous.id;
     }
     if (
       previousValid &&
-      focusScore(previousCandidate, scoreOrigin) + FOCUS_HYSTERESIS >= bestScore
+      focusScore(previousCandidate, scoreOrigin) + HYSTERESIS_AND_EPSILON.FOCUS_HYSTERESIS >=
+        bestScore
     ) {
       this.lastFocus.set(key, { id: previousCandidate.id, time: now });
       return previousCandidate.id;

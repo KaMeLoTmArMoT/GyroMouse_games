@@ -4,13 +4,20 @@ import { REWORK_PRESETS, type ReworkPresetId } from "../../engine/reworkPresets"
 
 export interface ReworkPresetMeta {
   id: ReworkPresetId;
-  group: "Giant Duels" | "Cruiser Tests" | "Frigate Tests" | "Corvette Tests" | "Swarm & Fleet";
+  group:
+    | "Giant Duels"
+    | "Commander Drills"
+    | "Cruiser Tests"
+    | "Frigate Tests"
+    | "Corvette Tests"
+    | "Swarm & Fleet";
   blue: string;
   red: string;
 }
 
 export const REWORK_PRESET_GROUPS: readonly ReworkPresetMeta["group"][] = [
   "Giant Duels",
+  "Commander Drills",
   "Cruiser Tests",
   "Frigate Tests",
   "Corvette Tests",
@@ -167,6 +174,11 @@ export const REWORK_PRESET_META: Record<ReworkPresetId, Omit<ReworkPresetMeta, "
     group: "Swarm & Fleet",
     blue: "2G + 2 Carriers + 3 Cr + 6F + 10C + 104 Mosq + 31 Bomb",
     red: "1G + 2 Carriers + 2 Cr + 2F + 255 Mosq + 56 Bomb (+2×40)",
+  },
+  drill_cruiser_frigate_2_3: {
+    group: "Commander Drills",
+    blue: "2 Cr + 3 F",
+    red: "2 Cr + 3 F",
   },
 };
 

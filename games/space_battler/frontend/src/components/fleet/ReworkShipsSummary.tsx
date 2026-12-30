@@ -15,6 +15,7 @@ import {
 import type { ShipState } from "../../types/combat";
 
 type ReworkCategory = "all" | "capitals" | "support_line" | "escort" | "strike";
+type PreviewFaction = 0 | 1;
 
 interface ReworkShipEntry {
   id: string;
@@ -25,8 +26,8 @@ interface ReworkShipEntry {
   desc: string;
   accent: string;
   badge: string;
-  previewTeam: 0 | 1;
-  ship: ShipState;
+  lockedTeam?: PreviewFaction;
+  ships: Record<PreviewFaction, ShipState>;
 }
 
 const PREVIEW_WIDTH = 116;
@@ -41,6 +42,32 @@ const CATEGORY_FILTERS: readonly { id: ReworkCategory; label: string }[] = [
   { id: "strike", label: "Strike" },
 ];
 
+const FACTION_OPTIONS: readonly { team: PreviewFaction; label: string }[] = [
+  { team: 0, label: "Blue · Human" },
+  { team: 1, label: "Red · Alien" },
+];
+
+const buildDualFactionShips = (
+  factory: (team: number, pos: [number, number], heading: number, id: string) => ShipState,
+  id: string,
+): Record<PreviewFaction, ShipState> => ({
+  0: factory(0, [0, 0], STATIC_HEADING, `preview_${id}_blue`),
+  1: factory(1, [0, 0], STATIC_HEADING, `preview_${id}_red`),
+});
+
+const HUMAN_OBEREG_GIANT_SHIP = createHumanBroadsideGiant(
+  0,
+  [0, 0],
+  STATIC_HEADING,
+  "preview_human_obereg_giant",
+);
+const ALIEN_MONOLITH_GIANT_SHIP = createAlienNoseSniperGiant(
+  1,
+  [0, 0],
+  STATIC_HEADING,
+  "preview_alien_monolith_giant",
+);
+
 // Ordered heaviest -> lightest (Capitals -> Support & Line -> Escort -> Strike).
 const REWORK_SHIPS: readonly ReworkShipEntry[] = [
   {
@@ -52,8 +79,8 @@ const REWORK_SHIPS: readonly ReworkShipEntry[] = [
     desc: "32 heavy railguns (16 port / 16 stbd) + 32 perimeter flak PD turrets. 8-sector directional armor.",
     accent: "border-cyan-500/30 bg-cyan-950/20",
     badge: "text-cyan-400",
-    previewTeam: 0,
-    ship: createHumanBroadsideGiant(0, [0, 0], STATIC_HEADING, "preview_human_obereg_giant"),
+    lockedTeam: 0,
+    ships: { 0: HUMAN_OBEREG_GIANT_SHIP, 1: HUMAN_OBEREG_GIANT_SHIP },
   },
   {
     id: "alien_monolith_giant",
@@ -64,8 +91,8 @@ const REWORK_SHIPS: readonly ReworkShipEntry[] = [
     desc: "8 bow spinal lance lasers + 16 secondary plasma batteries + 24 laser PD. Reinforced nose armor (37.5%).",
     accent: "border-red-900/50 bg-red-950/20",
     badge: "text-red-400",
-    previewTeam: 1,
-    ship: createAlienNoseSniperGiant(1, [0, 0], STATIC_HEADING, "preview_alien_monolith_giant"),
+    lockedTeam: 1,
+    ships: { 0: ALIEN_MONOLITH_GIANT_SHIP, 1: ALIEN_MONOLITH_GIANT_SHIP },
   },
   {
     id: "carrier",
@@ -76,8 +103,7 @@ const REWORK_SHIPS: readonly ReworkShipEntry[] = [
     desc: "Dedicated flight-deck carrier deploying interceptor and bomber wings, screened by perimeter PD mounts.",
     accent: "border-sky-500/25 bg-zinc-900/60",
     badge: "text-sky-400",
-    previewTeam: 0,
-    ship: createCarrier(0, [0, 0], STATIC_HEADING, "preview_carrier"),
+    ships: buildDualFactionShips(createCarrier, "carrier"),
   },
   {
     id: "cruiser",
@@ -88,8 +114,7 @@ const REWORK_SHIPS: readonly ReworkShipEntry[] = [
     desc: "Heavy frontline warship pairing twin main batteries with broadside siege torpedoes and PD coverage.",
     accent: "border-cyan-500/20 bg-zinc-900/60",
     badge: "text-cyan-300",
-    previewTeam: 0,
-    ship: createCruiser(0, [0, 0], STATIC_HEADING, "preview_cruiser"),
+    ships: buildDualFactionShips(createCruiser, "cruiser"),
   },
   {
     id: "tender",
@@ -100,8 +125,7 @@ const REWORK_SHIPS: readonly ReworkShipEntry[] = [
     desc: "Rear-line logistics and replenishment hull carrying defensive PD turrets and repair/resupply capacity.",
     accent: "border-emerald-500/25 bg-zinc-900/60",
     badge: "text-emerald-400",
-    previewTeam: 0,
-    ship: createTender(0, [0, 0], STATIC_HEADING, "preview_tender"),
+    ships: buildDualFactionShips(createTender, "tender"),
   },
   {
     id: "frigate",
@@ -112,8 +136,7 @@ const REWORK_SHIPS: readonly ReworkShipEntry[] = [
     desc: "Balanced escort with a dorsal main railgun, dual siege torpedo launchers, and twin flak PD turrets.",
     accent: "border-zinc-700/80 bg-zinc-900/60",
     badge: "text-cyan-400",
-    previewTeam: 0,
-    ship: createFrigate(0, [0, 0], STATIC_HEADING, "preview_frigate"),
+    ships: buildDualFactionShips(createFrigate, "frigate"),
   },
   {
     id: "corvette",
@@ -124,8 +147,7 @@ const REWORK_SHIPS: readonly ReworkShipEntry[] = [
     desc: "Agile screening gunboat armed with a fast-tracking dorsal cannon and twin flank point-defense turrets.",
     accent: "border-zinc-700/80 bg-zinc-900/60",
     badge: "text-teal-400",
-    previewTeam: 0,
-    ship: createCorvette(0, [0, 0], STATIC_HEADING, "preview_corvette"),
+    ships: buildDualFactionShips(createCorvette, "corvette"),
   },
   {
     id: "torpedo_bomber",
@@ -136,8 +158,7 @@ const REWORK_SHIPS: readonly ReworkShipEntry[] = [
     desc: "Twin-pod strike craft firing heavy siege torpedoes (850 dmg, 2600u range, 260 HP warhead).",
     accent: "border-zinc-800 bg-zinc-900/60",
     badge: "text-orange-400",
-    previewTeam: 0,
-    ship: createTorpedoBomber(0, [0, 0], STATIC_HEADING, "preview_torpedo_bomber"),
+    ships: buildDualFactionShips(createTorpedoBomber, "torpedo_bomber"),
   },
   {
     id: "mosquito",
@@ -148,8 +169,7 @@ const REWORK_SHIPS: readonly ReworkShipEntry[] = [
     desc: "High-speed needle fighter armed with a light pulse blaster. Piloted (lateral G limit) or drone variants.",
     accent: "border-zinc-800 bg-zinc-900/60",
     badge: "text-amber-400",
-    previewTeam: 0,
-    ship: createMosquito(0, [0, 0], STATIC_HEADING, "preview_mosquito"),
+    ships: buildDualFactionShips(createMosquito, "mosquito"),
   },
 ];
 
@@ -243,25 +263,41 @@ function ReworkShipPreviewCanvas({
   );
 }
 
-function ReworkShipCard({ entry }: { entry: ReworkShipEntry }) {
+function ReworkShipCard({
+  entry,
+  previewFaction,
+}: {
+  entry: ReworkShipEntry;
+  previewFaction: PreviewFaction;
+}) {
   const [hovered, setHovered] = useState(false);
-  const { ship } = entry;
+  const effectiveTeam: PreviewFaction = entry.lockedTeam ?? previewFaction;
+  const ship = entry.ships[effectiveTeam];
   const mountCount = ship.turrets.length;
+  const isDualFaction = entry.lockedTeam === undefined;
+  const teamLabel = isDualFaction
+    ? effectiveTeam === 1
+      ? "Red · Alien"
+      : "Blue · Human"
+    : entry.teamLabel;
+  const cardAccent =
+    isDualFaction && effectiveTeam === 1 ? "border-red-900/50 bg-red-950/15" : entry.accent;
+  const badgeColor = isDualFaction && effectiveTeam === 1 ? "text-red-400" : entry.badge;
 
   return (
     <div
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className={`p-3 rounded-xl border ${entry.accent} flex flex-col gap-2.5 transition-colors hover:border-zinc-600/80`}
+      className={`p-3 rounded-xl border ${cardAccent} flex flex-col gap-2.5 transition-colors hover:border-zinc-600/80`}
     >
       <div className="flex items-start gap-3">
-        <ReworkShipPreviewCanvas ship={ship} team={entry.previewTeam} hovered={hovered} />
+        <ReworkShipPreviewCanvas ship={ship} team={effectiveTeam} hovered={hovered} />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="font-semibold text-sm text-zinc-100 leading-tight">{entry.name}</div>
-              <div className={`text-[11px] font-mono uppercase ${entry.badge}`}>
-                {entry.role} · {entry.teamLabel}
+              <div className={`text-[11px] font-mono uppercase ${badgeColor}`}>
+                {entry.role} · {teamLabel}
               </div>
             </div>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-zinc-800 bg-zinc-950/70 text-zinc-400 shrink-0">
@@ -302,6 +338,7 @@ function ReworkShipCard({ entry }: { entry: ReworkShipEntry }) {
 
 export function ReworkShipsSummary() {
   const [activeCategory, setActiveCategory] = useState<ReworkCategory>("all");
+  const [previewFaction, setPreviewFaction] = useState<PreviewFaction>(0);
 
   const visibleShips =
     activeCategory === "all"
@@ -326,34 +363,65 @@ export function ReworkShipsSummary() {
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter ships">
-          {CATEGORY_FILTERS.map((filter) => {
-            const count =
-              filter.id === "all"
-                ? REWORK_SHIPS.length
-                : REWORK_SHIPS.filter((entry) => entry.category === filter.id).length;
-            const isActive = activeCategory === filter.id;
-            return (
-              <button
-                key={filter.id}
-                type="button"
-                aria-pressed={isActive}
-                onClick={() => setActiveCategory(filter.id)}
-                className={`px-2.5 py-1 rounded-full border text-[11px] font-mono transition-colors cursor-pointer ${
-                  isActive
-                    ? "border-cyan-500/60 bg-cyan-950/40 text-cyan-200"
-                    : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-                }`}
-              >
-                {filter.label} ({count})
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter ships">
+            {CATEGORY_FILTERS.map((filter) => {
+              const count =
+                filter.id === "all"
+                  ? REWORK_SHIPS.length
+                  : REWORK_SHIPS.filter((entry) => entry.category === filter.id).length;
+              const isActive = activeCategory === filter.id;
+              return (
+                <button
+                  key={filter.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => setActiveCategory(filter.id)}
+                  className={`px-2.5 py-1 rounded-full border text-[11px] font-mono transition-colors cursor-pointer ${
+                    isActive
+                      ? "border-cyan-500/60 bg-cyan-950/40 text-cyan-200"
+                      : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                  }`}
+                >
+                  {filter.label} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="inline-flex items-center p-0.5 rounded-full border border-zinc-800 bg-zinc-900/80"
+            role="group"
+            aria-label="Preview faction"
+          >
+            {FACTION_OPTIONS.map((option) => {
+              const isActive = previewFaction === option.team;
+              const activeClass =
+                option.team === 1
+                  ? "bg-red-950/70 text-red-200 border-red-500/50"
+                  : "bg-cyan-950/70 text-cyan-200 border-cyan-500/50";
+              return (
+                <button
+                  key={option.team}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => setPreviewFaction(option.team)}
+                  className={`px-2.5 py-0.5 rounded-full border text-[11px] font-mono transition-colors cursor-pointer ${
+                    isActive
+                      ? activeClass
+                      : "border-transparent text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           {visibleShips.map((entry) => (
-            <ReworkShipCard key={entry.id} entry={entry} />
+            <ReworkShipCard key={entry.id} entry={entry} previewFaction={previewFaction} />
           ))}
         </div>
       </div>
