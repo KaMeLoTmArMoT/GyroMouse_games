@@ -1,9 +1,28 @@
-import type { ProjectileState, ShipState, SubsystemKey, SubsystemState } from "../types/combat";
+import type {
+  ProjectileState,
+  ShipState,
+  SubsystemKey,
+  SubsystemState,
+  TargetPriority,
+  Vector2,
+} from "../types/combat";
 import { carrierFabricationProgress } from "./carrierHangar";
 import { FleetBreakdown } from "./fleetBreakdown";
 import type { PendingWarpWave } from "./reworkPresets";
 import type { ShieldHavenLease } from "./shieldHaven";
 import type { ClientCombatSimulation, FighterWingVisual } from "./simulation";
+import type { FleetDirective, GroupTaskState } from "./teamCommandLayer";
+
+export interface CommandOverlayEntry {
+  team: number;
+  groupId: number;
+  focusTargetId: string | null;
+  waypoint: Vector2 | null;
+  retreatPoint: Vector2 | null;
+  directive?: FleetDirective;
+  priority?: TargetPriority;
+  taskState?: GroupTaskState;
+}
 
 export interface ShipDynamicState {
   fighterPhase: ShipState["fighterPhase"];
@@ -60,6 +79,7 @@ export interface SimulationPresentationMetadata {
   carrierFabrication: Record<string, ReturnType<typeof carrierFabricationProgress>>;
   fleetBreakdownText?: { team0: string; team1: string; full: string };
   pendingWarpWaves?: PendingWarpWave[];
+  activeCommands?: CommandOverlayEntry[];
 }
 
 const FLEET_BREAKDOWN_INTERVAL = 15;
@@ -264,6 +284,27 @@ export class SimulationPresentationMetadataPacker {
 
     const combatLog = clone ? sim.combatLog.slice() : sim.combatLog;
 
+    let activeCommands: CommandOverlayEntry[] | undefined;
+    if (sim.commandLayerEnabled) {
+      const active = sim.commands.listActive(sim.timeElapsed);
+      if (active.length > 0) {
+        activeCommands = active.map((cmd) => ({
+          team: cmd.team,
+          groupId: cmd.groupId,
+          focusTargetId: cmd.focusTargetId,
+          waypoint: cmd.waypoint ? (clone ? [cmd.waypoint[0], cmd.waypoint[1]] : cmd.waypoint) : null,
+          retreatPoint: cmd.retreatPoint
+            ? clone
+              ? [cmd.retreatPoint[0], cmd.retreatPoint[1]]
+              : cmd.retreatPoint
+            : null,
+          directive: cmd.directive,
+          priority: cmd.order.priority,
+          taskState: cmd.taskState,
+        }));
+      }
+    }
+
     return {
       shipIds,
       projectileIds,
@@ -290,6 +331,7 @@ export class SimulationPresentationMetadataPacker {
             ? pendingWarpWaves.map((w) => ({ ...w }))
             : pendingWarpWaves
           : undefined,
+      activeCommands,
     };
   }
 }

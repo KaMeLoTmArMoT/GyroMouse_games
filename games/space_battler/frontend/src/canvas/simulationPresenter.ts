@@ -5,6 +5,7 @@ import { FleetBreakdown } from "../engine/fleetBreakdown";
 import type { PendingWarpWave } from "../engine/reworkPresets";
 import type { ShieldHavenSystem } from "../engine/shieldHaven";
 import type { ClientCombatSimulation } from "../engine/simulation";
+import type { CommandOverlayEntry } from "../engine/simulationPresentationMetadata";
 import type { SimulationWorkerClient } from "../engine/simulationWorkerClient";
 import type { SimulationWorkerEvent } from "../engine/simulationWorkerMessages";
 import {
@@ -31,6 +32,7 @@ export type TacticalPresentationState = Pick<
   shieldHaven: Pick<ShieldHavenSystem, "getLease">;
   getCarrierFabrication: (ship: ShipState) => ReturnType<typeof carrierFabricationProgress>;
   pendingWarpWaves?: PendingWarpWave[];
+  getActiveTeamCommands?: () => readonly CommandOverlayEntry[];
 };
 
 // Add the velocity-dependent part of cubic Hermite interpolation to a linear
@@ -78,6 +80,7 @@ export class SimulationPresenter {
           timeElapsed: 0,
           crewVeterancy: { ...simulation.crewVeterancy },
           getFighterWingVisuals: () => client.latestSnapshot?.presentation?.wings ?? [],
+          getActiveTeamCommands: () => client.latestSnapshot?.presentation?.activeCommands ?? [],
           getCarrierFabrication: (ship) =>
             client.latestSnapshot?.presentation?.carrierFabrication[ship.id] ??
             carrierFabricationProgress(ship, this.state.timeElapsed),
@@ -95,6 +98,10 @@ export class SimulationPresenter {
       simulation.getRollingDPS = (team) =>
         client.latestSnapshot?.presentation?.rollingDps[team] ?? 0;
       simulation.getFighterWingVisuals = this.state.getFighterWingVisuals;
+      if (this.state.getActiveTeamCommands) {
+        const getActive = this.state.getActiveTeamCommands;
+        simulation.getActiveTeamCommands = () => getActive() as ReturnType<ClientCombatSimulation["getActiveTeamCommands"]>;
+      }
       simulation.harmonicShields.getTenderState = (id) =>
         client.latestSnapshot?.presentation?.tenderStates[id] ?? null;
       simulation.shieldHaven.getLease = this.state.shieldHaven.getLease;

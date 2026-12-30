@@ -450,6 +450,11 @@ export class ClientCombatSimulation {
     return this.commands.getActive(team, groupId, this.timeElapsed);
   }
 
+  getActiveTeamCommands(): TeamCommand[] {
+    if (!this.commandLayerEnabled) return [];
+    return this.commands.listActive(this.timeElapsed);
+  }
+
   resolveGroupOrder(
     team: number,
     groupId: number,

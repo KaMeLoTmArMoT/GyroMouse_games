@@ -33,6 +33,7 @@ import {
   type TacticalCamera,
 } from "./tacticalCamera";
 import {
+  drawCommandOverlays,
   drawEchelonIndicators,
   drawRadiationInterference,
   drawRadiationWarning,
@@ -318,6 +319,18 @@ export function renderTacticalFrame(
     intelView,
     fogOfWarEnabled,
   );
+  const activeCommands = sim.getActiveTeamCommands?.();
+  if (activeCommands && activeCommands.length > 0) {
+    drawCommandOverlays(
+      ctx,
+      activeCommands,
+      visibleShipsScratch,
+      verticalScale,
+      camera.zoom,
+      intelView,
+      fogOfWarEnabled,
+    );
+  }
 
   renderPreHullEffects(
     ctx,

@@ -3,6 +3,7 @@
 import { ARENA_HARD_PULL_RADIUS, ARENA_RADIUS } from "../engine/flightControl";
 import { isCapitalShip, shieldEnvelopeRadius } from "../engine/shieldGeometry";
 import { type FighterWingVisual, WING_WAVE_DELAY } from "../engine/simulation";
+import type { CommandOverlayEntry } from "../engine/simulationPresentationMetadata";
 import type { IntelView, ShipState } from "../types/combat";
 import { radiationTileCanvas } from "./glowSprites";
 import type { TacticalPresentationState } from "./simulationPresenter";
@@ -24,6 +25,176 @@ function counterPitch(
   ctx.translate(x, y);
   ctx.scale(1, 1 / verticalScale);
   ctx.translate(-x, -y);
+}
+
+interface GroupCentroidScratch {
+  x: number;
+  y: number;
+  count: number;
+}
+
+const commandCentroidScratch = new Map<number, GroupCentroidScratch>();
+const commandShipByIdScratch = new Map<string, ShipState>();
+
+function samePoint2D(
+  a: readonly [number, number] | null,
+  b: readonly [number, number] | null,
+): boolean {
+  if (!a || !b) return false;
+  return Math.abs(a[0] - b[0]) < 1 && Math.abs(a[1] - b[1]) < 1;
+}
+
+/**
+ * Total War-style tactical command overlay for live Commander AI / TeamCommandLayer orders.
+ * Renders semi-transparent focus-fire arrows and dashed waypoint / retreat routes.
+ */
+export function drawCommandOverlays(
+  ctx: CanvasRenderingContext2D,
+  commands: readonly CommandOverlayEntry[],
+  ships: readonly ShipState[],
+  verticalScale: number,
+  zoom: number,
+  intelView: IntelView = "god",
+  fogOfWarEnabled = false,
+): void {
+  if (commands.length === 0 || ships.length === 0) return;
+
+  const viewerTeam = intelView === "blue" ? 0 : intelView === "red" ? 1 : -1;
+  commandCentroidScratch.clear();
+  commandShipByIdScratch.clear();
+
+  for (let i = 0; i < ships.length; i++) {
+    const ship = ships[i];
+    if (!ship.isAlive || ship.isDocked || ship.isDebris) continue;
+    commandShipByIdScratch.set(ship.id, ship);
+    const key = ship.team * 65536 + ship.groupId;
+    let bucket = commandCentroidScratch.get(key);
+    if (!bucket) {
+      bucket = { x: 0, y: 0, count: 0 };
+      commandCentroidScratch.set(key, bucket);
+    }
+    bucket.x += ship.pos[0];
+    bucket.y += ship.pos[1];
+    bucket.count++;
+  }
+
+  const scale = Math.min(3.5, Math.max(0.75, 1 / Math.max(0.2, zoom)));
+  const arrowLen = 8 * scale;
+  const arrowHalfW = 4.5 * scale;
+  const markerRadius = 4 * scale;
+
+  ctx.save();
+  for (let i = 0; i < commands.length; i++) {
+    const cmd = commands[i];
+    if (fogOfWarEnabled && viewerTeam !== -1 && cmd.team !== viewerTeam) continue;
+
+    const bucket = commandCentroidScratch.get(cmd.team * 65536 + cmd.groupId);
+    if (!bucket || bucket.count === 0) continue;
+    const cx = bucket.x / bucket.count;
+    const cy = bucket.y / bucket.count;
+    const teamColor = cmd.team === 0 ? "#38bdf8" : "#f87171";
+
+    // 1. Retreat route (amber/orange dashed line + ring marker)
+    if (cmd.retreatPoint) {
+      const [rx, ry] = cmd.retreatPoint;
+      ctx.save();
+      ctx.strokeStyle = "#fbbf24";
+      ctx.fillStyle = "#fbbf24";
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1.5 * scale;
+      ctx.setLineDash([5 * scale, 5 * scale]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(rx, ry);
+      strokeWithoutPitch(ctx, verticalScale);
+
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(rx, ry, markerRadius * 1.15, 0, Math.PI * 2);
+      strokeWithoutPitch(ctx, verticalScale);
+      ctx.beginPath();
+      ctx.arc(rx, ry, markerRadius * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2. Waypoint route (team-colored dashed line + small circle marker; skip if same as retreatPoint)
+    if (cmd.waypoint && !samePoint2D(cmd.waypoint, cmd.retreatPoint)) {
+      const [wx, wy] = cmd.waypoint;
+      ctx.save();
+      ctx.strokeStyle = teamColor;
+      ctx.fillStyle = teamColor;
+      ctx.globalAlpha = 0.36;
+      ctx.lineWidth = 1.35 * scale;
+      ctx.setLineDash([7 * scale, 6 * scale]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(wx, wy);
+      strokeWithoutPitch(ctx, verticalScale);
+
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(wx, wy, markerRadius, 0, Math.PI * 2);
+      strokeWithoutPitch(ctx, verticalScale);
+      ctx.restore();
+    }
+
+    // 3. Focus-fire arrow (team-colored line + arrowhead; dashed + subtle label for anti_screen / strike_craft)
+    if (cmd.focusTargetId) {
+      const target = commandShipByIdScratch.get(cmd.focusTargetId);
+      if (target) {
+        const dx = target.pos[0] - cx;
+        const dy = target.pos[1] - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1) {
+          const ux = dx / dist;
+          const uy = dy / dist;
+          const inset = Math.min(target.size + 8, dist * 0.35);
+          const tx = target.pos[0] - ux * inset;
+          const ty = target.pos[1] - uy * inset;
+          const isPriorityScreen =
+            cmd.directive === "anti_screen" || cmd.priority === "strike_craft";
+
+          ctx.save();
+          ctx.strokeStyle = teamColor;
+          ctx.fillStyle = teamColor;
+          ctx.globalAlpha = 0.42;
+          ctx.lineWidth = 1.6 * scale;
+          ctx.setLineDash(isPriorityScreen ? [8 * scale, 6 * scale] : []);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(tx, ty);
+          strokeWithoutPitch(ctx, verticalScale);
+
+          ctx.setLineDash([]);
+          const px = -uy;
+          const py = ux;
+          ctx.beginPath();
+          ctx.moveTo(tx, ty);
+          ctx.lineTo(tx - ux * arrowLen + px * arrowHalfW, ty - uy * arrowLen + py * arrowHalfW);
+          ctx.lineTo(tx - ux * arrowLen - px * arrowHalfW, ty - uy * arrowLen - py * arrowHalfW);
+          ctx.closePath();
+          ctx.fill();
+
+          if (isPriorityScreen && dist > 60 * scale) {
+            const mx = (cx + tx) * 0.5;
+            const my = (cy + ty) * 0.5;
+            const label = cmd.directive === "anti_screen" ? "ANTI-SCREEN" : "STRIKE";
+            counterPitch(ctx, mx, my - 6 * scale, verticalScale);
+            ctx.globalAlpha = 0.55;
+            ctx.font = `${Math.round(9 * scale)}px monospace`;
+            ctx.textAlign = "center";
+            ctx.fillText(label, mx, my - 6 * scale);
+          }
+          ctx.restore();
+        }
+      }
+    }
+  }
+  ctx.restore();
+
+  commandCentroidScratch.clear();
+  commandShipByIdScratch.clear();
 }
 
 export function drawEchelonIndicators(
