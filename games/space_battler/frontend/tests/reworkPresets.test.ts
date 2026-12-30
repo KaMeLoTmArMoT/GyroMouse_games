@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { assembleSimulation } from "../src/App";
-import { DEFAULT_ARENA_RADIUS } from "../src/engine/arenaBoundary";
+import { activeArenaRadius, DEFAULT_ARENA_RADIUS } from "../src/engine/arenaBoundary";
 import type { BattleMapId } from "../src/engine/battleMaps";
 import {
   assembleReworkPreset,
   assembleReworkStressScenario,
+  getPendingReinforcementWaves,
   getReworkPreset,
   REWORK_PRESETS,
   type ReworkPresetId,
@@ -343,6 +344,33 @@ describe("rework presets", () => {
     expect(totalReinforcements).toBe(800);
     expect(initial.length + totalReinforcements).toBe(1400);
     expect(initial.length + totalReinforcements).toBeLessThanOrEqual(MAX_WORKER_SHIPS);
+  });
+
+  it("spawns late reinforcement waves and preview zones inside activeArenaRadius(waveTimeS)", () => {
+    const presetIds: ReworkPresetId[] = [
+      "mosquito_warp_waves",
+      "capital_warp_waves",
+      "alien_siege_vs_human_relief_waves",
+      "twin_carrier_taskforce_vs_mosquito_tempest",
+    ];
+    for (const id of presetIds) {
+      const preset = getReworkPreset(id);
+      const reinforcements = preset.reinforcements!;
+      for (let wave = 1; wave <= reinforcements.waves; wave++) {
+        const waveTimeS = wave * reinforcements.intervalS;
+        const safeRadius = activeArenaRadius(waveTimeS);
+        const pending = getPendingReinforcementWaves(preset, 42, waveTimeS - 0.5);
+        expect(pending.length).toBeGreaterThan(0);
+        for (const zone of pending) {
+          expect(Math.hypot(zone.x, zone.y)).toBeLessThan(safeRadius);
+        }
+        const waveShips = reinforcementsDue(preset, 42, waveTimeS - 0.1, waveTimeS);
+        expect(waveShips.length).toBeGreaterThan(0);
+        for (const ship of waveShips) {
+          expect(Math.hypot(ship.pos[0], ship.pos[1]) + ship.size).toBeLessThan(safeRadius);
+        }
+      }
+    }
   });
 
   it("defers team victory while reinforcements remain pending and still allows timeout", () => {

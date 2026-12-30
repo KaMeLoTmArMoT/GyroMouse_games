@@ -213,6 +213,7 @@ export class CommanderPlanner {
   private readonly nextCoordinatorTick: [number, number];
   private readonly lastDecisionPower = [0, 0];
   private readonly lastFocus = new Map<string, { id: string; time: number }>();
+  private readonly activeFocusCmds: TeamCommand[] = [];
   private readonly hadManyGroups = [false, false];
   private readonly antiScreenActive: [boolean, boolean] = [false, false];
   private nextDecisionSequence = 1;
@@ -235,7 +236,9 @@ export class CommanderPlanner {
   }
 
   update(sim: ClientCombatSimulation): void {
-    if (!sim.commandLayerEnabled || sim.winner !== null || this.enabledTeams.length === 0) return;
+    if (!sim.commandLayerEnabled) return;
+    this.clearDeadFocusTargets(sim);
+    if (sim.winner !== null || this.enabledTeams.length === 0) return;
     const tick = sim.tickCount;
     const now = sim.timeElapsed;
     const coordinatorDue = [false, false];
@@ -304,6 +307,24 @@ export class CommanderPlanner {
         this.updateGroupCommanders(sim, assessment, directive ?? "assault", arenaRadius);
       }
     }
+  }
+
+  private clearDeadFocusTargets(sim: ClientCombatSimulation): void {
+    const list = this.activeFocusCmds;
+    let write = 0;
+    for (let i = 0; i < list.length; i++) {
+      const cmd = list[i];
+      if (!cmd.focusTargetId || sim.timeElapsed >= cmd.expiresAt) continue;
+      if (sim.getActiveTeamCommand(cmd.team, cmd.groupId) !== cmd) continue;
+      const target = sim.getShipById(cmd.focusTargetId);
+      if (!target || !target.isAlive || target.isDebris || target.isDocked) {
+        cmd.focusTargetId = null;
+        this.lastFocus.delete(`${cmd.team}:${cmd.groupId}`);
+        continue;
+      }
+      list[write++] = cmd;
+    }
+    list.length = write;
   }
 
   private currentOwnPower(ships: readonly ShipState[], team: 0 | 1): number {
@@ -402,19 +423,35 @@ export class CommanderPlanner {
       const power = contacts.reduce((sum, c) => sum + c.power, 0);
       const condition = contacts.reduce((sum, c) => sum + c.condition, 0) / contacts.length;
       let nearbyEnemyPower = 0;
+      let hasEnemyInReach = false;
       for (const enemy of assessment.enemyContacts) {
         const dx = enemy.pos[0] - centroid[0];
         const dy = enemy.pos[1] - centroid[1];
-        if (dx * dx + dy * dy <= GROUP_NEAR_RADIUS * GROUP_NEAR_RADIUS) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= GROUP_NEAR_RADIUS * GROUP_NEAR_RADIUS) {
           nearbyEnemyPower += enemy.power;
+          hasEnemyInReach = true;
+        } else if (d2 <= FOCUS_REACH * FOCUS_REACH) {
+          hasEnemyInReach = true;
         }
       }
       const localRatio = power / Math.max(1, nearbyEnemyPower);
+      const severeLocalDisadvantage = localRatio < 0.5 && nearbyEnemyPower > 0;
+      const fleetRout = directive === "withdraw" && assessment.forceRatio < 0.35;
+      const groupDamaged = condition < 0.45;
       let taskState: GroupTaskState;
-      if (directive === "withdraw" || (condition < 0.4 && localRatio < 0.9))
+      if (
+        fleetRout ||
+        (directive === "withdraw" && (groupDamaged || severeLocalDisadvantage)) ||
+        (condition < 0.4 && localRatio < 0.9)
+      )
         taskState = "withdraw";
       else if (condition < 0.55 && localRatio < 0.65) taskState = "regroup";
-      else if (nearbyEnemyPower === 0) taskState = "form";
+      else if (
+        nearbyEnemyPower === 0 &&
+        !(role === "capital" && condition >= 0.6 && hasEnemyInReach)
+      )
+        taskState = "form";
       else taskState = "engage";
 
       const order = baseOrder(directive, role);
@@ -444,6 +481,7 @@ export class CommanderPlanner {
               assignedFocus,
               sharedFocus,
               strikeAntiScreen && role === "strike",
+              order.priority,
             )
           : undefined;
       if (focusTargetId) assignedFocus.set(focusTargetId, (assignedFocus.get(focusTargetId) ?? 0) + 1);
@@ -522,7 +560,7 @@ export class CommanderPlanner {
         retreatPoint: retreatPoint ? [...retreatPoint] : null,
       };
       sim.blackboard.setGroupTask(team, groupId, task, now, GROUP_TTL * 1.5);
-      sim.issueTeamCommand({
+      const issued = sim.issueTeamCommand({
         team,
         groupId,
         source: "group",
@@ -539,6 +577,9 @@ export class CommanderPlanner {
           `local=${localRatio.toFixed(2)} hp=${condition.toFixed(2)} ` +
           `focus=${focusTargetId ?? "none"}`,
       });
+      if (issued.accepted && issued.command?.focusTargetId) {
+        this.activeFocusCmds.push(issued.command);
+      }
     }
   }
 
@@ -552,12 +593,16 @@ export class CommanderPlanner {
     assignedFocus: ReadonlyMap<string, number>,
     sharedFocus: boolean,
     strikeAntiScreenMode = false,
+    priority?: TargetPriority,
   ): string | undefined {
     const key = `${team}:${groupId}`;
     const previous = this.lastFocus.get(key);
     const scoreOrigin = sharedFocus ? assessment.ownCentroid : origin;
+    const preferNonStrike = !strikeAntiScreenMode && priority === "capitals";
     let bestId: string | undefined;
     let bestScore = -Infinity;
+    let bestNonStrikeId: string | undefined;
+    let bestNonStrikeScore = -Infinity;
     for (const candidate of assessment.focusCandidates) {
       const distance = Math.hypot(candidate.pos[0] - origin[0], candidate.pos[1] - origin[1]);
       if (distance > FOCUS_REACH) continue;
@@ -571,6 +616,20 @@ export class CommanderPlanner {
         bestScore = score;
         bestId = candidate.id;
       }
+      if (preferNonStrike && !isStrikeOrScout(candidate)) {
+        if (
+          score > bestNonStrikeScore ||
+          (score === bestNonStrikeScore && (!bestNonStrikeId || candidate.id < bestNonStrikeId))
+        ) {
+          bestNonStrikeScore = score;
+          bestNonStrikeId = candidate.id;
+        }
+      }
+    }
+    const useNonStrikeOnly = preferNonStrike && bestNonStrikeId !== undefined;
+    if (useNonStrikeOnly) {
+      bestId = bestNonStrikeId;
+      bestScore = bestNonStrikeScore;
     }
     if (previous && now - previous.time < 3 && previous.id === bestId) return previous.id;
     const previousCandidate = previous
@@ -581,6 +640,7 @@ export class CommanderPlanner {
       Math.hypot(previousCandidate.pos[0] - origin[0], previousCandidate.pos[1] - origin[1]) <=
         FOCUS_REACH &&
       (!strikeAntiScreenMode || isStrikeOrScout(previousCandidate)) &&
+      (!useNonStrikeOnly || !isStrikeOrScout(previousCandidate)) &&
       (directive !== "anti_screen" || previousCandidate.isScreen) &&
       (directive !== "flank" || strikeAntiScreenMode || previousCandidate.isCapital) &&
       focusScore(previousCandidate, scoreOrigin) + FOCUS_HYSTERESIS >= bestScore

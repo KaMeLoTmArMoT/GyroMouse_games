@@ -708,4 +708,140 @@ describe("CommanderPlanner", () => {
     const largeCmdRepeat = buildScenario(20);
     expect(largeCmdRepeat?.waypoint).toEqual(largeCmd?.waypoint);
   });
+
+  it("prefers non-strike targets over a close mosquito when priority is capitals", () => {
+    const own = buildFleetFromSlots(
+      [{ id: "d1", hullClass: "dreadnought" as const, groupId: 1 }],
+      0,
+      -500,
+      0,
+    );
+    const enemies = buildFleetFromSlots(
+      [
+        { id: "m1", hullClass: "strike_craft" as const, groupId: 1 },
+        { id: "c1", hullClass: "cruiser" as const, groupId: 2 },
+      ],
+      1,
+      500,
+      Math.PI,
+    );
+    // Mosquito is right next to the dreadnought and nearly dead (maximizing raw focusScore);
+    // cruiser is much farther away but still within FOCUS_REACH (4200).
+    enemies[0].pos = [-450, 0];
+    enemies[0].hullCurrent = 1;
+    enemies[0].shieldCurrent = 0;
+    enemies[1].pos = [2800, 0];
+
+    const [assessment] = assessTeams([own[0], enemies[0], enemies[1]], false);
+    const planner = new CommanderPlanner({ wave: 1, teams: [0] });
+    const selectFocus = (
+      planner as unknown as {
+        selectFocus: (
+          team: 0 | 1,
+          groupId: number,
+          assessment: typeof assessment,
+          origin: [number, number],
+          directive: "assault",
+          now: number,
+          assignedFocus: ReadonlyMap<string, number>,
+          sharedFocus: boolean,
+          strikeAntiScreenMode?: boolean,
+          priority?: "capitals" | "nearest" | "strike_craft",
+        ) => string | undefined;
+      }
+    ).selectFocus.bind(planner);
+
+    const chosen = selectFocus(
+      0,
+      1,
+      assessment,
+      [-500, 0],
+      "assault",
+      0,
+      new Map(),
+      false,
+      false,
+      "capitals",
+    );
+    expect(chosen).toBe(enemies[1].id);
+  });
+
+  it("clears dead focusTargetId on the very next planner tick without waiting for coordinator cadence", () => {
+    const sim = buildSmallBattle({ commandLayerEnabled: true, commanderEnabled: false });
+    const planner = new CommanderPlanner({
+      coordinatorIntervalS: 3,
+      groupIntervalS: 0.5,
+      teams: [0],
+    });
+    sim.commander = planner;
+
+    planner.update(sim);
+    const initial = sim.getActiveTeamCommand(0, 1);
+    expect(initial?.focusTargetId).toBeTruthy();
+    const target = sim.getShipById(initial!.focusTargetId!);
+    expect(target).toBeDefined();
+
+    // Destroy target between coordinator/group ticks (tick 1, not divisible by 30 or 180).
+    target!.isAlive = false;
+    sim.tickCount += 1;
+    sim.timeElapsed += FIXED_STEP;
+    planner.update(sim);
+
+    expect(sim.getActiveTeamCommand(0, 1)?.focusTargetId).toBeNull();
+  });
+
+  it("keeps healthy capital groups in engage instead of stuck in form or premature withdraw", () => {
+    // 1. Healthy battleship with enemies at 3000 (outside GROUP_NEAR_RADIUS=2400, inside FOCUS_REACH=4200)
+    //    must engage rather than stay stuck in form.
+    const formSim = new ClientCombatSimulation("empty_void", {
+      commandLayerEnabled: true,
+      commanderEnabled: false,
+    });
+    const formPlanner = new CommanderPlanner({ teams: [0], minDirectiveHoldS: 0 });
+    formSim.commander = formPlanner;
+    const bb = buildFleetFromSlots(
+      [{ id: "bb1", hullClass: "battleship" as const, groupId: 1 }],
+      0,
+      -1500,
+      0,
+    );
+    const enemyCruiser = buildFleetFromSlots(
+      [{ id: "ec1", hullClass: "cruiser" as const, groupId: 1 }],
+      1,
+      1500,
+      Math.PI,
+    );
+    for (const ship of [...bb, ...enemyCruiser]) formSim.addShip(ship);
+    formPlanner.update(formSim);
+    expect(formSim.getActiveTeamCommand(0, 1)?.taskState).toBe("engage");
+
+    // 2. Mildly outnumbered fleet (forceRatio ~0.50 -> directive "withdraw") must NOT
+    //    put a healthy capital group (condition = 1.0) into withdraw.
+    const wdSim = new ClientCombatSimulation("empty_void", {
+      commandLayerEnabled: true,
+      commanderEnabled: false,
+    });
+    const wdPlanner = new CommanderPlanner({ teams: [0], minDirectiveHoldS: 0 });
+    wdSim.commander = wdPlanner;
+    const ownBb = buildFleetFromSlots(
+      [{ id: "bb2", hullClass: "battleship" as const, groupId: 1 }],
+      0,
+      -1500,
+      0,
+    );
+    const enemyPair = buildFleetFromSlots(
+      [
+        { id: "eb1", hullClass: "battleship" as const, groupId: 1 },
+        { id: "eb2", hullClass: "battleship" as const, groupId: 1 },
+      ],
+      1,
+      1500,
+      Math.PI,
+    );
+    for (const ship of [...ownBb, ...enemyPair]) wdSim.addShip(ship);
+    wdPlanner.update(wdSim);
+    const cmd = wdSim.getActiveTeamCommand(0, 1);
+    expect(cmd?.directive).toBe("withdraw");
+    expect(cmd?.taskState).toBe("engage");
+  });
 });

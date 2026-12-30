@@ -1,5 +1,5 @@
 import type { ShipState } from "../types/combat";
-import { ARENA_RADIUS } from "./arenaBoundary";
+import { activeArenaRadius, ARENA_RADIUS } from "./arenaBoundary";
 import { storeCarrierAuxiliaries } from "./carrierHangar";
 import { shieldEnvelopeRadius } from "./shieldGeometry";
 import {
@@ -64,8 +64,13 @@ export interface ReworkReinforcements {
   waves: number;
   perSide: number;
   teams?: ReadonlyArray<0 | 1>;
-  spawn: (wave: number, team: 0 | 1, seed: number) => ShipState[];
-  previewZone?: (wave: number, team: 0 | 1, seed: number) => { x: number; y: number; radius: number };
+  spawn: (wave: number, team: 0 | 1, seed: number, arenaRadius?: number) => ShipState[];
+  previewZone?: (
+    wave: number,
+    team: 0 | 1,
+    seed: number,
+    arenaRadius?: number,
+  ) => { x: number; y: number; radius: number };
 }
 
 export interface ReworkPreset {
@@ -273,10 +278,11 @@ function computeMosquitoEdgeWavePositions(
   wave: number,
   team: 0 | 1,
   seed: number,
+  arenaRadius: number = ARENA_RADIUS,
 ): Array<{ x: number; y: number; heading: number }> {
   const rng = createRng(hashSeed(seed, wave, team));
   const baseAngle = team === 0 ? Math.PI : 0;
-  const maxRadius = Math.max(400, ARENA_RADIUS - 220);
+  const maxRadius = Math.max(400, arenaRadius - 220);
   const positions: Array<{ x: number; y: number; heading: number }> = [];
   for (let i = 0; i < MOSQUITO_WARP_WAVES_PER_SIDE; i++) {
     const angle = baseAngle + (rng() - 0.5) * 0.55;
@@ -289,8 +295,13 @@ function computeMosquitoEdgeWavePositions(
   return positions;
 }
 
-function spawnMosquitoEdgeWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
-  const positions = computeMosquitoEdgeWavePositions(wave, team, seed);
+function spawnMosquitoEdgeWave(
+  wave: number,
+  team: 0 | 1,
+  seed: number,
+  arenaRadius: number = ARENA_RADIUS,
+): ShipState[] {
+  const positions = computeMosquitoEdgeWavePositions(wave, team, seed, arenaRadius);
   const ships: ShipState[] = [];
   for (let i = 0; i < positions.length; i++) {
     const p = positions[i];
@@ -307,10 +318,11 @@ function computeCapitalEdgeWavePositions(
   wave: number,
   team: 0 | 1,
   seed: number,
+  arenaRadius: number = ARENA_RADIUS,
 ): Array<{ x: number; y: number; heading: number }> {
   const rng = createRng(hashSeed(seed, wave, team));
   const baseAngle = team === 0 ? Math.PI : 0;
-  const radius = Math.max(400, ARENA_RADIUS - 520);
+  const radius = Math.max(400, arenaRadius - 520);
   const spread = 0.22;
   const positions: Array<{ x: number; y: number; heading: number }> = [];
   for (let i = 0; i < CAPITAL_WARP_WAVES_PER_SIDE; i++) {
@@ -324,8 +336,13 @@ function computeCapitalEdgeWavePositions(
   return positions;
 }
 
-function spawnCapitalEdgeWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
-  const positions = computeCapitalEdgeWavePositions(wave, team, seed);
+function spawnCapitalEdgeWave(
+  wave: number,
+  team: 0 | 1,
+  seed: number,
+  arenaRadius: number = ARENA_RADIUS,
+): ShipState[] {
+  const positions = computeCapitalEdgeWavePositions(wave, team, seed, arenaRadius);
   const ships: ShipState[] = [];
   for (let i = 0; i < positions.length; i++) {
     const p = positions[i];
@@ -351,6 +368,7 @@ function computeHumanReliefWavePositions(
   wave: number,
   team: 0 | 1,
   seed: number,
+  arenaRadius: number = ARENA_RADIUS,
 ): Array<{
   x: number;
   y: number;
@@ -359,9 +377,9 @@ function computeHumanReliefWavePositions(
 }> {
   const rng = createRng(hashSeed(seed, wave, team));
   const baseAngle = Math.PI;
-  const capRadius = Math.max(600, ARENA_RADIUS - 520);
-  const mosqRadius = Math.max(600, ARENA_RADIUS - 280);
-  const bomberRadius = Math.max(600, ARENA_RADIUS - 200);
+  const capRadius = Math.max(600, arenaRadius - 520);
+  const mosqRadius = Math.max(600, arenaRadius - 280);
+  const bomberRadius = Math.max(600, arenaRadius - 200);
   const positions: Array<{
     x: number;
     y: number;
@@ -396,8 +414,13 @@ function computeHumanReliefWavePositions(
   return positions;
 }
 
-function spawnHumanReliefWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
-  const positions = computeHumanReliefWavePositions(wave, team, seed);
+function spawnHumanReliefWave(
+  wave: number,
+  team: 0 | 1,
+  seed: number,
+  arenaRadius: number = ARENA_RADIUS,
+): ShipState[] {
+  const positions = computeHumanReliefWavePositions(wave, team, seed, arenaRadius);
   return positions.map((p, i) => {
     const id = `hrw${wave}_t${team}_${p.kind}_${i}`;
     if (p.kind === "cruiser") return createCruiser(team, [p.x, p.y], p.heading, id);
@@ -415,10 +438,11 @@ function computeTempestMosqWavePositions(
   wave: number,
   team: 0 | 1,
   seed: number,
+  arenaRadius: number = ARENA_RADIUS,
 ): Array<{ x: number; y: number; heading: number }> {
   const rng = createRng(hashSeed(seed, wave, team));
   const baseAngle = 0;
-  const maxRadius = Math.max(600, ARENA_RADIUS - 260);
+  const maxRadius = Math.max(600, arenaRadius - 260);
   const positions: Array<{ x: number; y: number; heading: number }> = [];
   for (let i = 0; i < TEMPEST_WAVE_PER_SIDE; i++) {
     const angle = baseAngle + (rng() - 0.5) * 0.85;
@@ -430,8 +454,13 @@ function computeTempestMosqWavePositions(
   return positions;
 }
 
-function spawnTempestMosqWave(wave: number, team: 0 | 1, seed: number): ShipState[] {
-  const positions = computeTempestMosqWavePositions(wave, team, seed);
+function spawnTempestMosqWave(
+  wave: number,
+  team: 0 | 1,
+  seed: number,
+  arenaRadius: number = ARENA_RADIUS,
+): ShipState[] {
+  const positions = computeTempestMosqWavePositions(wave, team, seed, arenaRadius);
   return positions.map((p, i) =>
     createMosquito(team, [p.x, p.y], p.heading, `tw${wave}_t${team}_${i}`, i % 2 === 0),
   );
@@ -445,8 +474,12 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
       waves: MOSQUITO_WARP_WAVES_COUNT,
       perSide: MOSQUITO_WARP_WAVES_PER_SIDE,
       spawn: spawnMosquitoEdgeWave,
-      previewZone: (wave, team, seed) =>
-        waveZoneFromPositions(computeMosquitoEdgeWavePositions(wave, team, seed), 260, 80),
+      previewZone: (wave, team, seed, arenaRadius) =>
+        waveZoneFromPositions(
+          computeMosquitoEdgeWavePositions(wave, team, seed, arenaRadius),
+          260,
+          80,
+        ),
     },
   },
   capital_warp_waves: {
@@ -456,8 +489,12 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
       waves: CAPITAL_WARP_WAVES_COUNT,
       perSide: CAPITAL_WARP_WAVES_PER_SIDE,
       spawn: spawnCapitalEdgeWave,
-      previewZone: (wave, team, seed) =>
-        waveZoneFromPositions(computeCapitalEdgeWavePositions(wave, team, seed), 280, 180),
+      previewZone: (wave, team, seed, arenaRadius) =>
+        waveZoneFromPositions(
+          computeCapitalEdgeWavePositions(wave, team, seed, arenaRadius),
+          280,
+          180,
+        ),
     },
   },
   alien_siege_vs_human_relief_waves: {
@@ -468,8 +505,12 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
       perSide: HUMAN_RELIEF_WAVE_PER_SIDE,
       teams: [0],
       spawn: spawnHumanReliefWave,
-      previewZone: (wave, team, seed) =>
-        waveZoneFromPositions(computeHumanReliefWavePositions(wave, team, seed), 320, 140),
+      previewZone: (wave, team, seed, arenaRadius) =>
+        waveZoneFromPositions(
+          computeHumanReliefWavePositions(wave, team, seed, arenaRadius),
+          320,
+          140,
+        ),
     },
   },
   twin_carrier_taskforce_vs_mosquito_tempest: {
@@ -480,8 +521,12 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
       perSide: TEMPEST_WAVE_PER_SIDE,
       teams: [1],
       spawn: spawnTempestMosqWave,
-      previewZone: (wave, team, seed) =>
-        waveZoneFromPositions(computeTempestMosqWavePositions(wave, team, seed), 300, 120),
+      previewZone: (wave, team, seed, arenaRadius) =>
+        waveZoneFromPositions(
+          computeTempestMosqWavePositions(wave, team, seed, arenaRadius),
+          300,
+          120,
+        ),
     },
   },
 };
@@ -501,10 +546,11 @@ export function getPendingReinforcementWaves(
     const waveTimeS = wave * reinforcements.intervalS;
     if (waveTimeS > currentTimeS) {
       const timeRemainingS = waveTimeS - currentTimeS;
+      const arenaRadius = activeArenaRadius(waveTimeS);
       const result: PendingWarpWave[] = [];
       const teams = reinforcements.teams ?? ([0, 1] as const);
       for (const team of teams) {
-        const zone = reinforcements.previewZone(wave, team, seed);
+        const zone = reinforcements.previewZone(wave, team, seed, arenaRadius);
         result.push({
           x: zone.x,
           y: zone.y,
@@ -533,8 +579,11 @@ export function reinforcementsDue(
   for (let wave = 1; wave <= reinforcements.waves; wave++) {
     const t = wave * reinforcements.intervalS;
     if (prevTimeS < t && nextTimeS >= t) {
+      const arenaRadius = activeArenaRadius(t);
       const teams = reinforcements.teams ?? ([0, 1] as const);
-      const waveShips = teams.flatMap((team) => reinforcements.spawn(wave, team, seed));
+      const waveShips = teams.flatMap((team) =>
+        reinforcements.spawn(wave, team, seed, arenaRadius),
+      );
       for (const ship of waveShips) {
         ship.warpBoostUntil = t + 20;
       }

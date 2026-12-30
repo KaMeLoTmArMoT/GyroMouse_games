@@ -76,7 +76,7 @@ function fabricateCarrierWings(ships: ShipState[], time: number): void {
         id,
         name: `Raider ${id}`,
         team: carrier.team,
-        groupId: carrier.groupId,
+        groupId: 2,
         hullClass: "strike_craft",
         flagshipId: carrier.id,
         pos: [...carrier.pos],
