@@ -1346,7 +1346,7 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
       const rCruisers = [0, 1].map((i) => createCruiser(1, [0, 0], Math.PI, `cruiser_1_${i}`));
       const rFrigates = [0, 1, 2].map((i) => createFrigate(1, [0, 0], Math.PI, `frigate_1_${i}`));
 
-      const frontX = 1450;
+      const frontX = 2100;
       const rearOffset = Math.max(
         columnClearance(bCruisers, bFrigates, 60),
         columnClearance(rCruisers, rFrigates, 60),

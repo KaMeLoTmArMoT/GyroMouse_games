@@ -27,6 +27,7 @@ Executor  (60 Hz, existing nav/fire control)
 - **TTL & determinism:** every command has `ttlS > 0` (`expiresAt = issuedAt + ttlS`), monotonic `cmd_<seq>` IDs, copied vectors, and no `Math.random()` / `Date.now()`.
 - **Fog-honest:** when fog of war is active, AI reads only `TeamIntel` / known contacts and stored beliefs.
 - **Default-off invariant:** `commandLayerEnabled` defaults to `false` on `ClientCombatSimulation`; when off, order lookups, pruning, and checksums match the legacy engine byte-for-byte.
+- **No price-based balancing:** Ignore arbitrary ship prices/point costs when designing, evaluating, or balancing scenarios and Commander AI — focus strictly on quantitative combat characteristics, real unit counts, and fleet composition/synergies.
 
 ## 2. Current Modules
 

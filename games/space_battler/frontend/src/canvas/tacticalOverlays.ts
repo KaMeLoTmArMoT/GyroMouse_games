@@ -238,8 +238,8 @@ export function drawCommandOverlays(
   }
 
   const scale = Math.min(3.5, Math.max(0.75, 1 / Math.max(0.2, zoom)));
-  const arrowLen = 8 * scale;
-  const arrowHalfW = 4.5 * scale;
+  const arrowLen = 9.5 * scale;
+  const arrowHalfW = 5.2 * scale;
   const markerRadius = 4 * scale;
   const hasSelection = selectedGroup !== null;
   const labelFont = `${Math.round(9 * scale)}px monospace`;
@@ -384,12 +384,16 @@ export function drawCommandOverlays(
       if (target) {
         const isPriorityScreen =
           cmd.directive === "anti_screen" || cmd.priority === "strike_craft";
+        const hasOtherLabel =
+          Boolean(cmd.retreatPoint) ||
+          (Boolean(cmd.waypoint) && !samePoint2D(cmd.waypoint, cmd.retreatPoint)) ||
+          isPriorityScreen;
 
         ctx.save();
         ctx.strokeStyle = teamColor;
         ctx.fillStyle = teamColor;
-        ctx.globalAlpha = (isSelected ? 0.78 : 0.42) * dimFactor;
-        ctx.lineWidth = (isSelected ? 1.8 : 1.6) * scale;
+        ctx.globalAlpha = (isSelected ? 0.85 : 0.65) * dimFactor;
+        ctx.lineWidth = (isSelected ? 2.2 : 2.0) * scale;
 
         if (isSelected && selectedGroupShipsScratch.length > 0) {
           for (let m = 0; m < selectedGroupShipsScratch.length; m++) {
@@ -442,6 +446,29 @@ export function drawCommandOverlays(
             ctx.textAlign = "center";
             ctx.fillText(label, labelX, labelY);
           }
+        }
+
+        if (!hasOtherLabel) {
+          const ringRadius = target.size + 6 * scale;
+          ctx.setLineDash([]);
+          ctx.globalAlpha = (isSelected ? 0.85 : 0.65) * dimFactor;
+          ctx.lineWidth = (isSelected ? 1.8 : 1.5) * scale;
+          ctx.beginPath();
+          ctx.arc(target.pos[0], target.pos[1], ringRadius, 0, Math.PI * 2);
+          strokeWithoutPitch(ctx, verticalScale);
+
+          const [labelX, labelY] = clampOverlayLabelWorldPos(
+            ctx,
+            target.pos[0],
+            target.pos[1] - ringRadius - 4 * scale,
+            canvasWidth,
+            canvasHeight,
+          );
+          counterPitch(ctx, labelX, labelY, verticalScale);
+          ctx.globalAlpha = (isSelected ? 0.92 : 0.72) * dimFactor;
+          ctx.font = labelFont;
+          ctx.textAlign = "center";
+          ctx.fillText("FOCUS", labelX, labelY);
         }
         ctx.restore();
       }

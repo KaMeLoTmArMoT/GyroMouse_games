@@ -250,6 +250,26 @@ describe("drawCommandOverlays", () => {
     expect(retreat).toEqual({ text: "RETREAT", x: 32, y: 16 });
     expect(flank).toEqual({ text: "FLANK", x: 768, y: 584 });
   });
+
+  it("draws a FOCUS ring and compact label when only focusTargetId is active", () => {
+    const { ctx, calls } = mockCtx();
+    const ships = [
+      makeShip({ id: "a1", team: 0, groupId: 1, pos: [0, 0] }),
+      makeShip({ id: "e1", team: 1, groupId: 1, pos: [400, 0], size: 25 }),
+    ];
+    const commands: CommandOverlayEntry[] = [
+      {
+        team: 0,
+        groupId: 1,
+        focusTargetId: "e1",
+        waypoint: null,
+        retreatPoint: null,
+      },
+    ];
+    drawCommandOverlays(ctx, commands, ships, 1, 1);
+    expect(calls.some((c) => c.op === "arc")).toBe(true);
+    expect(calls.some((c) => c.op === "fillText" && c.args[0] === "FOCUS")).toBe(true);
+  });
 });
 
 describe("hitTestCommandCircle", () => {

@@ -403,6 +403,17 @@ export function renderTacticalFrame(
       const progress = Math.min(1, (gate.maxDuration - gate.remainingDuration) / 0.5);
       const eased = progress * progress * (3 - 2 * progress);
       const offset = (1 - eased) * ship.size;
+      if (progress < 1) {
+        const halfH = Math.max(ship.size * 3, shieldEnvelopeRadius(ship) * 2.5);
+        const halfW = halfH * 2;
+        ctx.translate(gate.pos[0], gate.pos[1]);
+        ctx.rotate(gate.heading);
+        ctx.beginPath();
+        ctx.rect(0, -halfH, halfW, halfH * 2);
+        ctx.clip();
+        ctx.rotate(-gate.heading);
+        ctx.translate(-gate.pos[0], -gate.pos[1]);
+      }
       ctx.translate(-Math.cos(gate.heading) * offset, -Math.sin(gate.heading) * offset);
       ctx.globalAlpha = eased;
     }

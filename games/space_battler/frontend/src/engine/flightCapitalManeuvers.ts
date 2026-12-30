@@ -452,6 +452,9 @@ interface TeamCapitalStats {
 }
 
 const teamCapitalStatsCache = new WeakMap<NavigationContext, Map<number, TeamCapitalStats>>();
+const cruiserShieldRecovery = new WeakSet<ShipState>();
+const CRUISER_SHIELD_PULLBACK_ENTER = 0.15;
+const CRUISER_SHIELD_PULLBACK_EXIT = 0.5;
 const missileTubesScratch: TurretMountState[] = [];
 const CAPITAL_INTENT_STAGGER = 4;
 
@@ -878,7 +881,18 @@ export function capitalIntent(
   let finalVelocity = limitVelocity(retreatVelocity, ship.maxSpeed);
   let heading = intent.heading;
   if (ship.hullClass === "cruiser") {
-    const shieldLow = ship.shieldMax > 0 && ship.shieldCurrent <= ship.shieldMax * 0.15;
+    const shieldRatio = ship.shieldMax > 0 ? ship.shieldCurrent / ship.shieldMax : 1;
+    let inShieldRecovery = cruiserShieldRecovery.has(ship);
+    if (!inShieldRecovery && ship.shieldMax > 0 && shieldRatio <= CRUISER_SHIELD_PULLBACK_ENTER) {
+      cruiserShieldRecovery.add(ship);
+      inShieldRecovery = true;
+    } else if (
+      inShieldRecovery &&
+      (ship.shieldMax <= 0 || shieldRatio >= CRUISER_SHIELD_PULLBACK_EXIT)
+    ) {
+      cruiserShieldRecovery.delete(ship);
+      inShieldRecovery = false;
+    }
     if (
       damagedWeight > 0 &&
       (retreatVelocity !== velocity || finalVelocity[0] * dx + finalVelocity[1] * dy < 0)
@@ -888,7 +902,7 @@ export function capitalIntent(
         heading = Math.atan2(finalVelocity[1], finalVelocity[0]);
         finalVelocity = vecScale(finalVelocity, ship.maxSpeed / speed);
       }
-    } else if (shieldLow && boundary < 0.65 && distance < radius) {
+    } else if (inShieldRecovery && boundary < 0.65 && distance < radius) {
       let hasAlly = false;
       for (let i = 0; i < ships.length; i++) {
         const peer = ships[i];

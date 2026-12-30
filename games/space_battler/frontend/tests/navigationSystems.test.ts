@@ -796,6 +796,31 @@ describe("wave 9 tactical coordination", () => {
     );
   });
 
+  it("keeps cruiser in shield-recovery pullback from 10% through 30% until 55%", () => {
+    const healthy = wave9Ship("cruiser", "cr_hyst_ok", 0);
+    const cruiser = wave9Ship("cruiser", "cr_hyst", 0);
+    const ally = wave9Ship("cruiser", "ally_hyst", -400, 0);
+    const enemy = wave9Ship("battleship", "en_hyst", 550, 1);
+    enemy.pos = [550, 80];
+    const healthyIntent = capitalIntent(healthy, enemy, [healthy, ally, enemy], wave9Order);
+    const ships = [cruiser, ally, enemy];
+
+    cruiser.shieldCurrent = cruiser.shieldMax * 0.1;
+    const enterIntent = capitalIntent(cruiser, enemy, ships, wave9Order);
+    expect(enterIntent.velocity[0]).toBeLessThan(healthyIntent.velocity[0]);
+    expect(Math.hypot(...enterIntent.velocity)).toBeCloseTo(cruiser.maxSpeed, 6);
+
+    cruiser.shieldCurrent = cruiser.shieldMax * 0.3;
+    const holdIntent = capitalIntent(cruiser, enemy, ships, wave9Order);
+    expect(holdIntent.velocity[0]).toBeLessThan(healthyIntent.velocity[0]);
+    expect(Math.hypot(...holdIntent.velocity)).toBeCloseTo(cruiser.maxSpeed, 6);
+
+    cruiser.shieldCurrent = cruiser.shieldMax * 0.55;
+    const exitIntent = capitalIntent(cruiser, enemy, ships, wave9Order);
+    expect(exitIntent.velocity[0]).toBeCloseTo(healthyIntent.velocity[0], 6);
+    expect(Math.hypot(...exitIntent.velocity)).toBeLessThan(cruiser.maxSpeed);
+  });
+
   it("requires four committed attackers for swarm courage", () => {
     const corvette = wave9Ship("corvette", "c", 400, 1);
     const fighters = Array.from({ length: 4 }, (_, i) => {
