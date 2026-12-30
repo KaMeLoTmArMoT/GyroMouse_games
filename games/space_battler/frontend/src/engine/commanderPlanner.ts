@@ -42,7 +42,13 @@ const FOCUS_REACH = 4200;
 const FOCUS_HYSTERESIS = 1.5;
 const SHARED_FOCUS_MAX_GROUPS = 2;
 const ENERGY_DROP_TRIGGER = 0.25;
+const ANTI_SCREEN_ENTER_SHARE = 0.45;
+const ANTI_SCREEN_EXIT_SHARE = 0.35;
 export const COMMAND_POINT_EPSILON = 25;
+
+function isStrikeOrScout(contact: CommanderContact): boolean {
+  return contact.hullClass === "strike_craft" || contact.hullClass === "scout";
+}
 
 function roleForGroup(contacts: readonly CommanderContact[]): GroupRole {
   let capitals = 0;
@@ -161,6 +167,7 @@ export class CommanderPlanner {
   private readonly lastDecisionPower = [0, 0];
   private readonly lastFocus = new Map<string, { id: string; time: number }>();
   private readonly hadManyGroups = [false, false];
+  private readonly antiScreenActive: [boolean, boolean] = [false, false];
   private nextDecisionSequence = 1;
 
   get totalDecisions(): number {
@@ -312,6 +319,22 @@ export class CommanderPlanner {
       list.push(contact);
     }
     const now = sim.timeElapsed;
+    let enemyScreenCount = 0;
+    for (const enemy of assessment.enemyContacts) {
+      if (isStrikeOrScout(enemy)) enemyScreenCount++;
+    }
+    const enemyScreenShare =
+      assessment.enemyContacts.length > 0
+        ? enemyScreenCount / assessment.enemyContacts.length
+        : 0;
+    let strikeAntiScreen = this.antiScreenActive[team];
+    if (enemyScreenCount === 0 || enemyScreenShare < ANTI_SCREEN_EXIT_SHARE) {
+      strikeAntiScreen = false;
+    } else if (enemyScreenShare >= ANTI_SCREEN_ENTER_SHARE) {
+      strikeAntiScreen = true;
+    }
+    this.antiScreenActive[team] = strikeAntiScreen;
+
     const assignedFocus = new Map<string, number>();
     // Small fleets (<=2 maneuver groups) share one fleet-wide focus ranking and may stack
     // up to the target's overload budget; larger fleets keep local per-group focus even
@@ -351,6 +374,13 @@ export class CommanderPlanner {
       } else if (taskState === "regroup") {
         order.stance = "max_range";
       }
+      if (role === "strike" && taskState !== "withdraw") {
+        if (strikeAntiScreen) {
+          order.priority = "strike_craft";
+        } else if (directive === "assault") {
+          order.priority = "capitals";
+        }
+      }
 
       const focusTargetId =
         taskState === "form" || (taskState === "engage" && nearbyEnemyPower < power * 1.5)
@@ -363,6 +393,7 @@ export class CommanderPlanner {
               now,
               assignedFocus,
               sharedFocus,
+              strikeAntiScreen && role === "strike",
             )
           : undefined;
       if (focusTargetId) assignedFocus.set(focusTargetId, (assignedFocus.get(focusTargetId) ?? 0) + 1);
@@ -462,6 +493,7 @@ export class CommanderPlanner {
     now: number,
     assignedFocus: ReadonlyMap<string, number>,
     sharedFocus: boolean,
+    strikeAntiScreenMode = false,
   ): string | undefined {
     const key = `${team}:${groupId}`;
     const previous = this.lastFocus.get(key);
@@ -471,8 +503,9 @@ export class CommanderPlanner {
     for (const candidate of assessment.focusCandidates) {
       const distance = Math.hypot(candidate.pos[0] - origin[0], candidate.pos[1] - origin[1]);
       if (distance > FOCUS_REACH) continue;
+      if (strikeAntiScreenMode && !isStrikeOrScout(candidate)) continue;
       if (directive === "anti_screen" && !candidate.isScreen) continue;
-      if (directive === "flank" && !candidate.isCapital) continue;
+      if (directive === "flank" && !strikeAntiScreenMode && !candidate.isCapital) continue;
       const score =
         focusScore(candidate, scoreOrigin) -
         focusOverloadPenalty(candidate, assignedFocus, sharedFocus);
@@ -489,8 +522,9 @@ export class CommanderPlanner {
       previousCandidate &&
       Math.hypot(previousCandidate.pos[0] - origin[0], previousCandidate.pos[1] - origin[1]) <=
         FOCUS_REACH &&
+      (!strikeAntiScreenMode || isStrikeOrScout(previousCandidate)) &&
       (directive !== "anti_screen" || previousCandidate.isScreen) &&
-      (directive !== "flank" || previousCandidate.isCapital) &&
+      (directive !== "flank" || strikeAntiScreenMode || previousCandidate.isCapital) &&
       focusScore(previousCandidate, scoreOrigin) + FOCUS_HYSTERESIS >= bestScore
     ) {
       this.lastFocus.set(key, { id: previousCandidate.id, time: now });

@@ -526,4 +526,106 @@ describe("CommanderPlanner", () => {
     );
     expect(target?.id).toBe(enemy.id);
   });
+
+  it("puts strike-wing groups into anti-screen targeting when enemy screen share >= 0.45", () => {
+    const sim = new ClientCombatSimulation("empty_void", {
+      commandLayerEnabled: true,
+      commanderEnabled: false,
+    });
+    sim.commander = new CommanderPlanner({ teams: [0], minDirectiveHoldS: 0 });
+    const own = buildFleetFromSlots(
+      [
+        { id: "o_c1", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "o_c2", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "o_c3", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "o_c4", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "o_s1", hullClass: "strike_craft" as const, groupId: 2 },
+        { id: "o_s2", hullClass: "strike_craft" as const, groupId: 2 },
+      ],
+      0,
+      -1400,
+      0,
+    );
+    const enemies = buildFleetFromSlots(
+      [
+        { id: "e_c1", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "e_c2", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "e_c3", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "e_s1", hullClass: "strike_craft" as const, groupId: 2 },
+        { id: "e_s2", hullClass: "strike_craft" as const, groupId: 2 },
+        { id: "e_s3", hullClass: "scout" as const, groupId: 2 },
+      ],
+      1,
+      1400,
+      Math.PI,
+    );
+    for (const ship of own) sim.addShip(ship);
+    for (const ship of enemies) sim.addShip(ship);
+
+    // 3/6 = 0.50 enemy screen share (>= 0.45) triggers strike-wing anti-screen mode.
+    sim.commander.update(sim);
+    const strikeCmd = sim.getActiveTeamCommand(0, 2);
+    expect(strikeCmd?.directive).toBe("assault");
+    expect(strikeCmd?.role).toBe("strike");
+    expect(strikeCmd?.order.priority).toBe("strike_craft");
+    const focusShip = enemies.find((s) => s.id === strikeCmd?.focusTargetId);
+    expect(focusShip && (focusShip.hullClass === "strike_craft" || focusShip.hullClass === "scout")).toBe(true);
+  });
+
+  it("holds anti-screen between 0.35 and 0.45 and switches to assault below 0.35", () => {
+    const sim = new ClientCombatSimulation("empty_void", {
+      commandLayerEnabled: true,
+      commanderEnabled: false,
+    });
+    const planner = new CommanderPlanner({ teams: [0], minDirectiveHoldS: 0 });
+    sim.commander = planner;
+    const own = buildFleetFromSlots(
+      [
+        { id: "o_c1", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "o_c2", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "o_c3", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "o_c4", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "o_s1", hullClass: "strike_craft" as const, groupId: 2 },
+        { id: "o_s2", hullClass: "strike_craft" as const, groupId: 2 },
+      ],
+      0,
+      -1400,
+      0,
+    );
+    const enemies = buildFleetFromSlots(
+      [
+        { id: "e_c1", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "e_c2", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "e_c3", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "e_s1", hullClass: "strike_craft" as const, groupId: 2 },
+        { id: "e_s2", hullClass: "strike_craft" as const, groupId: 2 },
+        { id: "e_s3", hullClass: "scout" as const, groupId: 2 },
+      ],
+      1,
+      1400,
+      Math.PI,
+    );
+    for (const ship of own) sim.addShip(ship);
+    for (const ship of enemies) sim.addShip(ship);
+
+    // Enter anti-screen at 3/6 = 0.50.
+    planner.update(sim);
+    expect(sim.getActiveTeamCommand(0, 2)?.order.priority).toBe("strike_craft");
+
+    // Thin screen to 2/5 = 0.40 (between 0.35 and 0.45): hysteresis holds anti-screen.
+    enemies.find((s) => s.hullClass === "scout")!.isAlive = false;
+    sim.timeElapsed += 0.5;
+    sim.tickCount += 30;
+    planner.update(sim);
+    expect(sim.getActiveTeamCommand(0, 2)?.order.priority).toBe("strike_craft");
+
+    // Thin screen to 1/4 = 0.25 (< 0.35): switches back to assault (capitals).
+    enemies.find((s) => s.hullClass === "strike_craft")!.isAlive = false;
+    sim.timeElapsed += 0.5;
+    sim.tickCount += 30;
+    planner.update(sim);
+    const assaultCmd = sim.getActiveTeamCommand(0, 2);
+    expect(assaultCmd?.directive).toBe("assault");
+    expect(assaultCmd?.order.priority).toBe("capitals");
+  });
 });
