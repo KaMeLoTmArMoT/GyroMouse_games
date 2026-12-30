@@ -39,6 +39,7 @@ const BLIND_FIRE_GHOST_AGE_TICKS = 150;
 const STAGGER_REACQUIRE_INTERVAL = 8;
 const STAGGER_PD_REACQUIRE_INTERVAL = 4;
 const STAGGER_MIN_SHIPS = 32;
+export const COMMAND_FOCUS_FIRE_BONUS = 1.5;
 
 export function mountPosition(ship: ShipState, turret: TurretMountState): Vector2 {
   return vecAdd(ship.pos, rotatePoint(turret.offset, ship.heading));
@@ -713,6 +714,7 @@ export interface AcquireShipPrecomputed {
   ewJammed: boolean;
   navCtx: NavigationContext | undefined;
   opCounters?: SimOpCounters;
+  focusTargetId?: string | null;
 }
 
 const acquireMuzzleScratch: Vector2 = [0, 0];
@@ -1149,6 +1151,7 @@ function scoreShipCandidate(
   muzzleY: number,
   defense: ReturnType<typeof pointDefenseMode>,
   defendedFleet: () => ShipState[],
+  focusTargetId?: string | null,
 ): { role: number; priority: number } {
   const weapon = turret.weapon;
   const capital =
@@ -1167,6 +1170,8 @@ function scoreShipCandidate(
     role += 3;
   role += damagedTargetPriority(enemy);
   if (weapon.weaponType !== "point_defense") role += capitalFinishPriority(ship, enemy, ships);
+  if (focusTargetId && weapon.weaponType !== "point_defense" && enemy.id === focusTargetId)
+    role += COMMAND_FOCUS_FIRE_BONUS;
   let priority = 0;
   if (enemy.hullClass === "strike_craft") {
     const dx = muzzleX - enemy.pos[0];
@@ -2070,6 +2075,7 @@ export function acquireMountTarget(
   const softTargetPenalty = weapon.weaponType === "point_defense" ? 10 : 8;
   const applySoftLoadPenalty =
     softTargetLoads !== undefined && softTargetLoads.size > 0 && ship.turrets.length >= 6;
+  const focusId = shipPrecomputed?.focusTargetId ?? null;
   let defendedShips: ShipState[] | undefined;
   const antiCapitalTorpedo = isAntiCapitalTorpedo(ship, weapon);
   const state = resetAcquireEvalState();
@@ -2348,6 +2354,8 @@ export function acquireMountTarget(
           if (load > 0) role -= load * softTargetPenalty;
         }
         if (notPointDefense) role += capitalFinishPriority(ship, enemy, ships);
+        if (focusId && !isGhost && notPointDefense && enemy.id === focusId)
+          role += COMMAND_FOCUS_FIRE_BONUS;
         let priority = isGhost ? -1 : 0;
         if (!isGhost && isEnemyStrikeCraft) {
           if (defense === "flak" && distSq < 122500) priority = 3;
@@ -2480,6 +2488,7 @@ export function acquireMountTarget(
         muzzleY,
         defense,
         resolveDefended,
+        isGhost ? null : focusId,
       );
       let role = scored.role;
       if (applySoftLoadPenalty && enemy.hullClass === "strike_craft") {

@@ -23,7 +23,9 @@ export interface GroupBattleTelemetry {
   overkillHullDamage: number;
   focusOverkillHullDamage: number;
   focusSwitches: number;
+  /** Per-ship seconds spent >2.5s without dealing/taking damage after team first contact, summed across alive ships. */
   outOfCombatS: number;
+  /** Per-ship seconds alive after team first contact, summed across alive ships. */
   aliveAfterContactS: number;
   outOfCombatShare: number;
   formS: number;
@@ -41,7 +43,9 @@ export interface TeamBattleTelemetry {
   overkillShare: number;
   focusOverkillHullDamage: number;
   focusSwitches: number;
+  /** Per-ship seconds spent >2.5s without dealing/taking damage after team first contact, summed across alive ships. */
   outOfCombatS: number;
+  /** Per-ship seconds alive after team first contact, summed across alive ships. */
   aliveAfterContactS: number;
   outOfCombatShare: number;
   formS: number;
@@ -68,13 +72,11 @@ interface GroupState {
   overkillHullDamage: number;
   focusOverkillHullDamage: number;
   focusSwitches: number;
-  lastFocusId: string | null;
   currentFocusId: string | null;
   currentTaskState: string | undefined;
   outOfCombatS: number;
   aliveAfterContactS: number;
   formS: number;
-  lastCombatTimeS: number;
   alive: number;
 }
 
@@ -129,13 +131,11 @@ function createGroupState(team: 0 | 1, groupId: number): GroupState {
     overkillHullDamage: 0,
     focusOverkillHullDamage: 0,
     focusSwitches: 0,
-    lastFocusId: null,
     currentFocusId: null,
     currentTaskState: undefined,
     outOfCombatS: 0,
     aliveAfterContactS: 0,
     formS: 0,
-    lastCombatTimeS: Number.NEGATIVE_INFINITY,
     alive: 0,
   };
 }
@@ -144,6 +144,7 @@ export class CommanderBattleTelemetry implements CombatObserver {
   private readonly sim: ClientCombatSimulation;
   private readonly teams: [TeamState, TeamState] = [createTeamState(0), createTeamState(1)];
   private readonly deadRecorded = new Set<string>();
+  private readonly shipLastCombatTimeS = new Map<string, number>();
 
   constructor(sim: ClientCombatSimulation) {
     this.sim = sim;
@@ -169,9 +170,9 @@ export class CommanderBattleTelemetry implements CombatObserver {
       for (const group of teamState.groups.values()) {
         const active = sim.getActiveTeamCommand(teamState.team, group.groupId);
         const focus = active?.focusTargetId ?? null;
-        if (focus !== null) {
-          if (group.lastFocusId !== null && group.lastFocusId !== focus) group.focusSwitches++;
-          group.lastFocusId = focus;
+        // Count target-to-target switches and focus->null clears (initial null->target is not a switch).
+        if (group.currentFocusId !== null && group.currentFocusId !== focus) {
+          group.focusSwitches++;
         }
         group.currentFocusId = focus;
         group.currentTaskState = active?.taskState;
@@ -196,11 +197,19 @@ export class CommanderBattleTelemetry implements CombatObserver {
       for (const group of teamState.groups.values()) group.alive = 0;
     }
 
+    const now = sim.timeElapsed;
     for (const ship of sim.ships) {
       if (!isTeam(ship.team) || ship.isDebris) continue;
       const group = this.ensureGroup(ship.team, ship.groupId);
       if (ship.isAlive) {
         group.alive++;
+        const firstContactS = this.teams[ship.team].firstContactS;
+        if (firstContactS !== null) {
+          group.aliveAfterContactS += dt;
+          const lastCombatS = this.shipLastCombatTimeS.get(ship.id) ?? Number.NEGATIVE_INFINITY;
+          const reference = Math.max(lastCombatS, firstContactS);
+          if (now - reference > OUT_OF_COMBAT_WINDOW_S) group.outOfCombatS += dt;
+        }
       } else if (!this.deadRecorded.has(ship.id)) {
         this.deadRecorded.add(ship.id);
         group.losses++;
@@ -208,13 +217,9 @@ export class CommanderBattleTelemetry implements CombatObserver {
       }
     }
 
-    const now = sim.timeElapsed;
     for (const teamState of this.teams) {
       for (const group of teamState.groups.values()) {
         if (group.alive <= 0 || teamState.firstContactS === null) continue;
-        group.aliveAfterContactS += dt;
-        const reference = Math.max(group.lastCombatTimeS, teamState.firstContactS);
-        if (now - reference > OUT_OF_COMBAT_WINDOW_S) group.outOfCombatS += dt;
         if (group.currentTaskState === "form") group.formS += dt;
       }
     }
@@ -266,12 +271,14 @@ export class CommanderBattleTelemetry implements CombatObserver {
     }
     if (attackerGroup.firstContactS === null) attackerGroup.firstContactS = time;
     if (targetGroup.firstContactS === null) targetGroup.firstContactS = time;
-    attackerGroup.lastCombatTimeS = time;
-    targetGroup.lastCombatTimeS = time;
+    this.shipLastCombatTimeS.set(attacker.id, time);
+    this.shipLastCombatTimeS.set(target.id, time);
 
     attackerGroup.damageDealt += applied;
     attackerGroup.hullDamageDealt += hull;
     targetGroup.damageTaken += applied;
+    // Limitation: CombatObserver.onDamage does not carry launch-time projectile focus metadata,
+    // so focusDamage is attributed against attackerGroup.currentFocusId at impact time.
     if (attackerGroup.currentFocusId === target.id) attackerGroup.focusDamage += applied;
   }
 
@@ -285,6 +292,7 @@ export class CommanderBattleTelemetry implements CombatObserver {
     if (!attacker || !isTeam(attacker.team) || attacker.team === target.team) return;
     const group = this.ensureGroup(attacker.team, attacker.groupId);
     group.overkillHullDamage += excessHullDamage;
+    // Limitation: attributed against group.currentFocusId at impact time (same as focusDamage).
     if (group.currentFocusId === target.id) group.focusOverkillHullDamage += excessHullDamage;
   }
 

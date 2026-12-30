@@ -26,26 +26,6 @@ export interface CommandOrderPatch {
   stance?: EngagementStance;
 }
 
-export type CommandGoalKind =
-  | "destroy_target"
-  | "suppress"
-  | "break_shields"
-  | "hold_sector"
-  | "retreat";
-
-export interface CommandGoal {
-  kind: CommandGoalKind;
-  targetId?: string;
-  targetCount?: number;
-  sector?: Vector2;
-}
-
-export interface CommandBudget {
-  maxShips?: number;
-  maxFocusShots?: number;
-  maxDurationS?: number;
-}
-
 export interface TeamCommandInput {
   team: number;
   groupId: number;
@@ -58,8 +38,6 @@ export interface TeamCommandInput {
   role?: GroupRole;
   directive?: FleetDirective;
   taskState?: GroupTaskState;
-  goal?: CommandGoal;
-  budget?: CommandBudget;
   reason: string;
 }
 
@@ -79,8 +57,6 @@ export interface TeamCommand {
   role?: GroupRole;
   directive?: FleetDirective;
   taskState?: GroupTaskState;
-  goal?: CommandGoal;
-  budget?: CommandBudget;
   reason: string;
 }
 
@@ -136,13 +112,6 @@ const GROUP_ROLES: readonly GroupRole[] = [
   "reserve",
 ];
 const GROUP_TASK_STATES: readonly GroupTaskState[] = ["form", "engage", "withdraw", "regroup"];
-const COMMAND_GOAL_KINDS: readonly CommandGoalKind[] = [
-  "destroy_target",
-  "suppress",
-  "break_shields",
-  "hold_sector",
-  "retreat",
-];
 
 function isOneOf<T extends string>(list: readonly T[], value: unknown): value is T {
   return typeof value === "string" && (list as readonly string[]).includes(value);
@@ -174,8 +143,6 @@ interface ValidatedCommand {
   role?: GroupRole;
   directive?: FleetDirective;
   taskState?: GroupTaskState;
-  goal?: CommandGoal;
-  budget?: CommandBudget;
   reason: string;
 }
 
@@ -254,56 +221,6 @@ function validateCommandInput(
     return { ok: false, reason: "unknown group task state" };
   }
 
-  let goal: CommandGoal | undefined;
-  if (input.goal !== undefined) {
-    if (typeof input.goal !== "object" || input.goal === null || !isOneOf(COMMAND_GOAL_KINDS, input.goal.kind)) {
-      return { ok: false, reason: "invalid goal" };
-    }
-    goal = { kind: input.goal.kind };
-    if (input.goal.targetId !== undefined) {
-      if (typeof input.goal.targetId !== "string" || input.goal.targetId.length === 0) {
-        return { ok: false, reason: "goal.targetId must be a non-empty string" };
-      }
-      goal.targetId = input.goal.targetId;
-    }
-    if (input.goal.targetCount !== undefined) {
-      if (!Number.isInteger(input.goal.targetCount) || input.goal.targetCount < 1) {
-        return { ok: false, reason: "goal.targetCount must be a positive integer" };
-      }
-      goal.targetCount = input.goal.targetCount;
-    }
-    if (input.goal.sector !== undefined) {
-      if (!isValidVector(input.goal.sector)) return { ok: false, reason: "goal.sector must be a finite 2D vector" };
-      goal.sector = copyVector(input.goal.sector);
-    }
-  }
-
-  let budget: CommandBudget | undefined;
-  if (input.budget !== undefined) {
-    if (typeof input.budget !== "object" || input.budget === null) {
-      return { ok: false, reason: "budget must be an object" };
-    }
-    budget = {};
-    if (input.budget.maxShips !== undefined) {
-      if (!Number.isInteger(input.budget.maxShips) || input.budget.maxShips < 1) {
-        return { ok: false, reason: "budget.maxShips must be a positive integer" };
-      }
-      budget.maxShips = input.budget.maxShips;
-    }
-    if (input.budget.maxFocusShots !== undefined) {
-      if (!Number.isInteger(input.budget.maxFocusShots) || input.budget.maxFocusShots < 1) {
-        return { ok: false, reason: "budget.maxFocusShots must be a positive integer" };
-      }
-      budget.maxFocusShots = input.budget.maxFocusShots;
-    }
-    if (input.budget.maxDurationS !== undefined) {
-      if (typeof input.budget.maxDurationS !== "number" || !Number.isFinite(input.budget.maxDurationS) || input.budget.maxDurationS <= 0) {
-        return { ok: false, reason: "budget.maxDurationS must be a finite positive number" };
-      }
-      budget.maxDurationS = input.budget.maxDurationS;
-    }
-  }
-
   return {
     ok: true,
     value: {
@@ -318,8 +235,6 @@ function validateCommandInput(
       ...(input.role !== undefined ? { role: input.role } : {}),
       ...(input.directive !== undefined ? { directive: input.directive } : {}),
       ...(input.taskState !== undefined ? { taskState: input.taskState } : {}),
-      ...(goal !== undefined ? { goal } : {}),
-      ...(budget !== undefined ? { budget } : {}),
       reason: input.reason.trim(),
     },
   };
@@ -379,8 +294,6 @@ export class TeamCommandLayer {
       ...(value.role !== undefined ? { role: value.role } : {}),
       ...(value.directive !== undefined ? { directive: value.directive } : {}),
       ...(value.taskState !== undefined ? { taskState: value.taskState } : {}),
-      ...(value.goal !== undefined ? { goal: value.goal } : {}),
-      ...(value.budget !== undefined ? { budget: value.budget } : {}),
       reason: value.reason,
     };
 

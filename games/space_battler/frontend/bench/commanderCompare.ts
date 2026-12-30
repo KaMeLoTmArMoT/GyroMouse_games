@@ -15,6 +15,7 @@ export interface ComparableRun {
   fixture: string;
   seed: number;
   swapped: boolean;
+  commanderSide?: "both" | "team0" | "team1" | "off";
   vitals: readonly [TeamVitalsLike, TeamVitalsLike];
   alive: readonly [number, number];
   powerShare: readonly [number, number];
@@ -61,10 +62,14 @@ export interface FixtureComparison {
   telemetryDelta?: TelemetryDeltaSummary;
 }
 
+export type ComparisonAggregationMode = "team" | "role";
+
 export interface RunSetComparison {
   pairs: number;
   unmatchedControl: number;
   unmatchedCandidate: number;
+  aggregationMode: ComparisonAggregationMode;
+  slotLabels: [string, string];
   fixtures: FixtureComparison[];
 }
 
@@ -99,14 +104,33 @@ function emptyAverages(): Averages {
   };
 }
 
-function accumulateAverages(target: Averages, run: ComparableRun): void {
-  for (const team of [0, 1] as const) {
-    target.alive[team] += run.alive[team];
-    target.hp[team] += run.vitals[team].hp;
-    target.armor[team] += run.vitals[team].armor;
-    target.shield[team] += run.vitals[team].shield;
-    target.powerShare[team] += run.powerShare[team];
-    if (run.winnerTeam === team) target.wins[team]++;
+function isOneSidedCommanderSide(
+  side: ComparableRun["commanderSide"],
+): side is "team0" | "team1" {
+  return side === "team0" || side === "team1";
+}
+
+function slotTeamMap(
+  candidate: ComparableRun,
+  mode: ComparisonAggregationMode,
+): readonly [0 | 1, 0 | 1] {
+  if (mode === "role" && candidate.commanderSide === "team1") return [1, 0];
+  return [0, 1];
+}
+
+function accumulateAverages(
+  target: Averages,
+  run: ComparableRun,
+  slotToTeam: readonly [0 | 1, 0 | 1],
+): void {
+  for (const slot of [0, 1] as const) {
+    const team = slotToTeam[slot];
+    target.alive[slot] += run.alive[team];
+    target.hp[slot] += run.vitals[team].hp;
+    target.armor[slot] += run.vitals[team].armor;
+    target.shield[slot] += run.vitals[team].shield;
+    target.powerShare[slot] += run.powerShare[team];
+    if (run.winnerTeam === team) target.wins[slot]++;
   }
   target.avgTimeS += run.timeS;
 }
@@ -150,6 +174,7 @@ function emptyStability(): TeamStability {
 
 function telemetryDelta(
   pairs: ReadonlyArray<{ control: ComparableRun; candidate: ComparableRun }>,
+  mode: ComparisonAggregationMode,
 ): TelemetryDeltaSummary | undefined {
   let count = 0;
   const sum = {
@@ -163,15 +188,17 @@ function telemetryDelta(
   for (const pair of pairs) {
     if (!pair.control.telemetry || !pair.candidate.telemetry) continue;
     count++;
-    for (const team of [0, 1] as const) {
+    const slotToTeam = slotTeamMap(pair.candidate, mode);
+    for (const slot of [0, 1] as const) {
+      const team = slotToTeam[slot];
       const controlTeam = pair.control.telemetry.teams[team];
       const candidateTeam = pair.candidate.telemetry.teams[team];
-      sum.outOfCombatShare[team] += candidateTeam.outOfCombatShare - controlTeam.outOfCombatShare;
-      sum.formS[team] += candidateTeam.formS - controlTeam.formS;
-      sum.focusDamageShare[team] += candidateTeam.focusDamageShare - controlTeam.focusDamageShare;
-      sum.overkillShare[team] += candidateTeam.overkillShare - controlTeam.overkillShare;
-      sum.focusSwitches[team] += candidateTeam.focusSwitches - controlTeam.focusSwitches;
-      sum.directiveChanges[team] += candidateTeam.directiveChanges - controlTeam.directiveChanges;
+      sum.outOfCombatShare[slot] += candidateTeam.outOfCombatShare - controlTeam.outOfCombatShare;
+      sum.formS[slot] += candidateTeam.formS - controlTeam.formS;
+      sum.focusDamageShare[slot] += candidateTeam.focusDamageShare - controlTeam.focusDamageShare;
+      sum.overkillShare[slot] += candidateTeam.overkillShare - controlTeam.overkillShare;
+      sum.focusSwitches[slot] += candidateTeam.focusSwitches - controlTeam.focusSwitches;
+      sum.directiveChanges[slot] += candidateTeam.directiveChanges - controlTeam.directiveChanges;
     }
   }
   if (count === 0) return undefined;
@@ -222,30 +249,39 @@ export function compareRunSets(
   }
   if (matched.length === 0) throw new Error("No paired runs matched between control and candidate");
 
+  const aggregationMode: ComparisonAggregationMode = matched.every((pair) =>
+    isOneSidedCommanderSide(pair.candidate.commanderSide),
+  )
+    ? "role"
+    : "team";
+  const slotLabels: [string, string] = aggregationMode === "role" ? ["CMD", "BASE"] : ["T0", "T1"];
+
   const fixtures: FixtureComparison[] = [];
   for (const [fixture, pairs] of byFixture) {
     const controlAvg = emptyAverages();
     const candidateAvg = emptyAverages();
     const stability: [TeamStability, TeamStability] = [emptyStability(), emptyStability()];
     for (const pair of pairs) {
-      accumulateAverages(controlAvg, pair.control);
-      accumulateAverages(candidateAvg, pair.candidate);
-      for (const team of [0, 1] as const) {
+      const slotToTeam = slotTeamMap(pair.candidate, aggregationMode);
+      accumulateAverages(controlAvg, pair.control, slotToTeam);
+      accumulateAverages(candidateAvg, pair.candidate, slotToTeam);
+      for (const slot of [0, 1] as const) {
+        const team = slotToTeam[slot];
         const ctrlAlive = pair.control.alive[team];
         const candAlive = pair.candidate.alive[team];
-        if (candAlive > ctrlAlive) stability[team].aliveBetter++;
-        else if (candAlive < ctrlAlive) stability[team].aliveWorse++;
-        else stability[team].aliveEqual++;
+        if (candAlive > ctrlAlive) stability[slot].aliveBetter++;
+        else if (candAlive < ctrlAlive) stability[slot].aliveWorse++;
+        else stability[slot].aliveEqual++;
         const ctrlStructure = structure(pair.control, team);
         const candStructure = structure(pair.candidate, team);
-        if (candStructure > ctrlStructure + 1e-6) stability[team].structureBetter++;
-        else if (candStructure < ctrlStructure - 1e-6) stability[team].structureWorse++;
-        else stability[team].structureEqual++;
+        if (candStructure > ctrlStructure + 1e-6) stability[slot].structureBetter++;
+        else if (candStructure < ctrlStructure - 1e-6) stability[slot].structureWorse++;
+        else stability[slot].structureEqual++;
       }
     }
     divideAverages(controlAvg, pairs.length);
     divideAverages(candidateAvg, pairs.length);
-    const telemetry = telemetryDelta(pairs);
+    const telemetry = telemetryDelta(pairs, aggregationMode);
     fixtures.push({
       fixture,
       pairs: pairs.length,
@@ -261,6 +297,8 @@ export function compareRunSets(
     pairs: matched.length,
     unmatchedControl,
     unmatchedCandidate,
+    aggregationMode,
+    slotLabels,
     fixtures,
   };
 }

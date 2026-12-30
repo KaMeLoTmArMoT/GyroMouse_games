@@ -1,10 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { assessTeams } from "../src/engine/commanderAssessment";
-import { CommanderPlanner } from "../src/engine/commanderPlanner";
+import {
+  COMMAND_POINT_EPSILON,
+  CommanderPlanner,
+  sameCommandSignature,
+} from "../src/engine/commanderPlanner";
+import {
+  acquireMountTarget,
+  type AcquireShipPrecomputed,
+  prepareFireControlContext,
+} from "../src/engine/fireControl";
+import { shipCondition } from "../src/engine/fleetAdvantage";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
+import { navigationContext } from "../src/engine/navigationContext";
 import { findNavigationTarget } from "../src/engine/shipNavigationSystem";
 import { ClientCombatSimulation } from "../src/engine/simulation";
+import type { TeamCommand } from "../src/engine/teamCommandLayer";
 import { INTEL_GHOST, INTEL_SPOTTED, TeamIntel } from "../src/engine/teamIntel";
+import type { ProjectileState } from "../src/types/combat";
 import { buildCommanderFixture } from "../bench/commanderFixtures";
 
 const FIXED_STEP = 1 / 60;
@@ -75,7 +88,8 @@ describe("commander assessment", () => {
     intel.teams[0].status[enemySlot] = INTEL_SPOTTED;
     const [spottedView] = assessTeams(sim.ships, true, intel);
     expect(spottedView.enemyContacts[0].pos).toEqual(enemy.pos);
-    expect(spottedView.enemyContacts[0].condition).toBe(1);
+    expect(spottedView.enemyContacts[0].condition).toBeCloseTo(shipCondition(enemy), 6);
+    expect(spottedView.enemyContacts[0].condition).toBeLessThan(1);
     expect(spottedView.enemyContacts[0].spotted).toBe(true);
 
     const [noIntelView] = assessTeams(sim.ships, false, new TeamIntel());
@@ -84,16 +98,16 @@ describe("commander assessment", () => {
 });
 
 describe("CommanderPlanner", () => {
-  it("issues coordinator and group commands when commander is enabled", () => {
+  it("flows coordinator directives into group commands without self-preemption", () => {
     const sim = buildSmallBattle({ commanderEnabled: true, commanderWave: 2 });
     advance(sim, 1.2);
     const commands = sim.commands.listActive(sim.timeElapsed);
     expect(commands.length).toBeGreaterThan(0);
-    // Group commands preempt coordinator commands for the same groups, but both are issued.
-    expect(commands.some((command) => command.source === "group")).toBe(true);
+    expect(commands.every((command) => command.source === "group")).toBe(true);
+    expect(commands.every((command) => command.directive !== undefined)).toBe(true);
     expect(sim.commander?.decisions.length ?? 0).toBeGreaterThan(0);
     const telemetry = sim.commandTelemetry.snapshot();
-    expect(telemetry.some((event) => event.kind === "issued" && event.source === "coordinator")).toBe(true);
+    expect(telemetry.some((event) => event.source === "coordinator")).toBe(false);
     expect(
       telemetry.some(
         (event) =>
@@ -101,6 +115,96 @@ describe("CommanderPlanner", () => {
       ),
     ).toBe(true);
     expect(sim.blackboard.get(0, "directive:0", sim.timeElapsed)).toBeTruthy();
+  });
+
+  it("evaluates the coordinator at cadence and interrupts only on real power drop", () => {
+    const sim = buildSmallBattle({ commandLayerEnabled: true, commanderEnabled: false });
+    const planner = new CommanderPlanner({
+      coordinatorIntervalS: 3,
+      groupIntervalS: 0.5,
+      teams: [0],
+    });
+    sim.commander = planner;
+    const spy = vi.spyOn(sim.blackboard, "set");
+    const directiveWrites = () =>
+      spy.mock.calls.filter((call) => call[1] === "directive:0").length;
+
+    advance(sim, 2.5);
+    expect(directiveWrites()).toBe(1);
+
+    // Next cadence tick at 3 s triggers a second evaluation.
+    advance(sim, 0.6);
+    expect(directiveWrites()).toBe(2);
+
+    // Real weighted power drop (>=25%) after hold period triggers an early re-evaluation.
+    for (const ship of sim.ships) {
+      if (ship.team === 0) {
+        ship.hullCurrent = ship.hullMax * 0.5;
+        ship.shieldCurrent = 0;
+      }
+    }
+    advance(sim, 0.1);
+    expect(directiveWrites()).toBe(3);
+
+    // No further re-evaluation on subsequent ticks once baseline power is updated.
+    advance(sim, 1);
+    expect(directiveWrites()).toBe(3);
+  });
+
+  it("deduplicates small coordinate drift in sameCommandSignature", () => {
+    const base: TeamCommand = {
+      id: "cmd_1",
+      sequence: 1,
+      team: 0,
+      groupId: 1,
+      source: "group",
+      sourcePriority: 200,
+      issuedAt: 0,
+      expiresAt: 2,
+      order: { priority: "nearest", stance: "optimal_range" },
+      focusTargetId: "ship_1",
+      waypoint: [100, 200],
+      retreatPoint: [50, 60],
+      directive: "assault",
+      taskState: "engage",
+      reason: "test",
+    };
+    expect(
+      sameCommandSignature(base, {
+        source: "group",
+        priority: "nearest",
+        stance: "optimal_range",
+        focusTargetId: "ship_1",
+        waypoint: [100 + COMMAND_POINT_EPSILON * 0.6, 200 + COMMAND_POINT_EPSILON * 0.6],
+        retreatPoint: [50 - COMMAND_POINT_EPSILON * 0.5, 60],
+        directive: "assault",
+        taskState: "engage",
+      }),
+    ).toBe(true);
+    expect(
+      sameCommandSignature(base, {
+        source: "group",
+        priority: "nearest",
+        stance: "optimal_range",
+        focusTargetId: "ship_1",
+        waypoint: [100 + COMMAND_POINT_EPSILON + 5, 200],
+        retreatPoint: [50, 60],
+        directive: "assault",
+        taskState: "engage",
+      }),
+    ).toBe(false);
+    expect(
+      sameCommandSignature(base, {
+        source: "group",
+        priority: "nearest",
+        stance: "optimal_range",
+        focusTargetId: "ship_1",
+        waypoint: null,
+        retreatPoint: [50, 60],
+        directive: "assault",
+        taskState: "engage",
+      }),
+    ).toBe(false);
   });
 
   it("does not override manual admiral orders", () => {
@@ -175,27 +279,223 @@ describe("CommanderPlanner", () => {
     expect(command?.taskState).toBe("withdraw");
     expect(command?.retreatPoint).not.toBeNull();
     expect(command?.waypoint).toEqual(command?.retreatPoint);
-    expect(command?.goal?.kind).toBe("retreat");
   });
 
-  it("shares one focus target across a small two-group fleet", () => {
-    const sim = new ClientCombatSimulation("empty_void", {
-      commanderEnabled: true,
-      commanderWave: 1,
-    });
-    const slots = [
-      { id: "0", hullClass: "cruiser" as const, groupId: 1 },
-      { id: "1", hullClass: "cruiser" as const, groupId: 1 },
-      { id: "2", hullClass: "cruiser" as const, groupId: 2 },
-      { id: "3", hullClass: "cruiser" as const, groupId: 2 },
+  it("breaks equal-score focus ties deterministically by ascending candidate ID", () => {
+    const own = buildFleetFromSlots(
+      [{ id: "0", hullClass: "cruiser" as const, groupId: 1 }],
+      0,
+      -500,
+      0,
+    );
+    const makePair = (reverse: boolean) => {
+      const enemies = buildFleetFromSlots(
+        [
+          { id: "a", hullClass: "cruiser" as const, groupId: 1 },
+          { id: "b", hullClass: "cruiser" as const, groupId: 1 },
+        ],
+        1,
+        500,
+        Math.PI,
+      );
+      enemies[0].pos = [500, 0];
+      enemies[1].pos = [500, 0];
+      return reverse ? [own[0], enemies[1], enemies[0]] : [own[0], enemies[0], enemies[1]];
+    };
+    const [a1] = assessTeams(makePair(false), false);
+    const [a2] = assessTeams(makePair(true), false);
+    const pick = (a: typeof a1) => {
+      const planner = new CommanderPlanner({ wave: 1, teams: [0] });
+      const selectFocus = (
+        planner as unknown as {
+          selectFocus: (
+            team: 0 | 1,
+            groupId: number,
+            assessment: typeof a,
+            origin: [number, number],
+            directive: "assault",
+            now: number,
+            assignedFocus: ReadonlyMap<string, number>,
+            sharedFocus: boolean,
+          ) => string | undefined;
+        }
+      ).selectFocus.bind(planner);
+      return selectFocus(0, 1, a, [-500, 0], "assault", 0, new Map(), true);
+    };
+    expect(pick(a1)).toBe(pick(a2));
+    expect(pick(a1)).toBeTruthy();
+  });
+
+  it("preserves PD missile priority, guided missile cap, and SoA/fallback parity with focusTargetId", () => {
+    // 1. PD prioritizes threatening missile over focusTargetId.
+    const pdSim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: true });
+    const defender = buildFleetFromSlots(
+      [{ id: "d", hullClass: "corvette" as const, groupId: 1 }],
+      0,
+      0,
+      0,
+    )[0];
+    const enemy = buildFleetFromSlots(
+      [{ id: "e", hullClass: "cruiser" as const, groupId: 1 }],
+      1,
+      250,
+      Math.PI,
+    )[0];
+    const pdTurret = defender.turrets.find((t) => t.weapon.weaponType === "point_defense");
+    expect(pdTurret).toBeDefined();
+    pdSim.addShip(defender);
+    pdSim.addShip(enemy);
+    const missile: ProjectileState = {
+      id: "m_threat",
+      ownerId: enemy.id,
+      ownerTeam: 1,
+      weaponType: "missile",
+      pos: [120, 0],
+      velocity: [-300, 0],
+      damage: 50,
+      armorPenetration: 1,
+      lifetime: 5,
+      hp: 10,
+      maxHp: 10,
+      targetId: defender.id,
+    };
+    pdSim.projectiles.push(missile);
+    prepareFireControlContext(pdSim.ships, pdSim.projectiles, true, true);
+    const pre: AcquireShipPrecomputed = {
+      cosH: Math.cos(defender.heading),
+      sinH: Math.sin(defender.heading),
+      ewJammed: false,
+      navCtx: navigationContext(pdSim.ships),
+      focusTargetId: enemy.id,
+    };
+    const pdSolution = acquireMountTarget(
+      defender,
+      pdTurret!,
+      enemy,
+      pdSim.ships,
+      pdSim.projectiles,
+      [],
+      undefined,
+      undefined,
+      0,
+      undefined,
+      pre,
+    );
+    expect(pdSolution?.kind).toBe("missile");
+    expect(pdSolution?.target.id).toBe(missile.id);
+
+    // 2. Guided missile still respects canAllocateGuidedMissile cap for focusTargetId.
+    const mSim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: true });
+    const shooter = buildFleetFromSlots(
+      [{ id: "s", hullClass: "missile_frigate" as const, groupId: 1 }],
+      0,
+      0,
+      0,
+    )[0];
+    const fighter = buildFleetFromSlots(
+      [{ id: "f", hullClass: "strike_craft" as const, groupId: 1 }],
+      1,
+      600,
+      Math.PI,
+    )[0];
+    const missileTurret = shooter.turrets.find((t) => t.weapon.weaponType === "missile");
+    expect(missileTurret).toBeDefined();
+    mSim.addShip(shooter);
+    mSim.addShip(fighter);
+    const saturatedLocks = [
+      { targetId: fighter.id, weapon: missileTurret!.weapon },
+      { targetId: fighter.id, weapon: missileTurret!.weapon },
     ];
-    for (const ship of buildFleetFromSlots(slots, 0, -1500, 0)) sim.addShip(ship);
-    for (const ship of buildFleetFromSlots(slots, 1, 1500, Math.PI)) sim.addShip(ship);
-    advance(sim, 1.2);
-    const focus1 = sim.getActiveTeamCommand(0, 1)?.focusTargetId;
-    const focus2 = sim.getActiveTeamCommand(0, 2)?.focusTargetId;
-    expect(focus1).toBeTruthy();
-    expect(focus2).toBe(focus1);
+    prepareFireControlContext(mSim.ships, mSim.projectiles, true, true);
+    const mPre: AcquireShipPrecomputed = {
+      cosH: Math.cos(shooter.heading),
+      sinH: Math.sin(shooter.heading),
+      ewJammed: false,
+      navCtx: navigationContext(mSim.ships),
+      focusTargetId: fighter.id,
+    };
+    expect(
+      acquireMountTarget(
+        shooter,
+        missileTurret!,
+        fighter,
+        mSim.ships,
+        mSim.projectiles,
+        saturatedLocks,
+        undefined,
+        undefined,
+        0,
+        undefined,
+        mPre,
+      ),
+    ).toBeNull();
+
+    // 3. SoA fast path and fallback path produce identical target and score with focusTargetId.
+    const pSim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: true });
+    const attacker = buildFleetFromSlots(
+      [{ id: "att", hullClass: "cruiser" as const, groupId: 1 }],
+      0,
+      0,
+      0,
+    )[0];
+    const target1 = buildFleetFromSlots(
+      [{ id: "t1", hullClass: "cruiser" as const, groupId: 1 }],
+      1,
+      600,
+      Math.PI,
+    )[0];
+    const target2 = buildFleetFromSlots(
+      [{ id: "t2", hullClass: "cruiser" as const, groupId: 1 }],
+      1,
+      600,
+      Math.PI,
+    )[0];
+    target2.pos = [600, 10];
+    const nonPdTurret = attacker.turrets.find((t) => t.weapon.weaponType !== "point_defense");
+    expect(nonPdTurret).toBeDefined();
+    nonPdTurret!.baseArc = [-Math.PI, Math.PI];
+    pSim.addShip(attacker);
+    pSim.addShip(target1);
+    pSim.addShip(target2);
+    const pPre: AcquireShipPrecomputed = {
+      cosH: Math.cos(attacker.heading),
+      sinH: Math.sin(attacker.heading),
+      ewJammed: false,
+      navCtx: navigationContext(pSim.ships),
+      focusTargetId: target2.id,
+    };
+    prepareFireControlContext(pSim.ships, pSim.projectiles, true, true);
+    const soaSol = acquireMountTarget(
+      attacker,
+      nonPdTurret!,
+      target1,
+      pSim.ships,
+      pSim.projectiles,
+      [],
+      undefined,
+      undefined,
+      0,
+      undefined,
+      pPre,
+    );
+    // Invalidate SoA binding with a shallow copy so acquireMountTarget takes the fallback loop.
+    const fallbackShips = [...pSim.ships];
+    const fallbackPre: AcquireShipPrecomputed = { ...pPre, navCtx: undefined };
+    const fallbackSol = acquireMountTarget(
+      attacker,
+      nonPdTurret!,
+      target1,
+      fallbackShips,
+      pSim.projectiles,
+      [],
+      undefined,
+      undefined,
+      0,
+      undefined,
+      fallbackPre,
+    );
+    expect(soaSol?.target.id).toBe(fallbackSol?.target.id);
+    expect(soaSol?.score).toBeCloseTo(fallbackSol?.score ?? NaN, 6);
   });
 
   it("uses a focus target when the resolved command provides one", () => {

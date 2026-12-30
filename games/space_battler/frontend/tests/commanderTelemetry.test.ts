@@ -162,4 +162,113 @@ describe("CommanderBattleTelemetry", () => {
     };
     expect(run()).toEqual(run());
   });
+
+  it("counts focus -> null clears in focusSwitches without counting initial focus acquisition", () => {
+    const sim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: true });
+    const shipA = buildFleetFromSlots([{ id: "a", hullClass: "cruiser", groupId: 1 }], 0, -400, 0)[0];
+    const [target1, target2] = buildFleetFromSlots(
+      [
+        { id: "t1", hullClass: "corvette", groupId: 1 },
+        { id: "t2", hullClass: "corvette", groupId: 1 },
+      ],
+      1,
+      400,
+      Math.PI,
+    );
+    sim.addShip(shipA);
+    sim.addShip(target1);
+    sim.addShip(target2);
+    const telemetry = new CommanderBattleTelemetry(sim);
+
+    // Tick 1: null -> target1 (initial acquisition, 0 switches)
+    expect(
+      sim.issueTeamCommand({
+        team: 0,
+        groupId: 1,
+        source: "group",
+        ttlS: 10,
+        focusTargetId: target1.id,
+        reason: "initial focus",
+      }).accepted,
+    ).toBe(true);
+    telemetry.beginTick(sim);
+    expect(telemetry.report().teams[0].focusSwitches).toBe(0);
+
+    // Tick 2: target1 -> target1 (unchanged, 0 switches)
+    telemetry.beginTick(sim);
+    expect(telemetry.report().teams[0].focusSwitches).toBe(0);
+
+    // Tick 3: target1 -> null (clear, +1 switch)
+    expect(sim.revokeTeamCommand(0, 1, "group")).toBe(true);
+    telemetry.beginTick(sim);
+    expect(telemetry.report().teams[0].focusSwitches).toBe(1);
+
+    // Tick 4: null -> target2 (re-acquisition after clear, still 1 switch)
+    expect(
+      sim.issueTeamCommand({
+        team: 0,
+        groupId: 1,
+        source: "group",
+        ttlS: 10,
+        focusTargetId: target2.id,
+        reason: "reacquire focus",
+      }).accepted,
+    ).toBe(true);
+    telemetry.beginTick(sim);
+    expect(telemetry.report().teams[0].focusSwitches).toBe(1);
+
+    // Tick 5: target2 -> target1 (direct switch, +1 switch -> 2 total)
+    expect(
+      sim.issueTeamCommand({
+        team: 0,
+        groupId: 1,
+        source: "group",
+        ttlS: 10,
+        focusTargetId: target1.id,
+        reason: "switch focus",
+      }).accepted,
+    ).toBe(true);
+    telemetry.beginTick(sim);
+    expect(telemetry.report().teams[0].focusSwitches).toBe(2);
+  });
+
+  it("tracks outOfCombatS per ship so one active ship does not mask an idle groupmate", () => {
+    const sim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: true });
+    const [activeAttacker, idleGroupmate] = buildFleetFromSlots(
+      [
+        { id: "a1", hullClass: "cruiser", groupId: 1 },
+        { id: "a2", hullClass: "cruiser", groupId: 1 },
+      ],
+      0,
+      -400,
+      0,
+    );
+    const target = buildFleetFromSlots([{ id: "t1", hullClass: "battleship", groupId: 1 }], 1, 400, Math.PI)[0];
+    sim.addShip(activeAttacker);
+    sim.addShip(idleGroupmate);
+    sim.addShip(target);
+    const telemetry = new CommanderBattleTelemetry(sim);
+    sim.observer = telemetry;
+
+    const weapon = {
+      ...activeAttacker.turrets[0].weapon,
+      hullMultiplier: 1,
+      armorMultiplier: 1,
+      shieldMultiplier: 1,
+    };
+    const weapons = (sim as unknown as { weapons: ShipWeaponSystem }).weapons;
+
+    // Simulate 4 seconds in 0.5s steps: activeAttacker hits target every step, idleGroupmate never fights.
+    for (let step = 0; step < 8; step++) {
+      sim.timeElapsed = step * 0.5;
+      weapons.applyDamage(target, 1, weapon, 0, activeAttacker.id);
+      telemetry.endTick(sim, undefined, 0.5);
+    }
+
+    const team0 = telemetry.report().teams[0];
+    expect(team0.aliveAfterContactS).toBeCloseTo(8, 2);
+    expect(team0.outOfCombatS).toBeGreaterThan(0);
+    expect(team0.outOfCombatShare).toBeGreaterThan(0);
+    expect(team0.outOfCombatShare).toBeLessThan(50);
+  });
 });

@@ -84,6 +84,15 @@ function makeContact(
   };
 }
 
+export function focusScore(candidate: CommanderContact, origin: Vector2): number {
+  const distance = Math.hypot(candidate.pos[0] - origin[0], candidate.pos[1] - origin[1]);
+  return (
+    (candidate.power + (candidate.isCapital ? 12 : 0) + (1 - candidate.condition) * 22) /
+      (1 + distance / 2600) +
+    (candidate.spotted ? 1.5 : 0)
+  );
+}
+
 function buildTeamAssessment(
   team: 0 | 1,
   own: CommanderContact[],
@@ -121,14 +130,8 @@ function buildTeamAssessment(
         Math.hypot(enemy.pos[0] - ownCentroid[0], enemy.pos[1] - ownCentroid[1]) <= FOCUS_RANGE,
     )
     .sort((a, b) => {
-      const da = Math.hypot(a.pos[0] - ownCentroid[0], a.pos[1] - ownCentroid[1]);
-      const db = Math.hypot(b.pos[0] - ownCentroid[0], b.pos[1] - ownCentroid[1]);
-      const scoreA =
-        (a.power + (a.isCapital ? 12 : 0) + (1 - a.condition) * 22) / (1 + da / 2600) +
-        (a.spotted ? 1.5 : 0);
-      const scoreB =
-        (b.power + (b.isCapital ? 12 : 0) + (1 - b.condition) * 22) / (1 + db / 2600) +
-        (b.spotted ? 1.5 : 0);
+      const scoreA = focusScore(a, ownCentroid);
+      const scoreB = focusScore(b, ownCentroid);
       if (scoreA !== scoreB) return scoreB - scoreA;
       return compareContacts(a, b);
     });
@@ -182,7 +185,7 @@ export function assessTeams(
       const status = teamIntel.getStatus(team, enemy.shipSlot ?? -1);
       if (status !== INTEL_SPOTTED && status !== INTEL_GHOST) continue;
       if (status === INTEL_SPOTTED) {
-        visible[team].push(makeContact(enemy, enemy.pos, 1, true));
+        visible[team].push(makeContact(enemy, enemy.pos, shipCondition(enemy), true));
       } else if (teamIntel.getGhostPos(team, enemy.shipSlot ?? -1, GHOST_POS_SCRATCH)) {
         // Ghosts use last-known position and neutral condition; never hidden health.
         visible[team].push(makeContact(enemy, GHOST_POS_SCRATCH, 1, false));

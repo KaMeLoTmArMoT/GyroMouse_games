@@ -86,4 +86,40 @@ describe("commander benchmark comparison", () => {
       ),
     ).toThrow(/No paired runs matched/);
   });
+
+  it("aggregates by commander role (CMD vs BASE) when candidate runs are one-sided", () => {
+    const control: ComparableRun[] = [
+      { ...makeRun("f1", 42, false, [2, 2], [100, 100], 1), commanderSide: "off" },
+      { ...makeRun("f1", 42, true, [2, 2], [100, 100], 0), commanderSide: "off" },
+    ];
+    // Base run has commander on team0 (wins +1 alive, +50 hp); swapped run has commander on team1 (wins +1 alive, +50 hp).
+    const candidate: ComparableRun[] = [
+      { ...makeRun("f1", 42, false, [3, 1], [150, 80], 0), commanderSide: "team0" },
+      { ...makeRun("f1", 42, true, [1, 3], [80, 150], 1), commanderSide: "team1" },
+    ];
+    const result = compareRunSets(control, candidate);
+    expect(result.aggregationMode).toBe("role");
+    expect(result.slotLabels).toEqual(["CMD", "BASE"]);
+    const fixture = result.fixtures[0];
+    expect(fixture.delta.alive).toEqual([1, -1]);
+    expect(fixture.delta.hp).toEqual([50, -20]);
+    expect(fixture.control.wins).toEqual([0, 2]);
+    expect(fixture.candidate.wins).toEqual([2, 0]);
+    expect(fixture.delta.wins).toEqual([2, -2]);
+    expect(fixture.stability[0].aliveBetter).toBe(2);
+    expect(fixture.stability[0].aliveWorse).toBe(0);
+    expect(fixture.stability[1].aliveWorse).toBe(2);
+  });
+
+  it("keeps team aggregation mode for symmetric commander runs", () => {
+    const control: ComparableRun[] = [
+      { ...makeRun("f1", 7, false, [2, 2], [100, 100], 0), commanderSide: "off" },
+    ];
+    const candidate: ComparableRun[] = [
+      { ...makeRun("f1", 7, false, [3, 2], [120, 100], 0), commanderSide: "both" },
+    ];
+    const result = compareRunSets(control, candidate);
+    expect(result.aggregationMode).toBe("team");
+    expect(result.slotLabels).toEqual(["T0", "T1"]);
+  });
 });

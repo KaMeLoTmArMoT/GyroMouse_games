@@ -451,16 +451,33 @@ export function swapFixtureTeams(ships: ShipState[]): ShipState[] {
       used.add(candidates[0].id);
     }
   }
+  const oldIdByShip = new Map<ShipState, string>();
+  for (const ship of ships) oldIdByShip.set(ship, ship.id);
+  const idMap = new Map<string, string>();
   for (const [a, b] of swaps) {
-    const tmp = a.id; a.id = b.id; b.id = tmp;
-    const tmpT = a.turrets; a.turrets = b.turrets; b.turrets = tmpT;
-    const tmpName = a.name; a.name = b.name; b.name = tmpName;
+    const oldA = a.id;
+    const oldB = b.id;
+    a.id = oldB;
+    b.id = oldA;
+    idMap.set(oldA, oldB);
+    idMap.set(oldB, oldA);
+    if (a.hullClass === b.hullClass) {
+      const tmpName = a.name;
+      a.name = b.name;
+      b.name = tmpName;
+    }
   }
-  // Rebuild turret IDs to match new ship ids.
+  // Remap flagship references and turret IDs (preserving mount suffixes) to match new ship IDs.
   for (const ship of ships) {
+    const oldId = oldIdByShip.get(ship)!;
+    if (ship.flagshipId) {
+      ship.flagshipId = idMap.get(ship.flagshipId) ?? ship.flagshipId;
+    }
     ship.turrets = ship.turrets.map((turret, index) => ({
       ...turret,
-      id: `${ship.id}_t${index}`,
+      id: turret.id.startsWith(oldId)
+        ? `${ship.id}${turret.id.slice(oldId.length)}`
+        : `${ship.id}_t${index}`,
     }));
   }
   return ships;

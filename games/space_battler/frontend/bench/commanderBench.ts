@@ -268,6 +268,12 @@ function runFixture(
   if (swapped) swapFixtureTeams(ships);
   const leftTeam: 0 | 1 = meanX(ships, 0) <= meanX(ships, 1) ? 0 : 1;
 
+  const plannerTeams: readonly (0 | 1)[] =
+    options.commander && options.commanderSide === "team0"
+      ? [0]
+      : options.commander && options.commanderSide === "team1"
+        ? [1]
+        : [0, 1];
   const commanderActive = options.commander && options.commanderSide === "both";
   const sim = new ClientCombatSimulation("empty_void", {
     commandLayerEnabled: options.commandLayer || options.commander,
@@ -277,14 +283,12 @@ function runFixture(
   for (const ship of ships) {
     if (!sim.addShip(ship)) throw new Error(`Failed to add ship ${ship.id}`);
   }
-  const singlePlanner =
-    options.commander && options.commanderSide !== "both"
-      ? new CommanderPlanner({ wave: options.commanderWave })
-      : undefined;
-  const plannerForTelemetry = singlePlanner ?? sim.commander;
-  const plannerTeams: readonly (0 | 1)[] = singlePlanner
-    ? [options.commanderSide === "team0" ? 0 : 1]
-    : [0, 1];
+  if (options.commander && options.commanderSide !== "both") {
+    sim.commander = new CommanderPlanner({
+      wave: options.commanderWave,
+      teams: plannerTeams,
+    });
+  }
   const telemetry = options.telemetry ? new CommanderBattleTelemetry(sim) : undefined;
   if (telemetry) sim.observer = telemetry;
 
@@ -292,18 +296,11 @@ function runFixture(
   const durations: number[] = [];
   let ticks = 0;
   for (let tick = 0; tick < maxTicks; tick++) {
-    if (singlePlanner) {
-      const original = sim.issueTeamCommand.bind(sim);
-      const side = options.commanderSide === "team0" ? 0 : 1;
-      sim.issueTeamCommand = (input) => (input.team === side ? original(input) : { accepted: false, rejectedReason: "disabled" });
-      singlePlanner.update(sim);
-      sim.issueTeamCommand = original;
-    }
     telemetry?.beginTick(sim);
     const start = performance.now();
     sim.update(FIXED_STEP);
     durations.push(performance.now() - start);
-    telemetry?.endTick(sim, plannerForTelemetry, FIXED_STEP, plannerTeams);
+    telemetry?.endTick(sim, sim.commander, FIXED_STEP, plannerTeams);
     ticks++;
     if (sim.winner !== null) break;
   }
@@ -361,7 +358,7 @@ function runFixture(
     ticks,
     checksum: stateChecksum(sim),
     commandEvents: sim.commandTelemetry.snapshot().length,
-    commanderDecisions: sim.commander?.decisions.length ?? singlePlanner?.decisions.length ?? 0,
+    commanderDecisions: sim.commander?.totalDecisions ?? 0,
     updateAvgMs: avg,
     updateP95Ms: p95,
     updateMaxMs: max,
@@ -512,40 +509,45 @@ function printComparison(
   comparison: RunSetComparison,
   controlLabel: string,
   candidateLabel: string,
+  modeNote?: string,
 ): void {
   console.log("");
   console.log(
-    `=== PAIRED COMPARISON (${controlLabel} -> ${candidateLabel}) pairs=${comparison.pairs}` +
+    `=== PAIRED COMPARISON (${controlLabel} -> ${candidateLabel}) pairs=${comparison.pairs} ` +
+      `aggregation=${comparison.aggregationMode}` +
       (comparison.unmatchedControl || comparison.unmatchedCandidate
         ? ` unmatched control=${comparison.unmatchedControl} candidate=${comparison.unmatchedCandidate}`
         : "") +
       " ===",
   );
+  if (modeNote) console.log(`mode: ${modeNote}`);
   console.log("stability counts are candidate better/worse/equal vs control on paired runs");
   for (const entry of comparison.fixtures) {
-    for (const team of [0, 1] as const) {
+    for (const slot of [0, 1] as const) {
+      const label = comparison.slotLabels[slot];
       const d = entry.delta;
-      const s = entry.stability[team];
+      const s = entry.stability[slot];
       console.log(
-        `${pad(entry.fixture, 24)} pairs=${pad(entry.pairs, 3)} T${team} ` +
-          `dAlive=${formatSigned(d.alive[team], 2)} dHP=${formatSigned(d.hp[team], 0)} ` +
-          `dArm=${formatSigned(d.armor[team], 0)} dSh=${formatSigned(d.shield[team], 0)} ` +
-          `dShare=${formatSigned(d.powerShare[team], 1)} ` +
-          `wins=${entry.control.wins[team]}->${entry.candidate.wins[team]} ` +
+        `${pad(entry.fixture, 24)} pairs=${pad(entry.pairs, 3)} ${pad(label, 4)} ` +
+          `dAlive=${formatSigned(d.alive[slot], 2)} dHP=${formatSigned(d.hp[slot], 0)} ` +
+          `dArm=${formatSigned(d.armor[slot], 0)} dSh=${formatSigned(d.shield[slot], 0)} ` +
+          `dShare=${formatSigned(d.powerShare[slot], 1)} ` +
+          `wins=${entry.control.wins[slot]}->${entry.candidate.wins[slot]} ` +
           `alive=${s.aliveBetter}/${s.aliveWorse}/${s.aliveEqual} ` +
           `structure=${s.structureBetter}/${s.structureWorse}/${s.structureEqual}`,
       );
     }
     if (entry.telemetryDelta) {
       const t = entry.telemetryDelta;
-      for (const team of [0, 1] as const) {
+      for (const slot of [0, 1] as const) {
+        const label = comparison.slotLabels[slot];
         console.log(
-          `  T${team} telemetry delta outOfCombat%=${formatSigned(t.outOfCombatShare[team], 1)} ` +
-            `focusDmg%=${formatSigned(t.focusDamageShare[team], 1)} ` +
-            `overkill%=${formatSigned(t.overkillShare[team], 1)} ` +
-            `focusSwitches=${formatSigned(t.focusSwitches[team], 1)} ` +
-            `formS=${formatSigned(t.formS[team], 1)} ` +
-            `directiveChanges=${formatSigned(t.directiveChanges[team], 1)}`,
+          `  ${pad(label, 4)} telemetry delta outOfCombat%=${formatSigned(t.outOfCombatShare[slot], 1)} ` +
+            `focusDmg%=${formatSigned(t.focusDamageShare[slot], 1)} ` +
+            `overkill%=${formatSigned(t.overkillShare[slot], 1)} ` +
+            `focusSwitches=${formatSigned(t.focusSwitches[slot], 1)} ` +
+            `formS=${formatSigned(t.formS[slot], 1)} ` +
+            `directiveChanges=${formatSigned(t.directiveChanges[slot], 1)}`,
         );
       }
     }
@@ -643,6 +645,9 @@ function main(): void {
             maxTime: options.maxTime,
             sideSwap: options.sideSwap,
             commandLayer: options.commandLayer,
+            commander: options.commander,
+            commanderWave: options.commanderWave,
+            commanderSide: options.commanderSide,
             verify: options.verify,
             telemetry: options.telemetry,
             ab: options.ab,
@@ -662,10 +667,19 @@ function main(): void {
   }
 
   if (comparison) {
+    const modeNote =
+      comparison.aggregationMode === "role"
+        ? "one-sided commander aggregated by role (CMD vs BASE)"
+        : options.ab && options.commander && options.commanderSide === "both"
+          ? "symmetric (ON, ON) vs (OFF, OFF) — both teams run commander; use --commander-side team0|team1 for one-sided A/B"
+          : options.commander && options.commanderSide === "both"
+            ? "symmetric (ON, ON) team-indexed comparison (T0/T1)"
+            : "team-indexed comparison (T0/T1)";
     printComparison(
       comparison,
       options.ab ? "commander-off control" : (options.compareFile ?? "previous"),
       options.ab ? "candidate" : "current",
+      modeNote,
     );
   }
 

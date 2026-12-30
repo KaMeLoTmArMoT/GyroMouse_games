@@ -857,6 +857,9 @@ export class ClientCombatSimulation {
       shipPrecomputed.cosH = cosH;
       shipPrecomputed.sinH = sinH;
       shipPrecomputed.ewJammed = ewJammed;
+      shipPrecomputed.focusTargetId = this.commandLayerEnabled
+        ? (this.getActiveTeamCommand(ship.team, ship.groupId)?.focusTargetId ?? null)
+        : null;
       for (const turret of ship.turrets) {
         const channel = hasBeamChannels ? this.beamChannels.get(turret) : undefined;
         if (channel) {

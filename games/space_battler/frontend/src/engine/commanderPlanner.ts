@@ -1,9 +1,11 @@
-import type { EngagementStance, TargetPriority, Vector2 } from "../types/combat";
+import type { EngagementStance, ShipState, TargetPriority, Vector2 } from "../types/combat";
 import {
   type CommanderContact,
   type TeamAssessment,
   assessTeams,
+  focusScore,
 } from "./commanderAssessment";
+import { FLEET_POWER, shipCondition } from "./fleetAdvantage";
 import type { ClientCombatSimulation } from "./simulation";
 import type {
   FleetDirective,
@@ -29,16 +31,18 @@ export interface CommanderOptions {
   groupIntervalS?: number;
   minDirectiveHoldS?: number;
   wave?: 1 | 2;
+  /** Teams controlled by this planner (default: both [0, 1]). */
+  teams?: readonly (0 | 1)[];
 }
 
 const DECISION_LIMIT = 64;
-const COORDINATOR_TTL = 4;
 const GROUP_TTL = 2;
 const GROUP_NEAR_RADIUS = 2400;
 const FOCUS_REACH = 4200;
 const FOCUS_HYSTERESIS = 1.5;
 const SHARED_FOCUS_MAX_GROUPS = 2;
 const ENERGY_DROP_TRIGGER = 0.25;
+export const COMMAND_POINT_EPSILON = 25;
 
 function roleForGroup(contacts: readonly CommanderContact[]): GroupRole {
   let capitals = 0;
@@ -83,22 +87,21 @@ function baseOrder(
   }
 }
 
-function focusScore(candidate: CommanderContact, origin: Vector2): number {
-  const distance = Math.hypot(candidate.pos[0] - origin[0], candidate.pos[1] - origin[1]);
-  return (
-    (candidate.power + (candidate.isCapital ? 12 : 0) + (1 - candidate.condition) * 22) /
-      (1 + distance / 2600) +
-    (candidate.spotted ? 1.5 : 0)
-  );
-}
-
 function clampWaypoint(pos: Vector2): Vector2 {
   const magnitude = Math.hypot(pos[0], pos[1]);
   if (magnitude <= 5800) return [pos[0], pos[1]];
   return [(pos[0] / magnitude) * 5800, (pos[1] / magnitude) * 5800];
 }
 
-function sameCommandSignature(a: TeamCommand | undefined, b: {
+function samePoint(a: Vector2 | null | undefined, b: Vector2 | null | undefined): boolean {
+  const hasA = a !== null && a !== undefined;
+  const hasB = b !== null && b !== undefined;
+  if (!hasA && !hasB) return true;
+  if (!hasA || !hasB) return false;
+  return Math.hypot(a[0] - b[0], a[1] - b[1]) <= COMMAND_POINT_EPSILON;
+}
+
+export function sameCommandSignature(a: TeamCommand | undefined, b: {
   source: TeamCommand["source"];
   priority?: TargetPriority;
   stance?: EngagementStance;
@@ -114,13 +117,27 @@ function sameCommandSignature(a: TeamCommand | undefined, b: {
     a.order.priority === b.priority &&
     a.order.stance === b.stance &&
     a.focusTargetId === (b.focusTargetId ?? null) &&
-    (a.waypoint?.[0] ?? null) === (b.waypoint?.[0] ?? null) &&
-    (a.waypoint?.[1] ?? null) === (b.waypoint?.[1] ?? null) &&
-    (a.retreatPoint?.[0] ?? null) === (b.retreatPoint?.[0] ?? null) &&
-    (a.retreatPoint?.[1] ?? null) === (b.retreatPoint?.[1] ?? null) &&
+    samePoint(a.waypoint, b.waypoint) &&
+    samePoint(a.retreatPoint, b.retreatPoint) &&
     a.directive === b.directive &&
     a.taskState === b.taskState
   );
+}
+
+function focusOverloadPenalty(
+  candidate: CommanderContact,
+  assignedFocus: ReadonlyMap<string, number>,
+  sharedFocus: boolean,
+): number {
+  const overload = assignedFocus.get(candidate.id) ?? 0;
+  const budget = candidate.isCapital ? 3 : 2;
+  return sharedFocus
+    ? overload >= budget
+      ? overload * 2.5
+      : 0
+    : overload >= budget
+      ? overload * 2.5
+      : overload * 0.6;
 }
 
 /**
@@ -131,6 +148,7 @@ function sameCommandSignature(a: TeamCommand | undefined, b: {
 export class CommanderPlanner {
   readonly decisions: CommanderDecision[] = [];
   readonly wave: 1 | 2;
+  private readonly enabledTeams: readonly (0 | 1)[];
   private readonly coordinatorTicks: number;
   private readonly groupTicks: number;
   private readonly minHoldS: number;
@@ -145,7 +163,12 @@ export class CommanderPlanner {
   private readonly hadManyGroups = [false, false];
   private nextDecisionSequence = 1;
 
+  get totalDecisions(): number {
+    return this.nextDecisionSequence - 1;
+  }
+
   constructor(options: CommanderOptions = {}) {
+    this.enabledTeams = options.teams ? [...options.teams] : [0, 1];
     this.coordinatorTicks = Math.max(
       30,
       Math.round((options.coordinatorIntervalS ?? 3) * 60),
@@ -158,25 +181,29 @@ export class CommanderPlanner {
   }
 
   update(sim: ClientCombatSimulation): void {
-    if (!sim.commandLayerEnabled || sim.winner !== null) return;
+    if (!sim.commandLayerEnabled || sim.winner !== null || this.enabledTeams.length === 0) return;
     const tick = sim.tickCount;
     const now = sim.timeElapsed;
     const coordinatorDue = [false, false];
-    for (const team of [0, 1] as const) {
+    for (const team of this.enabledTeams) {
       const cadenceDue = tick >= this.nextCoordinatorTick[team];
-      const shipDrop =
+      const powerDrop =
+        !cadenceDue &&
         this.lastDecisionPower[team] > 0 &&
         this.directives[team] !== undefined &&
-        this.lastDecisionPower[team] - this.currentShipCount(sim.ships, team) >=
-          this.lastDecisionPower[team] * ENERGY_DROP_TRIGGER &&
-        now - this.directiveChangedAt[team] >= 1;
-      if (cadenceDue || shipDrop) {
+        now - this.directiveChangedAt[team] >= 1 &&
+        this.lastDecisionPower[team] - this.currentOwnPower(sim.ships, team) >=
+          this.lastDecisionPower[team] * ENERGY_DROP_TRIGGER;
+      if (cadenceDue || powerDrop) {
         coordinatorDue[team] = true;
         this.nextCoordinatorTick[team] = tick + this.coordinatorTicks;
       }
     }
     const groupPhase = tick % this.groupTicks;
-    const groupDue = [groupPhase === 0, groupPhase === 0] as const;
+    const groupDue = [
+      groupPhase === 0 && this.enabledTeams.includes(0),
+      groupPhase === 0 && this.enabledTeams.includes(1),
+    ] as const;
     if (!coordinatorDue[0] && !coordinatorDue[1] && !groupDue[0] && !groupDue[1]) return;
 
     const assessments = assessTeams(
@@ -184,7 +211,7 @@ export class CommanderPlanner {
       sim.intelEnabled,
       sim.intelEnabled ? sim.teamIntel : undefined,
     );
-    for (const team of [0, 1] as const) {
+    for (const team of this.enabledTeams) {
       const assessment = assessments[team];
       let directive = this.directives[team];
       if (coordinatorDue[team]) {
@@ -216,23 +243,21 @@ export class CommanderPlanner {
           now,
           8,
         );
-        this.issueCoordinatorOrders(sim, assessment, directive);
       }
-      if (groupDue[team]) {
+      if (groupDue[team] || coordinatorDue[team]) {
         this.updateGroupCommanders(sim, assessment, directive ?? "assault");
       }
     }
   }
 
-  private currentShipCount(
-    ships: readonly { team: number; isAlive: boolean; isDebris?: boolean }[],
-    team: number,
-  ): number {
-    let count = 0;
+  private currentOwnPower(ships: readonly ShipState[], team: 0 | 1): number {
+    let power = 0;
     for (const ship of ships) {
-      if (ship.team === team && ship.isAlive && !ship.isDebris) count++;
+      if (ship.team === team && ship.isAlive && !ship.isDebris && !ship.isDocked) {
+        power += FLEET_POWER[ship.hullClass] * shipCondition(ship);
+      }
     }
-    return count;
+    return power;
   }
 
   private chooseDirective(team: 0 | 1, a: TeamAssessment, now: number): FleetDirective {
@@ -269,47 +294,6 @@ export class CommanderPlanner {
       `screen=${a.ownScreenPower.toFixed(0)}/${a.enemyScreenPower.toFixed(0)} ` +
       `hp=${a.ownCondition.toFixed(2)}`
     );
-  }
-
-  private issueCoordinatorOrders(
-    sim: ClientCombatSimulation,
-    assessment: TeamAssessment,
-    directive: FleetDirective,
-  ): void {
-    const groups = new Map<number, CommanderContact[]>();
-    for (const contact of assessment.ownContacts) {
-      let list = groups.get(contact.groupId);
-      if (!list) {
-        list = [];
-        groups.set(contact.groupId, list);
-      }
-      list.push(contact);
-    }
-    const sortedGroups = [...groups.keys()].sort((a, b) => a - b);
-    const now = sim.timeElapsed;
-    for (const groupId of sortedGroups) {
-      const active = sim.getActiveTeamCommand(assessment.team, groupId);
-      if (active && active.source !== "coordinator") continue;
-      const role = roleForGroup(groups.get(groupId)!);
-      const order = baseOrder(directive, role);
-      const signature = { source: "coordinator" as const, ...order, directive };
-      if (
-        active &&
-        sameCommandSignature(active, signature) &&
-        active.expiresAt > now + COORDINATOR_TTL * 0.5
-      ) {
-        continue;
-      }
-      sim.issueTeamCommand({
-        team: assessment.team,
-        groupId,
-        source: "coordinator",
-        ttlS: COORDINATOR_TTL,
-        order,
-        directive,
-        reason: `${directive}:fleet directive ratio=${assessment.forceRatio.toFixed(2)}`,
-      });
-    }
   }
 
   private updateGroupCommanders(
@@ -461,12 +445,6 @@ export class CommanderPlanner {
         role,
         directive,
         taskState,
-        goal: focusTargetId
-          ? { kind: "destroy_target", targetId: focusTargetId, targetCount: 1 }
-          : directive === "withdraw"
-            ? { kind: "retreat" }
-            : undefined,
-        budget: { maxShips: contacts.length, maxDurationS: GROUP_TTL },
         reason:
           `${directive}/${taskState} g=${groupId} r=${role} ` +
           `local=${localRatio.toFixed(2)} hp=${condition.toFixed(2)} ` +
@@ -495,17 +473,10 @@ export class CommanderPlanner {
       if (distance > FOCUS_REACH) continue;
       if (directive === "anti_screen" && !candidate.isScreen) continue;
       if (directive === "flank" && !candidate.isCapital) continue;
-      const overload = assignedFocus.get(candidate.id) ?? 0;
-      const budget = candidate.isCapital ? 3 : 2;
-      const overloadPenalty = sharedFocus
-        ? overload >= budget
-          ? overload * 2.5
-          : 0
-        : overload >= budget
-          ? overload * 2.5
-          : overload * 0.6;
-      const score = focusScore(candidate, scoreOrigin) - overloadPenalty;
-      if (score > bestScore) {
+      const score =
+        focusScore(candidate, scoreOrigin) -
+        focusOverloadPenalty(candidate, assignedFocus, sharedFocus);
+      if (score > bestScore || (score === bestScore && (!bestId || candidate.id < bestId))) {
         bestScore = score;
         bestId = candidate.id;
       }
