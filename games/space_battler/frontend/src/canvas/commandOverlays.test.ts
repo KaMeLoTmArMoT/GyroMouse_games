@@ -203,6 +203,53 @@ describe("drawCommandOverlays", () => {
     );
     expect(calls.filter((c) => c.op === "stroke")).toHaveLength(0);
   });
+
+  it("clamps overlay labels inside canvas bounds with margin", () => {
+    const fillTextCalls: Array<{ text: string; x: number; y: number }> = [];
+    const ctx = {
+      canvas: { width: 800, height: 600 },
+      getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      arc: vi.fn(),
+      closePath: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      fillText: vi.fn((text: string, x: number, y: number) =>
+        fillTextCalls.push({ text, x, y }),
+      ),
+      setLineDash: vi.fn(),
+      strokeStyle: "",
+      fillStyle: "",
+      globalAlpha: 1,
+      lineWidth: 1,
+      font: "",
+      textAlign: "left",
+    } as unknown as CanvasRenderingContext2D;
+
+    const ships = [makeShip({ id: "a1", team: 0, groupId: 1, pos: [400, 300] })];
+    const commands: CommandOverlayEntry[] = [
+      {
+        team: 0,
+        groupId: 1,
+        focusTargetId: null,
+        waypoint: [900, 700],
+        retreatPoint: [-100, -50],
+        directive: "flank",
+      },
+    ];
+    drawCommandOverlays(ctx, commands, ships, 1, 1);
+
+    const retreat = fillTextCalls.find((c) => c.text === "RETREAT");
+    const flank = fillTextCalls.find((c) => c.text === "FLANK");
+    expect(retreat).toEqual({ text: "RETREAT", x: 32, y: 16 });
+    expect(flank).toEqual({ text: "FLANK", x: 768, y: 584 });
+  });
 });
 
 describe("hitTestCommandCircle", () => {

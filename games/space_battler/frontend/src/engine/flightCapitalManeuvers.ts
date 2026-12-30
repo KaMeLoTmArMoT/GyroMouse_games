@@ -877,15 +877,39 @@ export function capitalIntent(
   const retreatVelocity = defensiveStandoff(ship, ships, velocity, radius);
   let finalVelocity = limitVelocity(retreatVelocity, ship.maxSpeed);
   let heading = intent.heading;
-  if (
-    ship.hullClass === "cruiser" &&
-    damagedWeight > 0 &&
-    (retreatVelocity !== velocity || finalVelocity[0] * dx + finalVelocity[1] * dy < 0)
-  ) {
-    const speed = Math.hypot(finalVelocity[0], finalVelocity[1]);
-    if (speed > 1e-6) {
-      heading = Math.atan2(finalVelocity[1], finalVelocity[0]);
-      finalVelocity = vecScale(finalVelocity, ship.maxSpeed / speed);
+  if (ship.hullClass === "cruiser") {
+    const shieldLow = ship.shieldMax > 0 && ship.shieldCurrent <= ship.shieldMax * 0.15;
+    if (
+      damagedWeight > 0 &&
+      (retreatVelocity !== velocity || finalVelocity[0] * dx + finalVelocity[1] * dy < 0)
+    ) {
+      const speed = Math.hypot(finalVelocity[0], finalVelocity[1]);
+      if (speed > 1e-6) {
+        heading = Math.atan2(finalVelocity[1], finalVelocity[0]);
+        finalVelocity = vecScale(finalVelocity, ship.maxSpeed / speed);
+      }
+    } else if (shieldLow && boundary < 0.65 && distance < radius) {
+      let hasAlly = false;
+      for (let i = 0; i < ships.length; i++) {
+        const peer = ships[i];
+        if (peer.isAlive && !peer.isDebris && peer.team === ship.team && peer.id !== ship.id) {
+          hasAlly = true;
+          break;
+        }
+      }
+      if (hasAlly) {
+        const threatX = enemyCount > 0 ? enemySumX / enemyCount : target.pos[0];
+        const threatY = enemyCount > 0 ? enemySumY / enemyCount : target.pos[1];
+        const awayX = ship.pos[0] - threatX;
+        const awayY = ship.pos[1] - threatY;
+        const awayDist = Math.hypot(awayX, awayY);
+        if (awayDist > 1e-6) {
+          const dirX = awayX / awayDist;
+          const dirY = awayY / awayDist;
+          finalVelocity = [dirX * ship.maxSpeed, dirY * ship.maxSpeed];
+          heading = Math.atan2(dirY, dirX);
+        }
+      }
     }
   }
   return {

@@ -42,11 +42,13 @@ const GROUP_TTL = 2;
 const GROUP_NEAR_RADIUS = 2400;
 const FOCUS_REACH = 4200;
 const FOCUS_HYSTERESIS = 1.5;
+const FOCUS_LOCK_S = 3.0;
 const SHARED_FOCUS_MAX_GROUPS = 2;
 const ENERGY_DROP_TRIGGER = 0.25;
 const ANTI_SCREEN_ENTER_SHARE = 0.45;
 const ANTI_SCREEN_EXIT_SHARE = 0.35;
 export const COMMAND_POINT_EPSILON = 25;
+export const WAYPOINT_EPSILON = 140;
 
 function isStrikeOrScout(contact: CommanderContact): boolean {
   return contact.hullClass === "strike_craft" || contact.hullClass === "scout";
@@ -146,12 +148,72 @@ function chooseFlankWaypoint(
   return bestPoint;
 }
 
-function samePoint(a: Vector2 | null | undefined, b: Vector2 | null | undefined): boolean {
+function avoidFriendlyCapitals(
+  point: Vector2,
+  ownContacts: readonly CommanderContact[],
+  frontAxis: Vector2,
+  maxRadius = 5800,
+): Vector2 {
+  const axisLen = Math.hypot(frontAxis[0], frontAxis[1]);
+  const dirX = axisLen > 1e-6 ? -frontAxis[0] / axisLen : -1;
+  const dirY = axisLen > 1e-6 ? -frontAxis[1] / axisLen : 0;
+  let px = point[0];
+  let py = point[1];
+
+  for (let pass = 0; pass < 4; pass++) {
+    let nudged = false;
+    for (let i = 0; i < ownContacts.length; i++) {
+      const contact = ownContacts[i];
+      if (contact.hullClass !== "carrier" && !contact.isCapital) continue;
+      const clearance = 220 + (contact.hullClass === "carrier" ? 260 : 280);
+      const dx = px - contact.pos[0];
+      const dy = py - contact.pos[1];
+      const dist2 = dx * dx + dy * dy;
+      if (dist2 >= clearance * clearance) continue;
+
+      const dot = dx * dirX + dy * dirY;
+      const disc = dot * dot - (dist2 - clearance * clearance);
+      const t = -dot + Math.sqrt(Math.max(0, disc)) + 10;
+      const candidate = clampWaypoint([px + dirX * t, py + dirY * t], maxRadius);
+      const cdx = candidate[0] - contact.pos[0];
+      const cdy = candidate[1] - contact.pos[1];
+      if (cdx * cdx + cdy * cdy >= clearance * clearance) {
+        px = candidate[0];
+        py = candidate[1];
+      } else {
+        // Arena boundary is directly behind this contact: nudge tangentially instead.
+        const tangX = -dirY;
+        const tangY = dirX;
+        const p1 = clampWaypoint(
+          [contact.pos[0] + tangX * (clearance + 10), contact.pos[1] + tangY * (clearance + 10)],
+          maxRadius,
+        );
+        const p2 = clampWaypoint(
+          [contact.pos[0] - tangX * (clearance + 10), contact.pos[1] - tangY * (clearance + 10)],
+          maxRadius,
+        );
+        const d1 = (p1[0] - px) * (p1[0] - px) + (p1[1] - py) * (p1[1] - py);
+        const d2 = (p2[0] - px) * (p2[0] - px) + (p2[1] - py) * (p2[1] - py);
+        px = d1 <= d2 ? p1[0] : p2[0];
+        py = d1 <= d2 ? p1[1] : p2[1];
+      }
+      nudged = true;
+    }
+    if (!nudged) break;
+  }
+  return [px, py];
+}
+
+function samePoint(
+  a: Vector2 | null | undefined,
+  b: Vector2 | null | undefined,
+  epsilon = COMMAND_POINT_EPSILON,
+): boolean {
   const hasA = a !== null && a !== undefined;
   const hasB = b !== null && b !== undefined;
   if (!hasA && !hasB) return true;
   if (!hasA || !hasB) return false;
-  return Math.hypot(a[0] - b[0], a[1] - b[1]) <= COMMAND_POINT_EPSILON;
+  return Math.hypot(a[0] - b[0], a[1] - b[1]) <= epsilon;
 }
 
 export function sameCommandSignature(a: TeamCommand | undefined, b: {
@@ -170,8 +232,8 @@ export function sameCommandSignature(a: TeamCommand | undefined, b: {
     a.order.priority === b.priority &&
     a.order.stance === b.stance &&
     a.focusTargetId === (b.focusTargetId ?? null) &&
-    samePoint(a.waypoint, b.waypoint) &&
-    samePoint(a.retreatPoint, b.retreatPoint) &&
+    samePoint(a.waypoint, b.waypoint, WAYPOINT_EPSILON) &&
+    samePoint(a.retreatPoint, b.retreatPoint, WAYPOINT_EPSILON) &&
     a.directive === b.directive &&
     a.taskState === b.taskState
   );
@@ -490,10 +552,15 @@ export class CommanderPlanner {
       let retreatPoint: Vector2 | null = null;
       // B3: fleet/local withdrawal falls back behind the own line; flank geometry stays opt-in.
       if (taskState === "withdraw") {
-        retreatPoint = clampWaypoint([
+        const rawRetreat = clampWaypoint([
           assessment.ownCentroid[0] - assessment.frontAxis[0] * 1400,
           assessment.ownCentroid[1] - assessment.frontAxis[1] * 1400,
         ]);
+        retreatPoint = avoidFriendlyCapitals(
+          rawRetreat,
+          assessment.ownContacts,
+          assessment.frontAxis,
+        );
         waypoint = retreatPoint;
       }
       if (
@@ -631,18 +698,25 @@ export class CommanderPlanner {
       bestId = bestNonStrikeId;
       bestScore = bestNonStrikeScore;
     }
-    if (previous && now - previous.time < 3 && previous.id === bestId) return previous.id;
+    if (previous && now - previous.time < FOCUS_LOCK_S && previous.id === bestId) {
+      return previous.id;
+    }
     const previousCandidate = previous
       ? assessment.focusCandidates.find((c) => c.id === previous.id)
       : undefined;
-    if (
-      previousCandidate &&
+    const previousValid =
+      previousCandidate !== undefined &&
       Math.hypot(previousCandidate.pos[0] - origin[0], previousCandidate.pos[1] - origin[1]) <=
         FOCUS_REACH &&
       (!strikeAntiScreenMode || isStrikeOrScout(previousCandidate)) &&
       (!useNonStrikeOnly || !isStrikeOrScout(previousCandidate)) &&
       (directive !== "anti_screen" || previousCandidate.isScreen) &&
-      (directive !== "flank" || strikeAntiScreenMode || previousCandidate.isCapital) &&
+      (directive !== "flank" || strikeAntiScreenMode || previousCandidate.isCapital);
+    if (previous && previousValid && now - previous.time < FOCUS_LOCK_S) {
+      return previous.id;
+    }
+    if (
+      previousValid &&
       focusScore(previousCandidate, scoreOrigin) + FOCUS_HYSTERESIS >= bestScore
     ) {
       this.lastFocus.set(key, { id: previousCandidate.id, time: now });

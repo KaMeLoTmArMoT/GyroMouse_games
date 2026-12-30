@@ -255,6 +255,7 @@ function waveZoneFromPositions(
   positions: ReadonlyArray<{ x: number; y: number }>,
   minRadius: number,
   pad: number,
+  arenaRadius?: number,
 ): { x: number; y: number; radius: number } {
   let sx = 0;
   let sy = 0;
@@ -262,8 +263,8 @@ function waveZoneFromPositions(
     sx += positions[i].x;
     sy += positions[i].y;
   }
-  const cx = sx / positions.length;
-  const cy = sy / positions.length;
+  let cx = sx / positions.length;
+  let cy = sy / positions.length;
   let maxDistSq = 0;
   for (let i = 0; i < positions.length; i++) {
     const dx = positions[i].x - cx;
@@ -271,7 +272,23 @@ function waveZoneFromPositions(
     const dSq = dx * dx + dy * dy;
     if (dSq > maxDistSq) maxDistSq = dSq;
   }
-  return { x: cx, y: cy, radius: Math.max(minRadius, Math.sqrt(maxDistSq) + pad) };
+  let radius = Math.max(minRadius, Math.sqrt(maxDistSq) + pad);
+  if (arenaRadius !== undefined) {
+    if (radius >= arenaRadius) {
+      radius = arenaRadius;
+      cx = 0;
+      cy = 0;
+    } else {
+      const dist = Math.hypot(cx, cy);
+      const maxCenter = arenaRadius - radius;
+      if (dist > maxCenter && dist > 0) {
+        const scale = maxCenter / dist;
+        cx *= scale;
+        cy *= scale;
+      }
+    }
+  }
+  return { x: cx, y: cy, radius };
 }
 
 function computeMosquitoEdgeWavePositions(
@@ -479,6 +496,7 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
           computeMosquitoEdgeWavePositions(wave, team, seed, arenaRadius),
           260,
           80,
+          arenaRadius,
         ),
     },
   },
@@ -494,6 +512,7 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
           computeCapitalEdgeWavePositions(wave, team, seed, arenaRadius),
           280,
           180,
+          arenaRadius,
         ),
     },
   },
@@ -510,6 +529,7 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
           computeHumanReliefWavePositions(wave, team, seed, arenaRadius),
           320,
           140,
+          arenaRadius,
         ),
     },
   },
@@ -526,6 +546,7 @@ const REWORK_PRESET_CONFIGS: Partial<Record<ReworkPresetId, ReworkPreset>> = {
           computeTempestMosqWavePositions(wave, team, seed, arenaRadius),
           300,
           120,
+          arenaRadius,
         ),
     },
   },
@@ -1258,7 +1279,7 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
       const bFrigateX = bCruiserX + columnClearance(bCruisers, bFrigates, 40);
       const bCorvetteX = bFrigateX + columnClearance(bFrigates, bCorvettes, 30);
       placeVerticalLine(bGiants, bGiantX, 140);
-      placeVerticalLine(bCarriers, bCarrierX, 140);
+      placeVerticalLine(bCarriers, bCarrierX, 640);
       placeVerticalLine(bCruisers, bCruiserX, 90);
       placeVerticalLine(bFrigates, bFrigateX, 60);
       placeVerticalLine(bCorvettes, bCorvetteX, 40);
@@ -1283,7 +1304,7 @@ export function assembleReworkPreset(preset: ReworkPresetId, seed = 42): ShipSta
       const rCruiserX = rGiantX - columnClearance([rGiant], rCruisers, 50);
       const rFrigateX = rCruiserX - columnClearance(rCruisers, rFrigates, 40);
       rGiant.pos = [rGiantX, 0];
-      placeVerticalLine(rCarriers, rCarrierX, 140);
+      placeVerticalLine(rCarriers, rCarrierX, 640);
       placeVerticalLine(rCruisers, rCruiserX, 160);
       placeVerticalLine(rFrigates, rFrigateX, 120);
       ships.push(rGiant, ...rCarriers, ...rCruisers, ...rFrigates);

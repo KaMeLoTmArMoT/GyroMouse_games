@@ -1269,7 +1269,12 @@ export function updateShipNavigation(
       let shipMaxRange09 = -Infinity;
       for (const turret of ship.turrets)
         shipMaxRange09 = Math.max(shipMaxRange09, turret.weapon.range * 0.9);
-      const damaged = ship.shieldCurrent <= 0 || ship.hullCurrent / Math.max(1, ship.hullMax) < 0.4;
+      const damaged =
+        ship.shieldCurrent <= 0 ||
+        ship.hullCurrent / Math.max(1, ship.hullMax) < 0.4 ||
+        (ship.hullClass === "cruiser" &&
+          ship.shieldMax > 0 &&
+          ship.shieldCurrent <= ship.shieldMax * 0.15);
       const enemies = navigationContext(aliveShips)?.teamEnemies.get(ship.team) ?? aliveShips;
       for (const enemy of enemies) {
         if (!enemy.isAlive || enemy.team === ship.team || enemy.hullClass === "strike_craft")

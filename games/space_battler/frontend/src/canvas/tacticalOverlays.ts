@@ -145,6 +145,52 @@ function drawFocusArrow(
   return dist;
 }
 
+const OVERLAY_LABEL_MARGIN_X = 32;
+const OVERLAY_LABEL_MARGIN_Y = 16;
+
+function clampOverlayLabelWorldPos(
+  ctx: CanvasRenderingContext2D,
+  worldX: number,
+  worldY: number,
+  canvasWidth?: number,
+  canvasHeight?: number,
+): [number, number] {
+  if (typeof ctx.getTransform !== "function") return [worldX, worldY];
+  const canvas = ctx.canvas as { width?: number; height?: number; clientWidth?: number; clientHeight?: number } | undefined;
+  const backingW = canvasWidth ?? canvas?.width ?? 0;
+  const backingH = canvasHeight ?? canvas?.height ?? 0;
+  if (backingW <= 0 || backingH <= 0) return [worldX, worldY];
+
+  const m = ctx.getTransform();
+  const det = m.a * m.d - m.b * m.c;
+  if (Math.abs(det) <= 1e-9) return [worldX, worldY];
+
+  const dprX =
+    canvasWidth !== undefined
+      ? 1
+      : canvas && canvas.clientWidth && canvas.clientWidth > 0
+        ? backingW / canvas.clientWidth
+        : 1;
+  const dprY =
+    canvasHeight !== undefined
+      ? 1
+      : canvas && canvas.clientHeight && canvas.clientHeight > 0
+        ? backingH / canvas.clientHeight
+        : 1;
+  const marginX = Math.min(OVERLAY_LABEL_MARGIN_X * dprX, backingW * 0.5);
+  const marginY = Math.min(OVERLAY_LABEL_MARGIN_Y * dprY, backingH * 0.5);
+
+  const sx = m.a * worldX + m.c * worldY + m.e;
+  const sy = m.b * worldX + m.d * worldY + m.f;
+  const csx = Math.min(backingW - marginX, Math.max(marginX, sx));
+  const csy = Math.min(backingH - marginY, Math.max(marginY, sy));
+  if (csx === sx && csy === sy) return [worldX, worldY];
+
+  const dx = csx - m.e;
+  const dy = csy - m.f;
+  return [(m.d * dx - m.c * dy) / det, (-m.b * dx + m.a * dy) / det];
+}
+
 /**
  * Total War-style tactical command overlay for live Commander AI / TeamCommandLayer orders.
  * Renders semi-transparent focus-fire arrows and dashed waypoint / retreat routes.
@@ -159,6 +205,8 @@ export function drawCommandOverlays(
   intelView: IntelView = "god",
   fogOfWarEnabled = false,
   selectedGroup: SelectedCommandGroup | null = null,
+  canvasWidth?: number,
+  canvasHeight?: number,
 ): void {
   if (commands.length === 0 || ships.length === 0) return;
 
@@ -265,12 +313,18 @@ export function drawCommandOverlays(
       ctx.arc(rx, ry, markerRadius * 0.45, 0, Math.PI * 2);
       ctx.fill();
 
-      const labelY = ry - markerRadius * 1.8 - 4 * scale;
-      counterPitch(ctx, rx, labelY, verticalScale);
+      const [labelX, labelY] = clampOverlayLabelWorldPos(
+        ctx,
+        rx,
+        ry - markerRadius * 1.8 - 4 * scale,
+        canvasWidth,
+        canvasHeight,
+      );
+      counterPitch(ctx, labelX, labelY, verticalScale);
       ctx.globalAlpha = (isSelected ? 0.95 : 0.72) * dimFactor;
       ctx.font = labelFont;
       ctx.textAlign = "center";
-      ctx.fillText("RETREAT", rx, labelY);
+      ctx.fillText("RETREAT", labelX, labelY);
       ctx.restore();
     }
 
@@ -309,12 +363,18 @@ export function drawCommandOverlays(
       ctx.arc(wx, wy, markerRadius, 0, Math.PI * 2);
       strokeWithoutPitch(ctx, verticalScale);
 
-      const labelY = wy - markerRadius * 1.7 - 4 * scale;
-      counterPitch(ctx, wx, labelY, verticalScale);
+      const [labelX, labelY] = clampOverlayLabelWorldPos(
+        ctx,
+        wx,
+        wy - markerRadius * 1.7 - 4 * scale,
+        canvasWidth,
+        canvasHeight,
+      );
+      counterPitch(ctx, labelX, labelY, verticalScale);
       ctx.globalAlpha = (isSelected ? 0.95 : 0.65) * dimFactor;
       ctx.font = labelFont;
       ctx.textAlign = "center";
-      ctx.fillText(wpLabel, wx, labelY);
+      ctx.fillText(wpLabel, labelX, labelY);
       ctx.restore();
     }
 
@@ -369,11 +429,18 @@ export function drawCommandOverlays(
             const mx = (cx + tx) * 0.5;
             const my = (cy + ty) * 0.5;
             const label = cmd.directive === "anti_screen" ? "ANTI-SCREEN" : "STRIKE";
-            counterPitch(ctx, mx, my - 6 * scale, verticalScale);
+            const [labelX, labelY] = clampOverlayLabelWorldPos(
+              ctx,
+              mx,
+              my - 6 * scale,
+              canvasWidth,
+              canvasHeight,
+            );
+            counterPitch(ctx, labelX, labelY, verticalScale);
             ctx.globalAlpha = 0.55 * dimFactor;
             ctx.font = labelFont;
             ctx.textAlign = "center";
-            ctx.fillText(label, mx, my - 6 * scale);
+            ctx.fillText(label, labelX, labelY);
           }
         }
         ctx.restore();

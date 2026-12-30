@@ -166,6 +166,27 @@ function strikeWingmateSeparationStrength(
   return maxSpeed * 2.2 * t * t;
 }
 
+/** Deterministic unit-tangent sign biased toward motion/heading, world-aligned on ties so opposing capitals never cancel. */
+function escortSlideSign(
+  shipId: string,
+  vx: number,
+  vy: number,
+  heading: number,
+  tangentX: number,
+  tangentY: number,
+): number {
+  let dot = vx * tangentX + vy * tangentY;
+  if (Math.abs(dot) <= 1e-4) {
+    dot = Math.cos(heading) * tangentX + Math.sin(heading) * tangentY;
+  }
+  if (dot > 1e-4) return 1;
+  if (dot < -1e-4) return -1;
+  const code = shipId.length > 0 ? shipId.charCodeAt(shipId.length - 1) : 0;
+  const preferPositive = (code & 1) === 0 ? 1 : -1;
+  const axisComponent = Math.abs(tangentY) >= Math.abs(tangentX) ? tangentY : tangentX;
+  return axisComponent * preferPositive >= 0 ? 1 : -1;
+}
+
 export function calculateSeparation(
   ship: ShipState,
   ships: ShipState[],
@@ -392,9 +413,18 @@ export function calculateSeparation(
         if (escortStandoff > 0) {
           const escortMargin = margin + 90;
           if (distance < escortMargin) {
-            const strength = maxSpeed * 2 * Math.min(1, (escortMargin - distance) / 90);
+            const ramp = Math.min(1, (escortMargin - distance) / 90);
+            const strength = maxSpeed * 2 * ramp;
             resultX += awayX * strength;
             resultY += awayY * strength;
+            if (sameTeam && peerCapital) {
+              const tangentX = -awayY;
+              const tangentY = awayX;
+              const sign = escortSlideSign(ship.id, vx, vy, ship.heading, tangentX, tangentY);
+              const slide = maxSpeed * 0.65 * ramp;
+              resultX += tangentX * sign * slide;
+              resultY += tangentY * sign * slide;
+            }
           }
           continue;
         }
@@ -482,9 +512,23 @@ export function calculateSeparation(
       if (escortStandoff > 0) {
         const escortMargin = margin + 90;
         if (distance < escortMargin) {
-          const strength = weight * maxSpeed * 2 * Math.min(1, (escortMargin - distance) / 90);
+          const ramp = Math.min(1, (escortMargin - distance) / 90);
+          const friendlyEscortOnCapital = escort && sameTeam && peerCapital;
+          const penBoost =
+            friendlyEscortOnCapital && distance < clearance
+              ? 1 + (1 - distance / Math.max(1e-6, clearance))
+              : 1;
+          const strength = weight * maxSpeed * 2 * ramp * penBoost;
           resultX += awayX * strength;
           resultY += awayY * strength;
+          if (friendlyEscortOnCapital) {
+            const tangentX = -awayY;
+            const tangentY = awayX;
+            const sign = escortSlideSign(ship.id, vx, vy, ship.heading, tangentX, tangentY);
+            const slide = maxSpeed * 0.6 * ramp;
+            resultX += tangentX * sign * slide;
+            resultY += tangentY * sign * slide;
+          }
         }
         continue;
       }
@@ -655,9 +699,18 @@ export function calculateSeparation(
       if (escortStandoff > 0) {
         const escortMargin = margin + 90;
         if (distance < escortMargin) {
-          const strength = maxSpeed * 2 * Math.min(1, (escortMargin - distance) / 90);
+          const ramp = Math.min(1, (escortMargin - distance) / 90);
+          const strength = maxSpeed * 2 * ramp;
           resultX += awayX * strength;
           resultY += awayY * strength;
+          if (ship.team === peer.team && isCapitalShip(peer)) {
+            const tangentX = -awayY;
+            const tangentY = awayX;
+            const sign = escortSlideSign(ship.id, vx, vy, ship.heading, tangentX, tangentY);
+            const slide = maxSpeed * 0.65 * ramp;
+            resultX += tangentX * sign * slide;
+            resultY += tangentY * sign * slide;
+          }
         }
         continue;
       }
@@ -738,9 +791,23 @@ export function calculateSeparation(
       // station attraction or an attack orbit from settling inside physical clearance.
       const escortMargin = margin + 90;
       if (distance < escortMargin) {
-        const strength = weight * maxSpeed * 2 * Math.min(1, (escortMargin - distance) / 90);
+        const ramp = Math.min(1, (escortMargin - distance) / 90);
+        const friendlyEscortOnCapital = escort && ship.team === peer.team && isCapitalShip(peer);
+        const penBoost =
+          friendlyEscortOnCapital && distance < clearance
+            ? 1 + (1 - distance / Math.max(1e-6, clearance))
+            : 1;
+        const strength = weight * maxSpeed * 2 * ramp * penBoost;
         resultX += awayX * strength;
         resultY += awayY * strength;
+        if (friendlyEscortOnCapital) {
+          const tangentX = -awayY;
+          const tangentY = awayX;
+          const sign = escortSlideSign(ship.id, vx, vy, ship.heading, tangentX, tangentY);
+          const slide = maxSpeed * 0.6 * ramp;
+          resultX += tangentX * sign * slide;
+          resultY += tangentY * sign * slide;
+        }
       }
       continue;
     }

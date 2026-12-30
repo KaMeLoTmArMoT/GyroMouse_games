@@ -778,6 +778,24 @@ describe("wave 9 tactical coordination", () => {
     expect(intent.heading).toBeCloseTo(Math.atan2(intent.velocity[1], intent.velocity[0]), 6);
   });
 
+  it("pulls back a low-shield cruiser away from close threat centroid when an ally remains", () => {
+    const healthy = wave9Ship("cruiser", "cr_ok", 0);
+    const lowShield = wave9Ship("cruiser", "cr_low", 0);
+    const ally = wave9Ship("cruiser", "ally", -400, 0);
+    const enemy = wave9Ship("battleship", "en", 550, 1);
+    enemy.pos = [550, 80];
+    lowShield.shieldCurrent = lowShield.shieldMax * 0.1;
+    const healthyIntent = capitalIntent(healthy, enemy, [healthy, ally, enemy], wave9Order);
+    const lowIntent = capitalIntent(lowShield, enemy, [lowShield, ally, enemy], wave9Order);
+    expect(lowIntent.velocity[0]).toBeLessThan(0);
+    expect(lowIntent.velocity[0]).toBeLessThan(healthyIntent.velocity[0]);
+    expect(Math.hypot(...lowIntent.velocity)).toBeCloseTo(lowShield.maxSpeed, 6);
+    expect(lowIntent.heading).toBeCloseTo(
+      Math.atan2(lowIntent.velocity[1], lowIntent.velocity[0]),
+      6,
+    );
+  });
+
   it("requires four committed attackers for swarm courage", () => {
     const corvette = wave9Ship("corvette", "c", 400, 1);
     const fighters = Array.from({ length: 4 }, (_, i) => {

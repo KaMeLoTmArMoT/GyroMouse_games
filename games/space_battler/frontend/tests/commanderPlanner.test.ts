@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { assessTeams } from "../src/engine/commanderAssessment";
 import {
-  COMMAND_POINT_EPSILON,
   CommanderPlanner,
+  WAYPOINT_EPSILON,
   sameCommandSignature,
 } from "../src/engine/commanderPlanner";
 import {
@@ -205,8 +205,8 @@ describe("CommanderPlanner", () => {
         priority: "nearest",
         stance: "optimal_range",
         focusTargetId: "ship_1",
-        waypoint: [100 + COMMAND_POINT_EPSILON * 0.6, 200 + COMMAND_POINT_EPSILON * 0.6],
-        retreatPoint: [50 - COMMAND_POINT_EPSILON * 0.5, 60],
+        waypoint: [100 + WAYPOINT_EPSILON * 0.6, 200 + WAYPOINT_EPSILON * 0.6],
+        retreatPoint: [50 - WAYPOINT_EPSILON * 0.5, 60],
         directive: "assault",
         taskState: "engage",
       }),
@@ -217,7 +217,7 @@ describe("CommanderPlanner", () => {
         priority: "nearest",
         stance: "optimal_range",
         focusTargetId: "ship_1",
-        waypoint: [100 + COMMAND_POINT_EPSILON + 5, 200],
+        waypoint: [100 + WAYPOINT_EPSILON + 5, 200],
         retreatPoint: [50, 60],
         directive: "assault",
         taskState: "engage",
@@ -644,15 +644,15 @@ describe("CommanderPlanner", () => {
 
     // Thin screen to 2/5 = 0.40 (between 0.35 and 0.45): hysteresis holds anti-screen.
     enemies.find((s) => s.hullClass === "scout")!.isAlive = false;
-    sim.timeElapsed += 0.5;
-    sim.tickCount += 30;
+    sim.timeElapsed += 1.5;
+    sim.tickCount += 90;
     planner.update(sim);
     expect(sim.getActiveTeamCommand(0, 2)?.order.priority).toBe("strike_craft");
 
     // Thin screen to 1/4 = 0.25 (< 0.35): switches back to assault (capitals).
     enemies.find((s) => s.hullClass === "strike_craft")!.isAlive = false;
-    sim.timeElapsed += 0.5;
-    sim.tickCount += 30;
+    sim.timeElapsed += 1.5;
+    sim.tickCount += 90;
     planner.update(sim);
     const assaultCmd = sim.getActiveTeamCommand(0, 2);
     expect(assaultCmd?.directive).toBe("assault");
@@ -843,5 +843,93 @@ describe("CommanderPlanner", () => {
     const cmd = wdSim.getActiveTeamCommand(0, 1);
     expect(cmd?.directive).toBe("withdraw");
     expect(cmd?.taskState).toBe("engage");
+  });
+
+  it("nudges RETREAT destination outside friendly carriers", () => {
+    const sim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: true });
+    const [damagedCorvette, friendlyCarrier] = buildFleetFromSlots(
+      [
+        { id: "blue-dmg", hullClass: "corvette" as const, groupId: 1 },
+        { id: "blue-carrier", hullClass: "carrier" as const, groupId: 2 },
+      ],
+      0,
+      0,
+      0,
+    );
+    damagedCorvette.pos = [0, 0];
+    damagedCorvette.hullCurrent = damagedCorvette.hullMax * 0.2;
+    damagedCorvette.shieldCurrent = 0;
+    friendlyCarrier.pos = [-1400, 0];
+    friendlyCarrier.hullCurrent = friendlyCarrier.hullMax * 0.1;
+    friendlyCarrier.shieldCurrent = 0;
+
+    const enemies = buildFleetFromSlots(
+      [
+        { id: "red-1", hullClass: "dreadnought" as const, groupId: 1 },
+        { id: "red-2", hullClass: "dreadnought" as const, groupId: 1 },
+      ],
+      1,
+      1500,
+      Math.PI,
+    );
+    for (const ship of [damagedCorvette, friendlyCarrier, ...enemies]) sim.addShip(ship);
+
+    const planner = new CommanderPlanner({ teams: [0] });
+    planner.update(sim);
+
+    const cmd = sim.getActiveTeamCommand(0, 1);
+    expect(cmd?.taskState).toBe("withdraw");
+    expect(cmd?.retreatPoint).not.toBeNull();
+    expect(cmd?.expiresAt).toBeCloseTo(sim.timeElapsed + 2, 5);
+    const [rx, ry] = cmd!.retreatPoint!;
+    expect(Math.hypot(rx - friendlyCarrier.pos[0], ry - friendlyCarrier.pos[1])).toBeGreaterThanOrEqual(480);
+  });
+
+  it("uses 0.5s default group cadence and keeps alive focus target locked for 3.0s", () => {
+    const sim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: true });
+    const [ally] = buildFleetFromSlots(
+      [{ id: "blue-1", hullClass: "dreadnought" as const, groupId: 1 }],
+      0,
+      0,
+      0,
+    );
+    ally.pos = [0, 0];
+    const [enemyA] = buildFleetFromSlots(
+      [{ id: "red-a", hullClass: "missile_frigate" as const, groupId: 1 }],
+      1,
+      1000,
+      Math.PI,
+    );
+    enemyA.pos = [1000, 0];
+    sim.addShip(ally);
+    sim.addShip(enemyA);
+
+    const planner = new CommanderPlanner({ teams: [0] });
+    planner.update(sim);
+    const first = sim.getActiveTeamCommand(0, 1);
+    expect(first?.focusTargetId).toBe(enemyA.id);
+    expect(first?.expiresAt).toBeCloseTo(sim.timeElapsed + 2, 5);
+
+    // At t = 1.5s (due tick, still within 3.0s lock window), a much higher-value target appears.
+    const [enemyB] = buildFleetFromSlots(
+      [{ id: "red-b", hullClass: "battleship" as const, groupId: 1 }],
+      1,
+      500,
+      Math.PI,
+    );
+    enemyB.pos = [500, 0];
+    enemyB.hullCurrent = enemyB.hullMax * 0.2;
+    enemyB.shieldCurrent = 0;
+    sim.addShip(enemyB);
+    sim.tickCount = 90;
+    sim.timeElapsed = 1.5;
+    planner.update(sim);
+    expect(sim.getActiveTeamCommand(0, 1)?.focusTargetId).toBe(enemyA.id);
+
+    // Past 3.0s, planner is free to switch to the higher-score target.
+    sim.tickCount = 210;
+    sim.timeElapsed = 3.5;
+    planner.update(sim);
+    expect(sim.getActiveTeamCommand(0, 1)?.focusTargetId).toBe(enemyB.id);
   });
 });
