@@ -694,10 +694,13 @@ describe("CommanderPlanner", () => {
       return sim.getActiveTeamCommand(0, 1);
     };
 
-    // Small fleet (< 20 ships) must NOT emit a flank waypoint.
+    // Small fleet (< 20 ships) must NOT emit the north (-Y) flank waypoint;
+    // in `form` it receives the direct B2 approach waypoint instead.
     const smallCmd = buildScenario(19);
     expect(smallCmd?.retreatPoint).toBeNull();
-    expect(smallCmd?.waypoint).toBeNull();
+    expect(smallCmd?.taskState).toBe("form");
+    expect(smallCmd?.waypoint).not.toBeNull();
+    expect(smallCmd!.waypoint![1]).toBeGreaterThanOrEqual(0);
 
     // Large fleet (>= 20 ships) selects the low-threat north (-Y) flank lane deterministically.
     const largeCmd = buildScenario(20);
@@ -986,5 +989,69 @@ describe("CommanderPlanner", () => {
     expect(selectFocus(0, 2, frigateAssessment, [-500, 0], "assault", 0, new Map(), true)).toBe(
       criticalFrigate.id,
     );
+  });
+
+  it("assigns an approach waypoint in the former symmetric form dead zone (1.35*R < d <= 1.55*R)", () => {
+    const sim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: true });
+    const [ally] = buildFleetFromSlots(
+      [{ id: "blue-corvette", hullClass: "corvette" as const, groupId: 1 }],
+      0,
+      0,
+      0,
+    );
+    const [enemy] = buildFleetFromSlots(
+      [{ id: "red-corvette", hullClass: "corvette" as const, groupId: 1 }],
+      1,
+      0,
+      Math.PI,
+    );
+    const maxRange = Math.max(...ally.turrets.map((t) => t.weapon.range));
+    const enemyMaxRange = Math.max(...enemy.turrets.map((t) => t.weapon.range));
+    const dist = maxRange * 1.45;
+    expect(dist).toBeGreaterThan(maxRange * 1.35);
+    expect(dist).toBeLessThanOrEqual(enemyMaxRange * 1.55);
+
+    ally.pos = [0, 0];
+    enemy.pos = [dist, 0];
+    sim.addShip(ally);
+    sim.addShip(enemy);
+
+    const planner = new CommanderPlanner({ teams: [0] });
+    planner.update(sim);
+    const cmd = sim.getActiveTeamCommand(0, 1);
+    expect(cmd?.taskState).toBe("form");
+    expect(cmd?.waypoint).not.toBeNull();
+  });
+
+  it("assigns an approach waypoint for a short-range group facing a long-range enemy (1.35*Rg < d <= 1.55*Re)", () => {
+    const sim = new ClientCombatSimulation("empty_void", { commandLayerEnabled: true });
+    const [ally] = buildFleetFromSlots(
+      [{ id: "blue-corvette", hullClass: "corvette" as const, groupId: 1 }],
+      0,
+      0,
+      0,
+    );
+    const [enemy] = buildFleetFromSlots(
+      [{ id: "red-missile-frigate", hullClass: "missile_frigate" as const, groupId: 1 }],
+      1,
+      0,
+      Math.PI,
+    );
+    const groupMaxRange = Math.max(...ally.turrets.map((t) => t.weapon.range));
+    const enemyMaxRange = Math.max(...enemy.turrets.map((t) => t.weapon.range));
+    const dist = Math.min(enemyMaxRange * 1.45, Math.max(groupMaxRange * 1.45, enemyMaxRange));
+    expect(dist).toBeGreaterThan(groupMaxRange * 1.35);
+    expect(dist).toBeLessThanOrEqual(enemyMaxRange * 1.55);
+
+    ally.pos = [0, 0];
+    enemy.pos = [dist, 0];
+    sim.addShip(ally);
+    sim.addShip(enemy);
+
+    const planner = new CommanderPlanner({ teams: [0] });
+    planner.update(sim);
+    const cmd = sim.getActiveTeamCommand(0, 1);
+    expect(cmd?.taskState).toBe("form");
+    expect(cmd?.waypoint).not.toBeNull();
   });
 });

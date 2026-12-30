@@ -563,11 +563,6 @@ export class CommanderPlanner {
     this.antiScreenActive[team] = strikeAntiScreen;
 
     const assignedFocus = new Map<string, number>();
-    const enemyMaxRange = contactsMaxWeaponRange(assessment.enemyContacts, sim);
-    const formMinEnemyDist =
-      enemyMaxRange > 0
-        ? enemyMaxRange * ROLE_AND_WITHDRAW.FORM_MIN_ENEMY_RANGE_MULT
-        : arenaRadius * ROLE_AND_WITHDRAW.FORM_MIN_ENEMY_ARENA_FALLBACK_RATIO;
     const retreatLineOffset = arenaRadius * ROLE_AND_WITHDRAW.RETREAT_LINE_ARENA_RATIO;
     // Small fleets (<=2 maneuver groups) share one fleet-wide focus ranking and may stack
     // up to the target's overload budget; larger fleets keep local per-group focus even
@@ -704,16 +699,7 @@ export class CommanderPlanner {
         }
       }
       // B2: route only truly idle/out-of-fight groups toward front with role-spread lanes.
-      const distToEnemyCentroid = Math.hypot(
-        assessment.enemyCentroid[0] - centroid[0],
-        assessment.enemyCentroid[1] - centroid[1],
-      );
-      if (
-        waypoint === null &&
-        taskState === "form" &&
-        nearbyEnemyPower === 0 &&
-        distToEnemyCentroid > formMinEnemyDist
-      ) {
+      if (waypoint === null && taskState === "form" && nearbyEnemyPower === 0) {
         const lane =
           role === "screen"
             ? ROLE_AND_WITHDRAW.FORM_LANE_SCREEN

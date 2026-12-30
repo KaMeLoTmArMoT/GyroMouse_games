@@ -106,10 +106,6 @@ export const ROLE_AND_WITHDRAW = {
   CAPITAL_ENGAGE_MIN_CONDITION: 0.6,
   /** Retreat line offset behind own centroid as a fraction of `arenaRadius`. */
   RETREAT_LINE_ARENA_RATIO: 0.2,
-  /** Enemy max weapon range multiplier for idle `form` lane-spread trigger. */
-  FORM_MIN_ENEMY_RANGE_MULT: 1.55,
-  /** Fallback `form` lane-spread trigger as a fraction of `arenaRadius` when no enemy weapons exist. */
-  FORM_MIN_ENEMY_ARENA_FALLBACK_RATIO: 0.4,
   /** Lateral lane offset for forming screen groups. TODO(derive): formation width / hull size. */
   FORM_LANE_SCREEN: 1400,
   /** Lateral lane offset for forming strike groups. TODO(derive): formation width / hull size. */
