@@ -1,5 +1,5 @@
 import type { EngagementStance, ShipState, TargetPriority, Vector2 } from "../types/combat";
-import { activeArenaRadius } from "./arenaBoundary";
+import { ARENA_RADIUS, activeArenaRadius } from "./arenaBoundary";
 import {
   CADENCE,
   FLANKING,
@@ -16,6 +16,8 @@ import {
 } from "./commanderAssessment";
 import { FLEET_POWER, shipCondition } from "./fleetAdvantage";
 import { clamp } from "./math2d";
+import { shieldEnvelopeRadius } from "./shieldGeometry";
+import { HULL_PROFILES } from "./shipProfiles";
 import type { ClientCombatSimulation } from "./simulation";
 import type {
   FleetDirective,
@@ -104,6 +106,62 @@ function clampWaypoint(
   return [(pos[0] / magnitude) * maxRadius, (pos[1] / magnitude) * maxRadius];
 }
 
+function shipMaxWeaponRange(ship: ShipState | undefined): number {
+  if (!ship) return 0;
+  let maxRange = 0;
+  for (let i = 0; i < ship.turrets.length; i++) {
+    const r = ship.turrets[i].weapon.range;
+    if (r > maxRange) maxRange = r;
+  }
+  return maxRange;
+}
+
+function contactsMaxWeaponRange(
+  contacts: readonly CommanderContact[],
+  sim?: ClientCombatSimulation,
+): number {
+  let maxRange = 0;
+  for (let i = 0; i < contacts.length; i++) {
+    const contact = contacts[i];
+    const ship = sim?.getShipById(contact.id);
+    if (ship) {
+      const r = shipMaxWeaponRange(ship);
+      if (r > maxRange) maxRange = r;
+    } else {
+      const turrets = HULL_PROFILES[contact.hullClass].turrets;
+      for (let ti = 0; ti < turrets.length; ti++) {
+        const r = turrets[ti].weapon.range;
+        if (r > maxRange) maxRange = r;
+      }
+    }
+  }
+  return maxRange;
+}
+
+function groupNearRadius(groupMaxRange: number, arenaRadius: number): number {
+  return groupMaxRange > 0
+    ? groupMaxRange * SPATIAL_DISTANCES.NEAR_RANGE_MULT
+    : arenaRadius * SPATIAL_DISTANCES.NEAR_RANGE_ARENA_FALLBACK_RATIO;
+}
+
+function groupFocusReach(groupMaxRange: number, arenaRadius: number): number {
+  return groupMaxRange > 0
+    ? Math.max(
+        groupMaxRange * SPATIAL_DISTANCES.FOCUS_REACH_RANGE_MULT,
+        arenaRadius * SPATIAL_DISTANCES.FOCUS_REACH_ARENA_MIN_RATIO,
+      )
+    : arenaRadius * SPATIAL_DISTANCES.FOCUS_REACH_ARENA_FALLBACK_RATIO;
+}
+
+function capitalShieldEnvelope(contact: CommanderContact, ship: ShipState | undefined): number {
+  if (ship) return shieldEnvelopeRadius(ship);
+  return shieldEnvelopeRadius({
+    hullClass: contact.hullClass,
+    size: HULL_PROFILES[contact.hullClass].size,
+    havenRadiusMultiplier: 1,
+  });
+}
+
 function chooseFlankWaypoint(
   assessment: TeamAssessment,
   centroid: Vector2,
@@ -111,21 +169,22 @@ function chooseFlankWaypoint(
 ): Vector2 | null {
   const influence = assessment.influence;
   if (!influence || assessment.enemyContacts.length === 0) return null;
-  const maxRadius = arenaRadius * FLANKING.ARENA_RADIUS_FACTOR;
+  const safeArenaRadius = Math.max(1, arenaRadius);
+  const maxRadius = safeArenaRadius * FLANKING.ARENA_RADIUS_FACTOR;
   const enemyCx = assessment.enemyCentroid[0];
   const enemyCy = assessment.enemyCentroid[1];
   const axisX = assessment.frontAxis[0];
   const axisY = assessment.frontAxis[1];
-  const fwd = FLANKING.FORWARD_OFFSET;
+  const fwd = safeArenaRadius * FLANKING.FORWARD_OFFSET_ARENA_RATIO;
+  const latMin = safeArenaRadius * FLANKING.LAT_MIN_ARENA_RATIO;
+  const latMax = safeArenaRadius * FLANKING.LAT_MAX_ARENA_RATIO;
   let bestPoint: Vector2 | null = null;
   let bestScore = -Infinity;
 
   for (let si = 0; si < FLANKING.SIDES.length; si++) {
     const side = FLANKING.SIDES[si];
     for (let li = 0; li < FLANKING.LAT_FACTORS.length; li++) {
-      const lat =
-        clamp(assessment.frontDistance * FLANKING.LAT_FACTORS[li], FLANKING.LAT_MIN, FLANKING.LAT_MAX) *
-        side;
+      const lat = clamp(assessment.frontDistance * FLANKING.LAT_FACTORS[li], latMin, latMax) * side;
       const p = clampWaypoint(
         [enemyCx + axisX * fwd - axisY * lat, enemyCy + axisY * fwd + axisX * lat],
         maxRadius,
@@ -137,7 +196,7 @@ function chooseFlankWaypoint(
         -influence.sample(influence.enemyThreat, p[0], p[1]) -
         FLANKING.SCORE_MID_THREAT_WEIGHT * influence.sample(influence.enemyThreat, midX, midY) +
         FLANKING.SCORE_FRIENDLY_POWER_WEIGHT * influence.sample(influence.friendlyPower, p[0], p[1]) -
-        FLANKING.SCORE_DIST_WEIGHT * dist;
+        FLANKING.SCORE_DIST_ARENA_WEIGHT * (dist / safeArenaRadius);
       if (score > bestScore) {
         bestScore = score;
         bestPoint = p;
@@ -151,6 +210,7 @@ function avoidFriendlyCapitals(
   point: Vector2,
   ownContacts: readonly CommanderContact[],
   frontAxis: Vector2,
+  sim?: ClientCombatSimulation,
   maxRadius: number = SPATIAL_DISTANCES.DEFAULT_WAYPOINT_MAX_RADIUS,
 ): Vector2 {
   const axisLen = Math.hypot(frontAxis[0], frontAxis[1]);
@@ -164,11 +224,9 @@ function avoidFriendlyCapitals(
     for (let i = 0; i < ownContacts.length; i++) {
       const contact = ownContacts[i];
       if (contact.hullClass !== "carrier" && !contact.isCapital) continue;
-      const clearance =
-        SPATIAL_DISTANCES.AVOID_CAPITAL_BASE_CLEARANCE +
-        (contact.hullClass === "carrier"
-          ? SPATIAL_DISTANCES.AVOID_CARRIER_EXTRA_RADIUS
-          : SPATIAL_DISTANCES.AVOID_CAPITAL_EXTRA_RADIUS);
+      const envelope = capitalShieldEnvelope(contact, sim?.getShipById(contact.id));
+      const clearance = envelope * SPATIAL_DISTANCES.AVOID_CAPITAL_CLEARANCE_MULT;
+      const nudgePad = envelope * SPATIAL_DISTANCES.AVOID_CAPITAL_NUDGE_RATIO;
       const dx = px - contact.pos[0];
       const dy = py - contact.pos[1];
       const dist2 = dx * dx + dy * dy;
@@ -176,7 +234,7 @@ function avoidFriendlyCapitals(
 
       const dot = dx * dirX + dy * dirY;
       const disc = dot * dot - (dist2 - clearance * clearance);
-      const t = -dot + Math.sqrt(Math.max(0, disc)) + SPATIAL_DISTANCES.AVOID_CAPITAL_NUDGE_PAD;
+      const t = -dot + Math.sqrt(Math.max(0, disc)) + nudgePad;
       const candidate = clampWaypoint([px + dirX * t, py + dirY * t], maxRadius);
       const cdx = candidate[0] - contact.pos[0];
       const cdy = candidate[1] - contact.pos[1];
@@ -187,7 +245,7 @@ function avoidFriendlyCapitals(
         // Arena boundary is directly behind this contact: nudge tangentially instead.
         const tangX = -dirY;
         const tangY = dirX;
-        const pad = clearance + SPATIAL_DISTANCES.AVOID_CAPITAL_NUDGE_PAD;
+        const pad = clearance + nudgePad;
         const p1 = clampWaypoint(
           [contact.pos[0] + tangX * pad, contact.pos[1] + tangY * pad],
           maxRadius,
@@ -491,6 +549,12 @@ export class CommanderPlanner {
     this.antiScreenActive[team] = strikeAntiScreen;
 
     const assignedFocus = new Map<string, number>();
+    const enemyMaxRange = contactsMaxWeaponRange(assessment.enemyContacts, sim);
+    const formMinEnemyDist =
+      enemyMaxRange > 0
+        ? enemyMaxRange * ROLE_AND_WITHDRAW.FORM_MIN_ENEMY_RANGE_MULT
+        : arenaRadius * ROLE_AND_WITHDRAW.FORM_MIN_ENEMY_ARENA_FALLBACK_RATIO;
+    const retreatLineOffset = arenaRadius * ROLE_AND_WITHDRAW.RETREAT_LINE_ARENA_RATIO;
     // Small fleets (<=2 maneuver groups) share one fleet-wide focus ranking and may stack
     // up to the target's overload budget; larger fleets keep local per-group focus even
     // after losses so dispersed groups handle their own sectors.
@@ -507,16 +571,21 @@ export class CommanderPlanner {
       const centroid = centroidOf(contacts);
       const power = contacts.reduce((sum, c) => sum + c.power, 0);
       const condition = contacts.reduce((sum, c) => sum + c.condition, 0) / contacts.length;
+      const groupMaxRange = contactsMaxWeaponRange(contacts, sim);
+      const nearRadius = groupNearRadius(groupMaxRange, arenaRadius);
+      const nearRadiusSq = nearRadius * nearRadius;
+      const focusReach = groupFocusReach(groupMaxRange, arenaRadius);
+      const focusReachSq = focusReach * focusReach;
       let nearbyEnemyPower = 0;
       let hasEnemyInReach = false;
       for (const enemy of assessment.enemyContacts) {
         const dx = enemy.pos[0] - centroid[0];
         const dy = enemy.pos[1] - centroid[1];
         const d2 = dx * dx + dy * dy;
-        if (d2 <= SPATIAL_DISTANCES.GROUP_NEAR_RADIUS * SPATIAL_DISTANCES.GROUP_NEAR_RADIUS) {
+        if (d2 <= nearRadiusSq) {
           nearbyEnemyPower += enemy.power;
           hasEnemyInReach = true;
-        } else if (d2 <= SPATIAL_DISTANCES.FOCUS_REACH * SPATIAL_DISTANCES.FOCUS_REACH) {
+        } else if (d2 <= focusReachSq) {
           hasEnemyInReach = true;
         }
       }
@@ -579,6 +648,7 @@ export class CommanderPlanner {
               sharedFocus,
               strikeAntiScreen && role === "strike",
               order.priority,
+              focusReach,
             )
           : undefined;
       if (focusTargetId) assignedFocus.set(focusTargetId, (assignedFocus.get(focusTargetId) ?? 0) + 1);
@@ -588,13 +658,14 @@ export class CommanderPlanner {
       // B3: fleet/local withdrawal falls back behind the own line; flank geometry stays opt-in.
       if (taskState === "withdraw") {
         const rawRetreat = clampWaypoint([
-          assessment.ownCentroid[0] - assessment.frontAxis[0] * ROLE_AND_WITHDRAW.RETREAT_LINE_OFFSET,
-          assessment.ownCentroid[1] - assessment.frontAxis[1] * ROLE_AND_WITHDRAW.RETREAT_LINE_OFFSET,
+          assessment.ownCentroid[0] - assessment.frontAxis[0] * retreatLineOffset,
+          assessment.ownCentroid[1] - assessment.frontAxis[1] * retreatLineOffset,
         ]);
         retreatPoint = avoidFriendlyCapitals(
           rawRetreat,
           assessment.ownContacts,
           assessment.frontAxis,
+          sim,
         );
         waypoint = retreatPoint;
       }
@@ -627,7 +698,7 @@ export class CommanderPlanner {
         waypoint === null &&
         taskState === "form" &&
         nearbyEnemyPower === 0 &&
-        distToEnemyCentroid > ROLE_AND_WITHDRAW.FORM_MIN_ENEMY_DIST
+        distToEnemyCentroid > formMinEnemyDist
       ) {
         const lane =
           role === "screen"
@@ -640,12 +711,16 @@ export class CommanderPlanner {
         const lateral =
           (groupId % 2 === 0 ? 1 : -1) *
           Math.min(lane, assessment.frontDistance * ROLE_AND_WITHDRAW.FORM_LANE_FRONT_FACTOR);
-        const standoff =
+        const standoffRatio =
           role === "capital"
-            ? ROLE_AND_WITHDRAW.FORM_STANDOFF_CAPITAL
+            ? ROLE_AND_WITHDRAW.FORM_STANDOFF_CAPITAL_RATIO
             : role === "screen"
-              ? ROLE_AND_WITHDRAW.FORM_STANDOFF_SCREEN
-              : ROLE_AND_WITHDRAW.FORM_STANDOFF_DEFAULT;
+              ? ROLE_AND_WITHDRAW.FORM_STANDOFF_SCREEN_RATIO
+              : ROLE_AND_WITHDRAW.FORM_STANDOFF_DEFAULT_RATIO;
+        const standoff =
+          groupMaxRange > 0
+            ? groupMaxRange * standoffRatio
+            : arenaRadius * ROLE_AND_WITHDRAW.FORM_STANDOFF_ARENA_FALLBACK_RATIO;
         waypoint = clampWaypoint([
           assessment.enemyCentroid[0] - assessment.frontAxis[0] * standoff - assessment.frontAxis[1] * lateral,
           assessment.enemyCentroid[1] - assessment.frontAxis[1] * standoff + assessment.frontAxis[0] * lateral,
@@ -717,6 +792,7 @@ export class CommanderPlanner {
     sharedFocus: boolean,
     strikeAntiScreenMode = false,
     priority?: TargetPriority,
+    focusReach = groupFocusReach(contactsMaxWeaponRange(assessment.ownContacts), ARENA_RADIUS),
   ): string | undefined {
     const key = `${team}:${groupId}`;
     const previous = this.lastFocus.get(key);
@@ -728,7 +804,7 @@ export class CommanderPlanner {
     let bestNonStrikeScore = -Infinity;
     for (const candidate of assessment.focusCandidates) {
       const distance = Math.hypot(candidate.pos[0] - origin[0], candidate.pos[1] - origin[1]);
-      if (distance > SPATIAL_DISTANCES.FOCUS_REACH) continue;
+      if (distance > focusReach) continue;
       if (strikeAntiScreenMode && !isStrikeOrScout(candidate)) continue;
       if (directive === "anti_screen" && !candidate.isScreen) continue;
       if (directive === "flank" && !strikeAntiScreenMode && !candidate.isCapital) continue;
@@ -767,7 +843,7 @@ export class CommanderPlanner {
     const previousValid =
       previousCandidate !== undefined &&
       Math.hypot(previousCandidate.pos[0] - origin[0], previousCandidate.pos[1] - origin[1]) <=
-        SPATIAL_DISTANCES.FOCUS_REACH &&
+        focusReach &&
       (!strikeAntiScreenMode || isStrikeOrScout(previousCandidate)) &&
       (!useNonStrikeOnly || !isStrikeOrScout(previousCandidate)) &&
       (directive !== "anti_screen" || previousCandidate.isScreen) &&

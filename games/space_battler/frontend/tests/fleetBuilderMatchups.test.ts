@@ -140,9 +140,9 @@ describe("fleet builder matchups", () => {
       .join(" ");
     const combinedSummary = `${text(summaryTree)} ${summaryText}`;
     expect(combinedSummary).toContain("Active Rework Ships");
-    expect(combinedSummary).toContain("9 Active Archetypes");
+    expect(combinedSummary).toContain("8 Active Blue Ships");
     expect(combinedSummary).toContain("Commonwealth Broadside Giant");
-    expect(combinedSummary).toContain("Alien Monolith Nose Sniper");
+    expect(combinedSummary).not.toContain("Alien Monolith Nose Sniper");
     expect(combinedSummary).toContain("Strike Carrier");
     expect(combinedSummary).toContain("Line Cruiser");
     expect(combinedSummary).toContain("Fleet Tender");
@@ -183,6 +183,7 @@ describe("fleet builder matchups", () => {
       "rework:alien_vs_20_bombers",
       "rework:alien_vs_mixed_strike",
       "rework:giant_tender_vs_mixed_strike",
+      "rework:drill_cruiser_frigate_2_3",
       "rework:cruiser_vs_cruiser",
       "rework:cruisers_vs_frigates",
       "rework:fleet_line_battle",

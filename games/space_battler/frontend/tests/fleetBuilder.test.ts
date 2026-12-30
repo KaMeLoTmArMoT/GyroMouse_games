@@ -360,7 +360,6 @@ describe("FleetBuilder presentation", () => {
     );
     const reworkNames = [
       "Commonwealth Broadside Giant",
-      "Alien Monolith Nose Sniper",
       "Strike Carrier",
       "Line Cruiser",
       "Fleet Tender",
@@ -372,8 +371,11 @@ describe("FleetBuilder presentation", () => {
     const positions = reworkNames.map((name) => markup.indexOf(name));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    expect(markup).not.toContain("Alien Monolith Nose Sniper");
     expect(markup).toContain("Active Rework Ships");
-    expect(markup).toContain("9 Active Archetypes");
+    expect(markup).toContain("8 Active Blue Ships");
+    expect(markup).toContain("All (8)");
+    expect(markup).toContain("Capitals (1)");
     expect(markup).toContain("Support &amp; Line (3)");
     expect(markup).toContain("Rework Phase 1 Presets");
     expect(markup).toContain("Battle Arena");

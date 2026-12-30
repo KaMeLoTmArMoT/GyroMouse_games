@@ -32,20 +32,22 @@ export const CADENCE = {
 } as const;
 
 export const SPATIAL_DISTANCES = {
-  /** Radius around a group centroid that counts toward nearby enemy power. TODO(derive): weapon/sensor engagement range. */
-  GROUP_NEAR_RADIUS: 2400,
-  /** Max distance from a group centroid for focus target selection and reach checks. TODO(derive): weapon/sensor reach. */
-  FOCUS_REACH: 4200,
+  /** Multiplier on a group's max weapon range for nearby-enemy power checks. */
+  NEAR_RANGE_MULT: 1.35,
+  /** Fallback nearby-enemy radius as a fraction of `arenaRadius` when a group has no weapons. */
+  NEAR_RANGE_ARENA_FALLBACK_RATIO: 0.34,
+  /** Multiplier on a group's max weapon range for focus-target reach. */
+  FOCUS_REACH_RANGE_MULT: 2.35,
+  /** Minimum focus reach as a fraction of `arenaRadius` so short-range groups stay responsive. */
+  FOCUS_REACH_ARENA_MIN_RATIO: 0.55,
+  /** Fallback focus reach as a fraction of `arenaRadius` when a group has no weapons. */
+  FOCUS_REACH_ARENA_FALLBACK_RATIO: 0.6,
   /** Default max radius used to clamp waypoints inside the arena. TODO(derive): always pass `activeArenaRadius`. */
   DEFAULT_WAYPOINT_MAX_RADIUS: 5800,
-  /** Base clearance padding when nudging retreat points around friendly capitals/carriers. TODO(derive): escort formation spacing / ship radius. */
-  AVOID_CAPITAL_BASE_CLEARANCE: 220,
-  /** Extra clearance radius added for friendly carriers. TODO(derive): carrier hull geometry radius. */
-  AVOID_CARRIER_EXTRA_RADIUS: 260,
-  /** Extra clearance radius added for non-carrier friendly capitals. TODO(derive): capital hull geometry radius. */
-  AVOID_CAPITAL_EXTRA_RADIUS: 280,
-  /** Extra step past the clearance boundary when resolving capital overlap. TODO(derive): ship radius fraction. */
-  AVOID_CAPITAL_NUDGE_PAD: 10,
+  /** Multiplier on a friendly capital/carrier's `shieldEnvelopeRadius` for retreat clearance. */
+  AVOID_CAPITAL_CLEARANCE_MULT: 3.45,
+  /** Extra step past the clearance boundary as a fraction of `shieldEnvelopeRadius`. */
+  AVOID_CAPITAL_NUDGE_RATIO: 0.1,
   /** Maximum relaxation passes for pushing a retreat point clear of friendly capitals. */
   AVOID_CAPITAL_PASSES: 4,
 } as const;
@@ -102,10 +104,12 @@ export const ROLE_AND_WITHDRAW = {
   GROUP_REGROUP_LOCAL_RATIO: 0.65,
   /** Minimum condition for a capital group to engage an enemy in `FOCUS_REACH` instead of `form`. */
   CAPITAL_ENGAGE_MIN_CONDITION: 0.6,
-  /** Distance behind own centroid along `frontAxis` used for withdrawal waypoints. TODO(derive): weapon range / arena radius. */
-  RETREAT_LINE_OFFSET: 1400,
-  /** Min distance to enemy centroid before idle `form` groups receive lane-spread waypoints. TODO(derive): weapon/sensor range. */
-  FORM_MIN_ENEMY_DIST: 2800,
+  /** Retreat line offset behind own centroid as a fraction of `arenaRadius`. */
+  RETREAT_LINE_ARENA_RATIO: 0.2,
+  /** Enemy max weapon range multiplier for idle `form` lane-spread trigger. */
+  FORM_MIN_ENEMY_RANGE_MULT: 1.55,
+  /** Fallback `form` lane-spread trigger as a fraction of `arenaRadius` when no enemy weapons exist. */
+  FORM_MIN_ENEMY_ARENA_FALLBACK_RATIO: 0.4,
   /** Lateral lane offset for forming screen groups. TODO(derive): formation width / hull size. */
   FORM_LANE_SCREEN: 1400,
   /** Lateral lane offset for forming strike groups. TODO(derive): formation width / hull size. */
@@ -116,12 +120,14 @@ export const ROLE_AND_WITHDRAW = {
   FORM_LANE_DEFAULT: 700,
   /** Cap on lateral form-lane offset as a fraction of `frontDistance`. */
   FORM_LANE_FRONT_FACTOR: 0.25,
-  /** Standoff distance from enemy centroid for forming capital groups. TODO(derive): capital weapon range. */
-  FORM_STANDOFF_CAPITAL: 1200,
-  /** Standoff distance from enemy centroid for forming screen groups. TODO(derive): screen weapon range. */
-  FORM_STANDOFF_SCREEN: 700,
-  /** Standoff distance from enemy centroid for other forming groups. TODO(derive): group weapon range. */
-  FORM_STANDOFF_DEFAULT: 900,
+  /** Standoff fraction of a capital group's max weapon range when forming. */
+  FORM_STANDOFF_CAPITAL_RATIO: 0.67,
+  /** Standoff fraction of a screen group's max weapon range when forming. */
+  FORM_STANDOFF_SCREEN_RATIO: 0.5,
+  /** Standoff fraction of other groups' max weapon range when forming. */
+  FORM_STANDOFF_DEFAULT_RATIO: 0.65,
+  /** Fallback forming standoff as a fraction of `arenaRadius` when a group has no weapons. */
+  FORM_STANDOFF_ARENA_FALLBACK_RATIO: 0.13,
 } as const;
 
 export const FLANKING = {
@@ -133,18 +139,18 @@ export const FLANKING = {
   LAT_FACTORS: [0.28, 0.42] as readonly number[],
   /** Max flank waypoint radius as a fraction of `arenaRadius`. */
   ARENA_RADIUS_FACTOR: 0.82,
-  /** Forward offset relative to enemy centroid along `frontAxis` (negative = behind). TODO(derive): weapon/engagement range. */
-  FORWARD_OFFSET: -300,
-  /** Minimum lateral flank offset in world units. TODO(derive): weapon/sensor range or formation width. */
-  LAT_MIN: 900,
-  /** Maximum lateral flank offset in world units. TODO(derive): weapon/sensor range or arena radius. */
-  LAT_MAX: 2200,
+  /** Forward offset relative to enemy centroid along `frontAxis` as a fraction of `arenaRadius` (negative = behind). */
+  FORWARD_OFFSET_ARENA_RATIO: -0.043,
+  /** Minimum lateral flank offset as a fraction of `arenaRadius`. */
+  LAT_MIN_ARENA_RATIO: 0.13,
+  /** Maximum lateral flank offset as a fraction of `arenaRadius`. */
+  LAT_MAX_ARENA_RATIO: 0.314,
   /** Penalty weight applied to enemy threat sampled at the path midpoint. */
   SCORE_MID_THREAT_WEIGHT: 0.5,
   /** Bonus weight applied to friendly power sampled at the flank destination. */
   SCORE_FRIENDLY_POWER_WEIGHT: 0.35,
-  /** Travel distance penalty per world unit when scoring flank candidates. TODO(derive): normalize by arena radius or ship speed. */
-  SCORE_DIST_WEIGHT: 0.0002,
+  /** Travel distance penalty normalized by `arenaRadius` when scoring flank candidates. */
+  SCORE_DIST_ARENA_WEIGHT: 1.4,
   /** Wave 2 fallback flank lateral offset as a fraction of `frontDistance`. */
   WAVE2_FRONT_FACTOR: 0.3,
   /** Wave 2 fallback flank maximum lateral offset in world units. TODO(derive): weapon range or arena radius. */
