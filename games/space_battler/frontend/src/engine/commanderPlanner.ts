@@ -301,6 +301,20 @@ export function sameCommandSignature(a: TeamCommand | undefined, b: {
   );
 }
 
+function finishTargetMultiplier(candidate: CommanderContact): number {
+  if (candidate.condition < FOCUS_SCORING.FINISH_CRITICAL_CONDITION) {
+    return FOCUS_SCORING.FINISH_CRITICAL_MULTIPLIER;
+  }
+  if (candidate.condition < FOCUS_SCORING.FINISH_STRIPPED_CONDITION) {
+    return FOCUS_SCORING.FINISH_STRIPPED_MULTIPLIER;
+  }
+  return 1;
+}
+
+function scoredFocus(candidate: CommanderContact, origin: Vector2): number {
+  return focusScore(candidate, origin) * finishTargetMultiplier(candidate);
+}
+
 function focusOverloadPenalty(
   candidate: CommanderContact,
   assignedFocus: ReadonlyMap<string, number>,
@@ -809,7 +823,7 @@ export class CommanderPlanner {
       if (directive === "anti_screen" && !candidate.isScreen) continue;
       if (directive === "flank" && !strikeAntiScreenMode && !candidate.isCapital) continue;
       const score =
-        focusScore(candidate, scoreOrigin) -
+        scoredFocus(candidate, scoreOrigin) -
         focusOverloadPenalty(candidate, assignedFocus, sharedFocus);
       if (score > bestScore || (score === bestScore && (!bestId || candidate.id < bestId))) {
         bestScore = score;
@@ -853,7 +867,7 @@ export class CommanderPlanner {
     }
     if (
       previousValid &&
-      focusScore(previousCandidate, scoreOrigin) + HYSTERESIS_AND_EPSILON.FOCUS_HYSTERESIS >=
+      scoredFocus(previousCandidate, scoreOrigin) + HYSTERESIS_AND_EPSILON.FOCUS_HYSTERESIS >=
         bestScore
     ) {
       this.lastFocus.set(key, { id: previousCandidate.id, time: now });

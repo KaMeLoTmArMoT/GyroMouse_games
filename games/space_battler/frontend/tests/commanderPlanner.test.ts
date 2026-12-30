@@ -932,4 +932,59 @@ describe("CommanderPlanner", () => {
     planner.update(sim);
     expect(sim.getActiveTeamCommand(0, 1)?.focusTargetId).toBe(enemyB.id);
   });
+
+  it("prioritizes stripped/exposed cruisers and critical frigates over fresh equivalents", () => {
+    const own = buildFleetFromSlots(
+      [{ id: "att", hullClass: "cruiser" as const, groupId: 1 }],
+      0,
+      -500,
+      0,
+    );
+    const [freshCruiser, strippedCruiser, freshFrigate, criticalFrigate] = buildFleetFromSlots(
+      [
+        { id: "c_fresh", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "c_stripped", hullClass: "cruiser" as const, groupId: 1 },
+        { id: "f_fresh", hullClass: "missile_frigate" as const, groupId: 2 },
+        { id: "f_crit", hullClass: "missile_frigate" as const, groupId: 2 },
+      ],
+      1,
+      500,
+      Math.PI,
+    );
+    freshCruiser.pos = [500, 0];
+    strippedCruiser.pos = [500, 0];
+    strippedCruiser.shieldCurrent = 0;
+    strippedCruiser.armorCurrent = strippedCruiser.armorMax * 0.5;
+    freshFrigate.pos = [500, 0];
+    criticalFrigate.pos = [500, 0];
+    criticalFrigate.shieldCurrent = 0;
+    criticalFrigate.armorCurrent = 0;
+    criticalFrigate.hullCurrent = criticalFrigate.hullMax * 0.5;
+
+    const planner = new CommanderPlanner({ wave: 1, teams: [0] });
+    const selectFocus = (
+      planner as unknown as {
+        selectFocus: (
+          team: 0 | 1,
+          groupId: number,
+          assessment: ReturnType<typeof assessTeams>[0],
+          origin: [number, number],
+          directive: "assault",
+          now: number,
+          assignedFocus: ReadonlyMap<string, number>,
+          sharedFocus: boolean,
+        ) => string | undefined;
+      }
+    ).selectFocus.bind(planner);
+
+    const [cruiserAssessment] = assessTeams([own[0], freshCruiser, strippedCruiser], false);
+    expect(selectFocus(0, 1, cruiserAssessment, [-500, 0], "assault", 0, new Map(), true)).toBe(
+      strippedCruiser.id,
+    );
+
+    const [frigateAssessment] = assessTeams([own[0], freshFrigate, criticalFrigate], false);
+    expect(selectFocus(0, 2, frigateAssessment, [-500, 0], "assault", 0, new Map(), true)).toBe(
+      criticalFrigate.id,
+    );
+  });
 });

@@ -170,4 +170,12 @@ export const FOCUS_SCORING = {
   OVERLOAD_SOFT_PENALTY: 0.6,
   /** Engaged groups pick a focus target only while `nearbyEnemyPower < power * factor`. */
   ENGAGE_POWER_FACTOR: 1.5,
+  /** Condition threshold below which a target is treated as stripped (shields down / armor chipped). */
+  FINISH_STRIPPED_CONDITION: 0.75,
+  /** Finish-priority multiplier for stripped targets so focus finishes damaged ships. */
+  FINISH_STRIPPED_MULTIPLIER: 1.35,
+  /** Condition threshold below which a target is treated as critical/exposed. */
+  FINISH_CRITICAL_CONDITION: 0.45,
+  /** Finish-priority multiplier for critical/exposed targets. */
+  FINISH_CRITICAL_MULTIPLIER: 1.85,
 } as const;

@@ -46,9 +46,15 @@ Executor  (60 Hz, existing nav/fire control)
 
 > `teamBlackboard.ts` is still wired in `simulation.ts`; defer deletion until the influence map replaces or removes it.
 
-## 3. Verified Checkpoint (`fff8749`)
+## 3. Verified Checkpoint (`16390d8`)
 
+- **Recent commits:**
+  - `16390d8` — warp portal exit clip-mask, wider `drill_cruiser_frigate_2_3` spawn, stronger `FOCUS` overlay, cruiser shield-recovery hysteresis.
+  - `cedc86c` + `98c8eda` — 9-ship / 8-per-faction menu with live previews & filters, zoom modal, weapon/geometry-derived ranges in `commanderConfig.ts`.
+  - `6c556d2` — group role shown in command overlay HUD badge.
+  - `ee6d8fd` — warp preview clamp, crowding, retreat overlay, and waypoint epsilon/jitter fixes.
 - **Checks:** `159/159` targeted Vitest tests green, `npx tsc --noEmit` 0 errors, `oxlint` 0 errors.
+- **`mirror_fleet` (65v65):** **`7/8` (87.5%)** (`+3` wins, `+3.13` alive, `+1340` shields) with `GROUP_TTL=2`, `groupTicks=0.5`, `FOCUS_LOCK_S=3.0`, `WAYPOINT_EPSILON=140`.
 - **One-sided `--fast` (2 seeds × side-swap = 16 pairs):** **+5 wins vs control** (`8 → 13 / 16`):
   - `5v5`: `+2` | `7v7`: `+1` | `10v10`: `0` | `12v12`: `+2`
 - **Benchmark reporting rule:** always report **Δ wins, Δ survivors/shields, verdict**. Separate same-vs-same mirrored side-swap runs from cross-composition controls; treat match duration as diagnostic only.
@@ -61,6 +67,8 @@ Executor  (60 Hz, existing nav/fire control)
 - Removing hard local nav focus override before adding proper steering dispersed ship convergence.
 - Wave 2 `flank` waypoints only fired when `target === null` (dead in combat); `withdraw` turned bows away from threats.
 - Dead `goal`/`budget` schema removed; `teamBlackboard.ts` still wired in `simulation.ts` (defer deletion until influence map replaces/removes it).
+- Torpedo sine weave is already double-capped and ineffective against AoE flak (only counters rotary PD) — do not increase.
+- `GROUP_ENGAGE_EXIT_RADIUS = 3000` regressed `capital_7v7_same` (`5/8 → 1/8`) and was reverted; prefer weapon/geometry-derived formulas (`commanderConfig.ts`).
 
 ## 5. Commands
 
@@ -83,10 +91,9 @@ npm run lint:space-battler
 
 ## 6. Next Steps
 
-1. Add `mirror_fleet` (65v65) benchmark fixture and implement `anti_screen → assault` strike-wing phase.
-2. Build a low-frequency spatial influence map (1–2 Hz, known contacts only) for threat, firepower, and undefended lanes.
-3. Add active in-combat maneuvering and shield-preserving withdraw (keep bows/strongest shields toward threats).
-4. Optional later: shallow portfolio rollout over 3–5 directives using an abstract group-level combat model (no full 60 Hz cloning).
+1. Fix remaining `formS` dead-zone without regressing `capital_7v7_same`.
+2. Verify torpedo targeting and `FOCUS` finishing behavior on breached/low-HP targets.
+3. Optional: smooth frigate withdrawal steering jitter (`straight/right/straight/right`).
 
 ### Future (Personas & Difficulty)
 

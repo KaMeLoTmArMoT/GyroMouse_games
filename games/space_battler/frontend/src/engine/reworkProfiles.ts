@@ -337,7 +337,7 @@ const HUMAN_CRUISER_RAIL: WeaponDefinition = {
   weaponType: "railgun",
   name: "Cruiser Heavy Twin Railgun",
   ballisticKind: "railgun",
-  damage: 285,
+  damage: 360,
   cooldown: 2.0,
   range: 2700,
   projectileSpeed: 2550,
