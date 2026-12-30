@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildCommanderFixture, swapFixtureTeams } from "../bench/commanderFixtures";
+import {
+  auditSymmetricFleet,
+  buildCommanderFixture,
+  swapFixtureTeams,
+} from "../bench/commanderFixtures";
 import { CommanderPlanner } from "../src/engine/commanderPlanner";
 import { buildFleetFromSlots } from "../src/engine/fleetBuilder";
 import { ClientCombatSimulation } from "../src/engine/simulation";
@@ -92,6 +96,28 @@ describe("commanderBench harness helpers", () => {
       expect(
         sim.commandTelemetry.snapshot().some((event) => event.team === disabledTeam),
       ).toBe(false);
+    }
+  });
+
+  it("mirror_fleet builds a symmetric, deterministic 65v65 roster with unique IDs and valid flagship links", () => {
+    const first = buildCommanderFixture("mirror_fleet", 42);
+    const second = buildCommanderFixture("mirror_fleet", 42);
+
+    const audit = auditSymmetricFleet(first);
+    expect(audit.ok, audit.detail).toBe(true);
+    expect(first.length).toBe(130);
+    expect(first.map((s) => s.id)).toEqual(second.map((s) => s.id));
+
+    const byId = new Map(first.map((s) => [s.id, s]));
+    for (const ship of first) {
+      if (ship.flagshipId) {
+        const flagship = byId.get(ship.flagshipId);
+        expect(flagship).toBeDefined();
+        expect(flagship!.team).toBe(ship.team);
+      }
+      for (const turret of ship.turrets) {
+        expect(turret.id.startsWith(ship.id)).toBe(true);
+      }
     }
   });
 });

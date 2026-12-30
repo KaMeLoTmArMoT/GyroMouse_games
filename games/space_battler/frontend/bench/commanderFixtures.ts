@@ -25,6 +25,7 @@ export type CommanderFixtureId =
   | "mixed_12v12_same"
   | "cross_human_vs_alien"
   | "mixed_line"
+  | "mirror_fleet"
   | "asym_capital_vs_swarm";
 
 export interface CommanderFixtureInfo {
@@ -68,6 +69,11 @@ export const COMMANDER_FIXTURES: readonly CommanderFixtureInfo[] = [
     id: "mixed_line",
     symmetric: true,
     description: "Mirrored line group: dreadnought, cruiser, 2 frigates, 3 corvettes per side",
+  },
+  {
+    id: "mirror_fleet",
+    symmetric: true,
+    description: "65v65 mirrored fleet_vs_fleet (team 0 roster rotated 180° for team 1)",
   },
   {
     id: "asym_capital_vs_swarm",
@@ -414,6 +420,13 @@ export function buildCommanderFixture(id: CommanderFixtureId, seed: number): Shi
       return buildCrossHumanVsAlien(seed);
     case "mixed_line": {
       const assembled = assembleReworkPreset("fleet_line_battle", seed);
+      return mirrorTeamZeroRoster(
+        assembled.filter((ship) => ship.team === 0),
+        seed,
+      );
+    }
+    case "mirror_fleet": {
+      const assembled = assembleReworkPreset("fleet_vs_fleet", seed);
       return mirrorTeamZeroRoster(
         assembled.filter((ship) => ship.team === 0),
         seed,
