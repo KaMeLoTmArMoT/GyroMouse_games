@@ -166,25 +166,37 @@ function strikeWingmateSeparationStrength(
   return maxSpeed * 2.2 * t * t;
 }
 
+const escortSlideLatch = new WeakMap<ShipState, { peerId: string; sign: -1 | 1 }>();
+
 /** Deterministic unit-tangent sign biased toward motion/heading, world-aligned on ties so opposing capitals never cancel. */
 function escortSlideSign(
-  shipId: string,
+  ship: ShipState,
+  peerId: string,
   vx: number,
   vy: number,
   heading: number,
   tangentX: number,
   tangentY: number,
-): number {
+): -1 | 1 {
+  const existing = escortSlideLatch.get(ship);
+  if (existing && existing.peerId === peerId) return existing.sign;
   let dot = vx * tangentX + vy * tangentY;
   if (Math.abs(dot) <= 1e-4) {
     dot = Math.cos(heading) * tangentX + Math.sin(heading) * tangentY;
   }
-  if (dot > 1e-4) return 1;
-  if (dot < -1e-4) return -1;
-  const code = shipId.length > 0 ? shipId.charCodeAt(shipId.length - 1) : 0;
-  const preferPositive = (code & 1) === 0 ? 1 : -1;
-  const axisComponent = Math.abs(tangentY) >= Math.abs(tangentX) ? tangentY : tangentX;
-  return axisComponent * preferPositive >= 0 ? 1 : -1;
+  let sign: -1 | 1;
+  if (dot > 1e-4) {
+    sign = 1;
+  } else if (dot < -1e-4) {
+    sign = -1;
+  } else {
+    const code = ship.id.length > 0 ? ship.id.charCodeAt(ship.id.length - 1) : 0;
+    const preferPositive = (code & 1) === 0 ? 1 : -1;
+    const axisComponent = Math.abs(tangentY) >= Math.abs(tangentX) ? tangentY : tangentX;
+    sign = axisComponent * preferPositive >= 0 ? 1 : -1;
+  }
+  escortSlideLatch.set(ship, { peerId, sign });
+  return sign;
 }
 
 export function calculateSeparation(
@@ -196,6 +208,8 @@ export function calculateSeparation(
   let resultY = 0;
   const capital = isCapitalShip(ship);
   const escort = isEscortShip(ship);
+  const latchedEscort = escort ? escortSlideLatch.get(ship) : undefined;
+  let latchedPeerOverlapped = false;
   const hullClass = ship.hullClass;
   const size = ship.size;
   const envelope = Math.max(size, shieldEnvelopeRadius(ship));
@@ -418,9 +432,12 @@ export function calculateSeparation(
             resultX += awayX * strength;
             resultY += awayY * strength;
             if (sameTeam && peerCapital) {
+              if (latchedEscort && latchedEscort.peerId === peer.id) {
+                latchedPeerOverlapped = true;
+              }
               const tangentX = -awayY;
               const tangentY = awayX;
-              const sign = escortSlideSign(ship.id, vx, vy, ship.heading, tangentX, tangentY);
+              const sign = escortSlideSign(ship, peer.id, vx, vy, ship.heading, tangentX, tangentY);
               const slide = maxSpeed * 0.65 * ramp;
               resultX += tangentX * sign * slide;
               resultY += tangentY * sign * slide;
@@ -441,6 +458,9 @@ export function calculateSeparation(
             resultY += awayX * slide;
           }
         }
+      }
+      if (latchedEscort && !latchedPeerOverlapped && escortSlideLatch.get(ship) === latchedEscort) {
+        escortSlideLatch.delete(ship);
       }
       if (out) {
         out[0] = resultX;
@@ -522,9 +542,13 @@ export function calculateSeparation(
           resultX += awayX * strength;
           resultY += awayY * strength;
           if (friendlyEscortOnCapital) {
+            const peerId = ships[index].id;
+            if (latchedEscort && latchedEscort.peerId === peerId) {
+              latchedPeerOverlapped = true;
+            }
             const tangentX = -awayY;
             const tangentY = awayX;
-            const sign = escortSlideSign(ship.id, vx, vy, ship.heading, tangentX, tangentY);
+            const sign = escortSlideSign(ship, peerId, vx, vy, ship.heading, tangentX, tangentY);
             const slide = maxSpeed * 0.6 * ramp;
             resultX += tangentX * sign * slide;
             resultY += tangentY * sign * slide;
@@ -537,6 +561,9 @@ export function calculateSeparation(
         resultX += awayX * strength;
         resultY += awayY * strength;
       }
+    }
+    if (latchedEscort && !latchedPeerOverlapped && escortSlideLatch.get(ship) === latchedEscort) {
+      escortSlideLatch.delete(ship);
     }
     if (out) {
       out[0] = resultX;
@@ -704,9 +731,12 @@ export function calculateSeparation(
           resultX += awayX * strength;
           resultY += awayY * strength;
           if (ship.team === peer.team && isCapitalShip(peer)) {
+            if (latchedEscort && latchedEscort.peerId === peer.id) {
+              latchedPeerOverlapped = true;
+            }
             const tangentX = -awayY;
             const tangentY = awayX;
-            const sign = escortSlideSign(ship.id, vx, vy, ship.heading, tangentX, tangentY);
+            const sign = escortSlideSign(ship, peer.id, vx, vy, ship.heading, tangentX, tangentY);
             const slide = maxSpeed * 0.65 * ramp;
             resultX += tangentX * sign * slide;
             resultY += tangentY * sign * slide;
@@ -727,6 +757,9 @@ export function calculateSeparation(
           resultY += awayX * slide;
         }
       }
+    }
+    if (latchedEscort && !latchedPeerOverlapped && escortSlideLatch.get(ship) === latchedEscort) {
+      escortSlideLatch.delete(ship);
     }
     if (out) {
       out[0] = resultX;
@@ -801,9 +834,12 @@ export function calculateSeparation(
         resultX += awayX * strength;
         resultY += awayY * strength;
         if (friendlyEscortOnCapital) {
+          if (latchedEscort && latchedEscort.peerId === peer.id) {
+            latchedPeerOverlapped = true;
+          }
           const tangentX = -awayY;
           const tangentY = awayX;
-          const sign = escortSlideSign(ship.id, vx, vy, ship.heading, tangentX, tangentY);
+          const sign = escortSlideSign(ship, peer.id, vx, vy, ship.heading, tangentX, tangentY);
           const slide = maxSpeed * 0.6 * ramp;
           resultX += tangentX * sign * slide;
           resultY += tangentY * sign * slide;
@@ -816,6 +852,9 @@ export function calculateSeparation(
       resultX += awayX * strength;
       resultY += awayY * strength;
     }
+  }
+  if (latchedEscort && !latchedPeerOverlapped && escortSlideLatch.get(ship) === latchedEscort) {
+    escortSlideLatch.delete(ship);
   }
   if (out) {
     out[0] = resultX;

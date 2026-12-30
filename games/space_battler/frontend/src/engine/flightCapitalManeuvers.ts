@@ -98,6 +98,17 @@ export function fighterDispersal(ship: ShipState, ships: ShipState[]): Vector2 {
 function damageStandoffWeight(ship: ShipState): number {
   const shield = ship.shieldCurrent / Math.max(1, ship.shieldMax);
   const hull = ship.hullCurrent / Math.max(1, ship.hullMax);
+  if (ship.hullClass === "missile_frigate") {
+    let recovering = frigateShieldRecovery.has(ship);
+    if (!recovering && shield <= 0) {
+      frigateShieldRecovery.add(ship);
+      recovering = true;
+    } else if (recovering && shield >= FRIGATE_SHIELD_PULLBACK_EXIT) {
+      frigateShieldRecovery.delete(ship);
+      recovering = false;
+    }
+    return recovering || hull < 0.4 ? 1 : 0;
+  }
   return shield <= 0 || hull < 0.4 ? 1 : 0;
 }
 
@@ -455,6 +466,8 @@ const teamCapitalStatsCache = new WeakMap<NavigationContext, Map<number, TeamCap
 const cruiserShieldRecovery = new WeakSet<ShipState>();
 const CRUISER_SHIELD_PULLBACK_ENTER = 0.15;
 const CRUISER_SHIELD_PULLBACK_EXIT = 0.5;
+const frigateShieldRecovery = new WeakSet<ShipState>();
+const FRIGATE_SHIELD_PULLBACK_EXIT = 0.35;
 const missileTubesScratch: TurretMountState[] = [];
 const CAPITAL_INTENT_STAGGER = 4;
 

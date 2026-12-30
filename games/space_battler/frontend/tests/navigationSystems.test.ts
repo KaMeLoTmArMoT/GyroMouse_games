@@ -1378,3 +1378,90 @@ describe("battleship spinal weapon heading preservation", () => {
     expect(obstacleCourseCorrection(bb, [bb, peer], 8, 0)).toBe(0);
   });
 });
+
+describe("frigate retreat smoothing", () => {
+  it("keeps a missile_frigate in pullback hysteresis across 0 -> 0.05 shield until >= 0.35", () => {
+    const frigate = ship("missile_frigate");
+    frigate.id = "frigate_hyst";
+    frigate.team = 0;
+    frigate.pos = [0, 0];
+    frigate.heading = 0;
+    frigate.hullCurrent = frigate.hullMax;
+
+    const enemy = ship("battleship");
+    enemy.id = "enemy_bb";
+    enemy.team = 1;
+    const gunRange = Math.max(
+      ...frigate.turrets
+        .filter((t) => t.weapon.weaponType === "missile")
+        .map((t) => t.weapon.range),
+    );
+    enemy.pos = [gunRange * 0.5, 0];
+
+    const order: GroupOrder = {
+      groupId: 1,
+      stance: "aggressive",
+      priority: "balanced",
+      focusTargetId: enemy.id,
+      formation: "line",
+    };
+
+    // Full shields: engages normally (not retreating directly away).
+    frigate.shieldCurrent = frigate.shieldMax;
+    const healthy = capitalIntent(frigate, enemy, [frigate, enemy], order, 0);
+
+    // Shield breaks to 0: enters pullback hysteresis.
+    frigate.shieldCurrent = 0;
+    const depleted = capitalIntent(frigate, enemy, [frigate, enemy], order, 0);
+    expect(depleted.velocity[0]).toBeLessThan(0);
+
+    // Tiny regen tick (0 -> 0.05): must remain in pullback hysteresis.
+    frigate.shieldCurrent = frigate.shieldMax * 0.05;
+    const regenerating = capitalIntent(frigate, enemy, [frigate, enemy], order, 0);
+    expect(regenerating.velocity[0]).toBeLessThan(0);
+    expect(regenerating.velocity).toEqual(depleted.velocity);
+
+    // Reaches exit threshold (>= 0.35): exits pullback hysteresis.
+    frigate.shieldCurrent = frigate.shieldMax * 0.35;
+    const recovered = capitalIntent(frigate, enemy, [frigate, enemy], order, 0);
+    expect(recovered.velocity).toEqual(healthy.velocity);
+  });
+
+  it("latches escort slide sign while overlapping a friendly capital and clears when separated", () => {
+    const [capital, frigate] = buildFleetFromSlots(
+      [
+        { id: "cap_0", hullClass: "battleship", groupId: 1 },
+        { id: "frig_0", hullClass: "missile_frigate", groupId: 1 },
+      ],
+      0,
+      0,
+      0,
+    );
+    capital.pos = [0, 0];
+    frigate.pos = [150, 0];
+    frigate.heading = 0;
+    frigate.velocity = [0, 10];
+    const fleet = [capital, frigate];
+    prepareNavigationContext(fleet);
+
+    const first = calculateSeparation(frigate, fleet);
+    expect(first[1]).toBeGreaterThan(0);
+
+    // Tiny velocity reversal across the tangent deadband keeps the latched sign.
+    frigate.velocity = [0, -10];
+    const second = calculateSeparation(frigate, fleet);
+    expect(second[1]).toBeGreaterThan(0);
+    expect(calculateSeparation(frigate, [...fleet])).toEqual(second);
+
+    // Moving outside escort margin clears the latch so re-entry picks fresh velocity sign.
+    frigate.pos = [2000, 0];
+    prepareNavigationContext(fleet);
+    expect(calculateSeparation(frigate, fleet)).toEqual([0, 0]);
+
+    frigate.pos = [150, 0];
+    frigate.velocity = [0, -10];
+    prepareNavigationContext(fleet);
+    const reentered = calculateSeparation(frigate, fleet);
+    expect(reentered[1]).toBeLessThan(0);
+  });
+});
