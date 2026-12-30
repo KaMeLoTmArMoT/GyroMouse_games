@@ -25,9 +25,9 @@ import {
   renderCarrierConfig,
   renderFleetBuilderFooter,
   renderHullCatalogCard,
-  renderReworkShipsSummary,
   renderRosterStackRow,
 } from "./fleet/fleetPanelSections";
+import { ReworkShipsSummary } from "./fleet/ReworkShipsSummary";
 import { RosterCountInput, type RosterCountInputProps } from "./fleet/RosterCountInput";
 import { ShipSilhouette } from "./fleet/ShipSilhouette";
 import { ShipInspectorModal } from "./ShipInspectorModal";
@@ -71,7 +71,7 @@ export function FleetBuilder(props: FleetBuilderProps) {
   const isOverBudget = blueCost > props.budgetLimit || redCost > props.budgetLimit;
   return (
     <div className="flex-1 min-w-0 max-w-full box-border flex flex-col gap-2 p-3 overflow-hidden bg-zinc-950 text-zinc-100 select-text">
-      {renderReworkShipsSummary()}
+      <ReworkShipsSummary />
       {renderFleetBuilderFooter({
         activeTeam,
         blueSlotsCount: props.blueSlots.length,

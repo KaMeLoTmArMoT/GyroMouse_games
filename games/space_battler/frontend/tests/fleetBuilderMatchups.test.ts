@@ -7,6 +7,7 @@ import {
   ReworkPresetDropdown,
   type ReworkPresetDropdownProps,
 } from "../src/components/fleet/ReworkPresetDropdown";
+import { ReworkShipsSummary } from "../src/components/fleet/ReworkShipsSummary";
 import type { ClientCombatSimulation } from "../src/engine/simulation";
 
 const hooks = vi.hoisted(() => ({
@@ -122,12 +123,34 @@ describe("fleet builder matchups", () => {
 
   it("shows Phase 1 rework presets and hides legacy preset dropdowns", () => {
     const tree = renderBuilder();
+    const summaryEl = elements(tree).find((element) => element.type === ReworkShipsSummary);
+    expect(summaryEl).toBeDefined();
+    hooks.scope = "reworkSummary";
+    hooks.index = 0;
+    const summaryTree = ReworkShipsSummary();
+    const summaryText = elements(summaryTree)
+      .map((element) => {
+        if (typeof element.type === "function" && element.type.name === "ReworkShipCard") {
+          hooks.scope = `reworkCard:${String(element.key)}`;
+          hooks.index = 0;
+          return text((element.type as (props: unknown) => ReactNode)(element.props));
+        }
+        return "";
+      })
+      .join(" ");
+    const combinedSummary = `${text(summaryTree)} ${summaryText}`;
+    expect(combinedSummary).toContain("Active Rework Ships");
+    expect(combinedSummary).toContain("9 Active Archetypes");
+    expect(combinedSummary).toContain("Commonwealth Broadside Giant");
+    expect(combinedSummary).toContain("Alien Monolith Nose Sniper");
+    expect(combinedSummary).toContain("Strike Carrier");
+    expect(combinedSummary).toContain("Line Cruiser");
+    expect(combinedSummary).toContain("Fleet Tender");
+    expect(combinedSummary).toContain("Missile Frigate");
+    expect(combinedSummary).toContain("Escort Corvette");
+    expect(combinedSummary).toContain("Torpedo Bomber");
+    expect(combinedSummary).toContain("Mosquito Interceptor / Drone");
     const content = text(tree);
-    expect(content).toContain("Phase 1 Rework Ships");
-    expect(content).toContain("Commonwealth Broadside Giant");
-    expect(content).toContain("Alien Monolith Nose Sniper");
-    expect(content).toContain("Mosquito Interceptor / Drone");
-    expect(content).toContain("Torpedo Bomber");
     expect(content).not.toContain("Opposing Fleet Presets");
     expect(content).not.toContain("Tactical Scenarios");
 

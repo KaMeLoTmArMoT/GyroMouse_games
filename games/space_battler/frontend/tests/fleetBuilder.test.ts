@@ -361,14 +361,20 @@ describe("FleetBuilder presentation", () => {
     const reworkNames = [
       "Commonwealth Broadside Giant",
       "Alien Monolith Nose Sniper",
-      "Mosquito Interceptor / Drone",
+      "Strike Carrier",
+      "Line Cruiser",
+      "Fleet Tender",
+      "Missile Frigate",
+      "Escort Corvette",
       "Torpedo Bomber",
+      "Mosquito Interceptor / Drone",
     ];
     const positions = reworkNames.map((name) => markup.indexOf(name));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(markup).toContain("Phase 1 Rework Ships");
-    expect(markup).toContain("4 Active Archetypes");
+    expect(markup).toContain("Active Rework Ships");
+    expect(markup).toContain("9 Active Archetypes");
+    expect(markup).toContain("Support &amp; Line (3)");
     expect(markup).toContain("Rework Phase 1 Presets");
     expect(markup).toContain("Battle Arena");
     expect(markup).toContain("Engage Fleet Simulator");
